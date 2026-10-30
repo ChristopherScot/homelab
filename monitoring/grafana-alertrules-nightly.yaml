@@ -1,0 +1,175 @@
+# Alerts for the nightly ticket->PR pipeline (claude-pods/nightly-cronjobs.yaml).
+#
+# Three CronJobs run unattended at 00:00, 02:00 and 04:00 and nobody reads
+# their output. On 2026-10-29 the author pod failed at 04:00 with a precise
+# diagnosis in its log, and it surfaced ten hours later because someone
+# asked why no PRs had been opened. Until these rules, a night that failed
+# and a night with nothing to do were indistinguishable from outside.
+#
+# Metrics come from kube-state-metrics (already scraped for the Longhorn
+# CronJob alerts); the log rule queries Loki directly, which is where the
+# scripts' output lands via the pod's stdout.
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: nightly
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      dashboards: local
+  folderRef: monitoring
+  interval: 60s
+  rules:
+    # The fast signal: a Job ended with the Failed condition. backoffLimit
+    # is 0 on all three, so one non-zero exit (a FATAL preflight, a
+    # timeout, an image that will not pull) fails the Job within minutes
+    # of it happening.
+    #
+    # Bounded to Jobs started in the last 24h because failedJobsHistoryLimit
+    # keeps three failed Jobs around, and without the bound one bad night
+    # would page for three. 24h means "last night's run failed" and clears
+    # when the next night's has had its chance.
+    - uid: nightly-job-failed
+      title: Nightly pipeline Job failed
+      condition: B
+      for: 5m
+      # kube-state-metrics emits kube_job_failed only for a Job that has
+      # the Failed condition, so a night of healthy Jobs is NoData and must
+      # be OK. A night with no Job at all is the staleness rule's case.
+      noDataState: OK
+      execErrState: OK
+      labels: { component: nightly, severity: warning }
+      annotations:
+        summary: "Nightly Job {{ $labels.job_name }} failed"
+        description: "The Job {{ $labels.job_name }} in claude-pods ended with the Failed condition. backoffLimit is 0, so this is one run exiting non-zero or hitting activeDeadlineSeconds. The script's own diagnosis is in Loki: `{namespace=\"claude-pods\"} |~ \"FATAL|TIMEOUT|rc=\"`. For the trigger container itself: `kubectl -n claude-pods describe job {{ $labels.job_name }}` (an ImagePullBackOff shows up here as DeadlineExceeded)."
+      data:
+        - refId: A
+          relativeTimeRange: { from: 300, to: 0 }
+          datasourceUid: grafanacloud-prom
+          model: { expr: 'max by (job_name) (kube_job_failed{namespace="claude-pods", job_name=~"nightly-.*", condition="true"} and on (job_name) (time() - kube_job_status_start_time{namespace="claude-pods"} < 86400))', instant: true, intervalMs: 1000, maxDataPoints: 43200, refId: A }
+        - refId: B
+          relativeTimeRange: { from: 0, to: 0 }
+          datasourceUid: __expr__
+          model:
+            refId: B
+            type: threshold
+            expression: A
+            intervalMs: 1000
+            maxDataPoints: 43200
+            conditions:
+              - evaluator: { type: gt, params: [0] }
+
+    # The backstop: a CronJob that has not SUCCEEDED in 30h. Catches what
+    # the rule above cannot — a suspended CronJob, a missed schedule, a
+    # controller that never created the Job — and, via NoData, a CronJob
+    # that has never succeeded at all or has been deleted.
+    #
+    # 30h: each runs daily, and the widest gap between two consecutive
+    # successes is 24h plus the longest activeDeadlineSeconds (3h for
+    # nightly-merge) plus startingDeadlineSeconds (1h), plus the 1h a DST
+    # change can add to a day in America/New_York — 29h. Anything beyond
+    # that is a missed night, not a slow one.
+    - uid: nightly-cronjob-stale
+      title: Nightly CronJob has not succeeded in 30h
+      condition: B
+      for: 10m
+      noDataState: Alerting
+      execErrState: OK
+      labels: { component: nightly, severity: warning }
+      annotations:
+        summary: "Nightly CronJob {{ $labels.cronjob }} last succeeded {{ printf \"%.0f\" (div $values.A.Value 3600) }}h ago"
+        description: "kube_cronjob_status_last_successful_time for claude-pods/{{ $labels.cronjob }} is over 30h old, so at least one scheduled run did not complete successfully. If the Job-failed rule did not also fire, the run never happened: check `kubectl -n claude-pods get cronjob {{ $labels.cronjob }}` for SUSPEND and LAST SCHEDULE, and `kubectl -n claude-pods get jobs` for a Job stuck Running past its deadline. NoData means the CronJob has never succeeded or no longer exists."
+      data:
+        - refId: A
+          relativeTimeRange: { from: 600, to: 0 }
+          datasourceUid: grafanacloud-prom
+          model: { expr: 'time() - max by (cronjob) (kube_cronjob_status_last_successful_time{namespace="claude-pods", cronjob=~"nightly-.*"})', instant: true, intervalMs: 1000, maxDataPoints: 43200, refId: A }
+        - refId: B
+          relativeTimeRange: { from: 0, to: 0 }
+          datasourceUid: __expr__
+          model:
+            refId: B
+            type: threshold
+            expression: A
+            intervalMs: 1000
+            maxDataPoints: 43200
+            conditions:
+              - evaluator: { type: gt, params: [108000] }  # 30 hours in seconds
+
+    # The scripts already say when something has gone wrong; nobody was
+    # listening. FATAL is every preflight refusal (no token, no repo list,
+    # no usable credential). REVERT FAILED is nightly-merge leaving main
+    # broken after a merge it could not undo — the Job still exits 0, so
+    # only this rule sees it. "no verdict" is pod 1 holding a PR because
+    # the test or review stage produced nothing it could parse, which is
+    # the symptom of most of the ways a run quietly breaks.
+    #
+    # 24h window for the same reason as the Job rule: one notification
+    # per bad night, cleared by the next.
+    - uid: nightly-log-fatal
+      title: Nightly pipeline logged a fatal error
+      condition: B
+      for: 5m
+      # count_over_time with no matching lines returns nothing, so a
+      # quiet night is NoData and must be OK.
+      noDataState: OK
+      execErrState: OK
+      labels: { component: nightly, severity: warning }
+      annotations:
+        summary: "Nightly pipeline logged {{ printf \"%.0f\" $values.A.Value }} FATAL / REVERT FAILED / no-verdict line(s) in the last 24h"
+        description: "A nightly script in claude-pods wrote a line matching FATAL, REVERT FAILED or no verdict in the last 24h. Read it in Loki: `{namespace=\"claude-pods\"} |~ \"FATAL|REVERT FAILED|no verdict\"`. FATAL is a preflight refusal (token, repo list or Claude credential — see scripts/claude-pods-login.sh). REVERT FAILED means main is broken and needs a human now. no verdict means a PR was held because a stage produced nothing parseable."
+      data:
+        - refId: A
+          relativeTimeRange: { from: 86400, to: 0 }
+          datasourceUid: loki-local
+          queryType: instant
+          model: { expr: 'sum(count_over_time({namespace="claude-pods"} |~ "FATAL|REVERT FAILED|no verdict" [24h]))', queryType: instant, intervalMs: 1000, maxDataPoints: 43200, refId: A }
+        - refId: B
+          relativeTimeRange: { from: 0, to: 0 }
+          datasourceUid: __expr__
+          model:
+            refId: B
+            type: threshold
+            expression: A
+            intervalMs: 1000
+            maxDataPoints: 43200
+            conditions:
+              - evaluator: { type: gt, params: [0] }
+
+    # The pipeline execs into claude-session-0, -1 and -2 by name, and
+    # credential repair copies from a healthy peer. The StatefulSet ran at
+    # 1/3 for an unknown window on 2026-10-29 and nothing said so; the
+    # missing peers are the direct cause of #57.
+    #
+    # Desired minus ready, not a filter on ready < desired: a healthy set
+    # returns 0 rather than an empty result, so noDataState can honestly
+    # be Alerting (the StatefulSet itself gone) without firing on health.
+    - uid: nightly-statefulset-degraded
+      title: claude-session StatefulSet has fewer ready replicas than declared
+      condition: B
+      # A rollout restart replaces one pod at a time and pulls a ~3GB
+      # image; 15m outlasts that without hiding a pod that stays down.
+      for: 15m
+      noDataState: Alerting
+      execErrState: OK
+      labels: { component: nightly, severity: warning }
+      annotations:
+        summary: "claude-pods/claude-session is missing {{ printf \"%.0f\" $values.A.Value }} ready replica(s)"
+        description: "The claude-session StatefulSet has had fewer ready replicas than spec.replicas for 15m. The nightly CronJobs exec into specific ordinals (pod 0 authors, pod 2 tests, pod 1 merges), so a missing pod is a missing stage, and credential repair needs a healthy peer to copy from. Check `kubectl -n claude-pods get pods -l app=claude-session` and `kubectl -n claude-pods describe statefulset claude-session`. NoData means the StatefulSet is gone."
+      data:
+        - refId: A
+          relativeTimeRange: { from: 900, to: 0 }
+          datasourceUid: grafanacloud-prom
+          model: { expr: 'max by (statefulset) (kube_statefulset_replicas{namespace="claude-pods", statefulset="claude-session"} - kube_statefulset_status_replicas_ready{namespace="claude-pods", statefulset="claude-session"})', instant: true, intervalMs: 1000, maxDataPoints: 43200, refId: A }
+        - refId: B
+          relativeTimeRange: { from: 0, to: 0 }
+          datasourceUid: __expr__
+          model:
+            refId: B
+            type: threshold
+            expression: A
+            intervalMs: 1000
+            maxDataPoints: 43200
+            conditions:
+              - evaluator: { type: gt, params: [0] }

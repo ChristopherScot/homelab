@@ -35,6 +35,10 @@ spec:
     matchLabels:
       dashboards: local
   datasource:
+    # Stable UID so alert rules (grafana-alertrules-nightly.yaml) can query
+    # Loki by reference. Without one the operator uses the CR's Kubernetes
+    # UID, which changes if this object is ever recreated.
+    uid: loki-local
     name: Loki
     type: loki
     access: proxy

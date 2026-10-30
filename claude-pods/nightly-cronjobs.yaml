@@ -36,6 +36,10 @@
 # Merges are gated on green CI as well as the review panel, but the
 # standing risk is real: review agents have been confidently wrong before.
 # PRs that fail the gate are left open and commented rather than merged.
+#
+# Nobody watches these run. monitoring/grafana-alertrules-nightly.yaml is
+# what reports a failed, missed or broken night; a Job that exits non-zero
+# is the signal it reads, so the scripts fail loudly rather than skipping.
 ---
 apiVersion: v1
 kind: ServiceAccount

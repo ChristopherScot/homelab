@@ -31,6 +31,9 @@ OWNER="${NIGHTLY_OWNER:-ChristopherScot}"
 STATE_DIR="${NIGHTLY_STATE_DIR:-/workspace/.nightly}"
 QUIET_MINUTES="${NIGHTLY_QUIET_MINUTES:-30}"
 LOG="$STATE_DIR/merge-$(date +%Y%m%d).log"
+# Vault-mounted secrets: the GitHub token and this pod's repo list.
+SECRETS_DIR="${NIGHTLY_SECRETS_DIR:-/run/secrets}"
+REPOS_FILE="$SECRETS_DIR/repos/pod1"
 
 # Prompts live as plain files so they can be edited and reviewed on their
 # own. Expand $VAR references in them without running the text through a
@@ -78,9 +81,18 @@ else
 fi
 echo "=== nightly-merge $(date -Is) model=$MODEL ==="
 
-GH_TOKEN="$(cat /run/secrets/git/token 2>/dev/null)"
+GH_TOKEN="$(cat "$SECRETS_DIR/git/token" 2>/dev/null)"
 export GH_TOKEN
 if [ -z "$GH_TOKEN" ]; then echo "FATAL: no GitHub token"; exit 1; fi
+
+# The repo list gets the same treatment as the token. Without this check,
+# `for repo in $(tr ... < file)` on a missing or unreadable file iterates
+# zero times and the job exits 0 — a night on which nothing COULD be
+# reviewed reported as a night with nothing TO review. Absence has to read
+# as "did not run", never as "nothing found".
+if [ ! -r "$REPOS_FILE" ] || [ ! -s "$REPOS_FILE" ]; then
+  echo "FATAL: repo list missing, empty or unreadable: $REPOS_FILE"; exit 1
+fi
 
 # Refuse to start on a credential that cannot work.
 #
@@ -130,7 +142,7 @@ pick_model
 
 now=$(date +%s)
 
-for repo in $(tr ',' ' ' < /run/secrets/repos/pod1); do
+for repo in $(tr ',' ' ' < "$REPOS_FILE"); do
   if [[ "$repo" != "$OWNER"/* ]]; then
     continue
   fi
