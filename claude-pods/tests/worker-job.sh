@@ -104,6 +104,7 @@ cat > "$tmp/bin/aws" <<EOF
 echo "aws \$*" >> "$tmp/calls.log"
 # aws s3 sync <source> <destination> ...
 dest=\$4
+[ -z "\$FAKE_AWS_DENY" ] || { echo "AccessDenied" >&2; exit 1; }
 for d in \$FAKE_AWS_DIRS; do mkdir -p "\$dest/\$d"; done
 EOF
 chmod +x "$tmp/bin/aws"
@@ -121,7 +122,14 @@ for missing in books skills plugins agents; do
   out=$(fetch "$dirs"); rc=$?
   check "a pull without $missing fails the pod" 1 "$rc"
   printf '%s' "$out" | grep -q "reference pull left no $missing" || { echo "FAIL: missing $missing is not named"; fail=1; }
+  printf '%s' "$out" | grep -q "seed-reference-job.yaml" || { echo "FAIL: missing $missing does not point at the seed Job"; fail=1; }
 done
+# A denied key fails the sync, and the pod with it, before any directory
+# check could blame the bucket's contents.
+out=$(FAKE_AWS_DENY=1 fetch "books skills plugins agents"); rc=$?
+check "a denied sync fails the pod" 1 "$rc"
+check "a denied sync is not blamed on the bucket" 0 \
+  "$(printf '%s' "$out" | grep -c "reference pull left no")"
 check "the init list matches what the seed Job uploads" \
   "$(grep -oE 'for d in [a-z ]+; do' "$here/worker/seed-reference-job.yaml")" \
   "$(grep -oE 'for d in [a-z ]+; do' "$tmp/fetch.sh")"

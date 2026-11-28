@@ -181,8 +181,11 @@ Not verified, and why:
 - **No shared lock between Jobs.** On a session pod the flock keeps two
   stages from overlapping; each Job holds its own `/tmp`, so the only
   guard against two attempts on one branch is the dispatcher's stale
-  timeout. The Job backend must delete or confirm-finished the previous
-  Job before issuing a replacement.
+  timeout. The Job backend must delete the previous Job and wait for its
+  pod to be gone before issuing a replacement. The Job's status is not
+  enough: it turns Failed the moment its pod starts terminating, while
+  the worker may still have up to 180 s of grace to push its `stash:`
+  checkpoint (seen live: no second pod, but Failed at once).
 - **Every worker log line appears twice in `kubectl logs`.** The worker
   writes to its stdout and to `/proc/1/fd/1` so that a worker exec'd
   into a pool pod reaches the container log; when the worker is PID 1

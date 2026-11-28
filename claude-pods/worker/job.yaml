@@ -109,9 +109,11 @@ spec:
               # directories seed-reference-job.yaml uploads. A bucket
               # seeded before agents joined fails here until reseeded,
               # which is the point: a stage without its reviewer
-              # subagents must not look like one that ran.
+              # subagents must not look like one that ran. A wrong or
+              # denied key never reaches this loop: the sync itself fails
+              # and set -e stops the pod with aws's own error.
               for d in books skills plugins agents; do
-                [ -d "$REFERENCE_DIR/$d" ] || { echo "reference pull left no $d; the bucket is unseeded or the key is wrong" >&2; exit 1; }
+                [ -d "$REFERENCE_DIR/$d" ] || { echo "reference pull left no $d; the bucket needs seeding (seed-reference-job.yaml)" >&2; exit 1; }
               done
               echo "pulled $(du -sh "$REFERENCE_DIR" | cut -f1) in $(( $(date +%s) - start ))s"
           volumeMounts:
