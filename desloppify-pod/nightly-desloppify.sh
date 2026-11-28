@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs desloppify against projects/webapp and merges the result into the
-# integration branch.
+# Runs one night's work source (DESLOP_SOURCE: quality or desloppify)
+# against projects/webapp and leaves the result as draft PRs stacked on the
+# integration branch. Nothing merges; the stack is reviewed in a batch.
 #
-# The merge happens here, not in the agent: the agent's policy refuses
-# `gh pr merge` outright, so the decision to land a change sits with this
-# script and its checks rather than with the thing that wrote the change.
+# The agent's policy refuses `gh pr merge` outright, so landing a change
+# is never the decision of the thing that wrote it.
 set -uo pipefail
 
 # The image sets PATH so the venv comes first, but that applies to the
@@ -17,11 +17,19 @@ DESLOPPIFY_VENV="${DESLOPPIFY_VENV:-/opt/desloppify-venv}"
 export PATH="$DESLOPPIFY_VENV/bin:$PATH"
 
 REPO="${DESLOP_REPO:-schoolhouse-world/app}"
-INTEGRATION_BRANCH="${DESLOP_INTEGRATION_BRANCH:-chris-agentic-looping}"
+SOURCE="${DESLOP_SOURCE:-desloppify}"
+case "$SOURCE" in
+  desloppify) BRANCH_PREFIX=desloppify; DEFAULT_TRUNK=chris-agentic-looping ;;
+  quality)    BRANCH_PREFIX=quality;    DEFAULT_TRUNK=quality-eval ;;
+  *) echo "FATAL: unknown DESLOP_SOURCE=$SOURCE" >&2; exit 1 ;;
+esac
+INTEGRATION_BRANCH="${DESLOP_INTEGRATION_BRANCH:-$DEFAULT_TRUNK}"
 PROJECT_PATH="projects/webapp"
 STATE_DIR="${DESLOP_STATE_DIR:-/workspace/.desloppify-state}"
 WORK_ROOT="${DESLOP_WORK_ROOT:-/workspace}"
-LOG="$STATE_DIR/desloppify-$(date +%Y%m%d).log"
+LOG="$STATE_DIR/$SOURCE-$(date +%Y%m%d).log"
+SOURCE_STATE="$STATE_DIR/webapp"
+[ "$SOURCE" = quality ] && SOURCE_STATE="$STATE_DIR/quality-webapp"
 HERE="${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}"
 
 # A faulted Longhorn volume answers every access with EIO rather than
@@ -88,7 +96,7 @@ publish_log() {
 }
 trap publish_log EXIT
 
-echo "=== nightly-desloppify $(date -Is) ==="
+echo "=== nightly-desloppify source=$SOURCE $(date -Is) ==="
 
 GH_TOKEN="$(cat /run/secrets/desloppify/token 2>/dev/null)"
 export GH_TOKEN
@@ -164,7 +172,13 @@ fi
 # --base keeps the trunk at the integration branch. main is never the
 # trunk and never a base; the guard above refuses the run if this token
 # can even see main's protection settings.
-branch="desloppify/webapp-$(date +%Y%m%d-%H%M)"
+if [ "$SOURCE" = quality ]; then
+  # shellcheck source=quality-steps.sh
+  . "$HERE/quality-steps.sh" || exit 1
+  quality_sync_trunk || exit 1
+fi
+
+branch="$BRANCH_PREFIX/webapp-$(date +%Y%m%d-%H%M)"
 
 # Resume an unfinished run before starting a new one.
 #
@@ -188,11 +202,11 @@ branch="desloppify/webapp-$(date +%Y%m%d-%H%M)"
 # a human is reading.
 resume_branch=""
 if stack_json=$( (cd "$dir" && GH_PAGER=cat gh stack view --json) 2>/dev/null ); then
-  resume_branch=$(printf '%s' "$stack_json" | jq -r '
+  resume_branch=$(printf '%s' "$stack_json" | jq -r --arg prefix "$BRANCH_PREFIX/" '
     .branches
     | last
     | select(.pr == null)
-    | select(.name | startswith("desloppify/"))
+    | select(.name | startswith($prefix))
     | .name // empty' 2>/dev/null)
 fi
 # `pr: null` is necessary but not sufficient. A branch whose PR was
@@ -221,7 +235,7 @@ fi
 # check that out instead. Any member reaches the whole stack.
 prev_pr=$(gh pr list --repo "$REPO" --base "$INTEGRATION_BRANCH" --state open \
             --json number,headRefName,createdAt \
-            --jq '[.[] | select(.headRefName | startswith("desloppify/"))]
+            --jq '[.[] | select(.headRefName | startswith("'"$BRANCH_PREFIX"'/"))]
                   | sort_by(.createdAt) | last | .number' 2>/dev/null)
 
 # gh stack has no -C; it acts on the repo in the current directory, and
@@ -249,6 +263,9 @@ if [ -n "$resume_branch" ]; then
     exit 1
   fi
   echo "work branch: $branch (resumed; picking up where the last run stopped)"
+  if [ "$SOURCE" = quality ]; then
+    quality_reset_resumed "$stack_json" || exit 1
+  fi
 elif [ -n "$prev_pr" ] && [ "$prev_pr" != "null" ] \
    && (cd "$dir" && gh stack checkout "$prev_pr" >/dev/null 2>&1); then
   echo "found the existing stack via PR #$prev_pr"
@@ -302,6 +319,7 @@ fi
 # desloppify keeps its queue in .desloppify. The clone is reset between
 # runs, so the real directory lives on the PVC and is linked in - that is
 # what makes the work incremental rather than restarting every night.
+if [ "$SOURCE" = desloppify ]; then
 mkdir -p "$STATE_DIR/webapp"
 rm -rf "$dir/.desloppify"
 ln -s "$STATE_DIR/webapp" "$dir/.desloppify"
@@ -327,6 +345,7 @@ if ! command -v desloppify >/dev/null 2>&1; then
   echo "       expected it at $DESLOPPIFY_VENV/bin/desloppify"
   exit 1
 fi
+fi
 
 report="$STATE_DIR/report-$(date +%Y%m%d-%H%M).json"
 
@@ -348,13 +367,14 @@ set_directives() (
     "One cluster at a time. Finish it, commit it alone, then 'gh stack add' the next branch. One 'gh stack submit' at the end, never 'gh pr create'. Do not pass --open: these open as drafts for a human to read first. Same budget as always - the same work, in reviewable pieces." \
     >/dev/null 2>&1 || echo "WARNING: could not set the execute directive"
 )
-set_directives
+[ "$SOURCE" = desloppify ] && set_directives
 
 run_once() {
   "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/run.py" \
     --repo "$REPO" --dir "$dir" --branch "$branch" \
     --integration-branch "$INTEGRATION_BRANCH" \
-    --state-dir "$STATE_DIR/webapp" \
+    --source "$SOURCE" "${task_args[@]}" \
+    --state-dir "$SOURCE_STATE" \
     --audit "$STATE_DIR/audit-$(date +%Y%m%d).jsonl" \
     --max-cost "${DESLOP_MAX_COST_USD:-50}" \
     --timeout "${DESLOP_TIMEOUT_S:-7200}" \
@@ -370,6 +390,16 @@ run_once() {
 #
 # One retry, because there are two accounts - a loop would be designing
 # for a third that does not exist.
+task_args=()
+if [ "$SOURCE" = quality ]; then
+  quality_prepare || exit 1
+  if [ -n "$QUALITY_IDLE" ]; then
+    echo "=== nightly quality complete (nothing left to plan) $(date -Is) ==="
+    exit 0
+  fi
+  task_args=(--task "$QUALITY_TASK")
+fi
+
 run_once
 rc=$?
 # Any exhaustion reason, not just api_error_429. run.py writes
@@ -391,6 +421,11 @@ if [ "$rc" -ne 0 ] \
   fi
 fi
 echo "run rc=$rc report=$report"
+
+if [ "$SOURCE" = quality ]; then
+  quality_publish "$report"
+  exit $?
+fi
 
 # One logfmt line per run. The report reaches Loki either way, but as
 # pretty-printed JSON it can only be matched as text; these fields are

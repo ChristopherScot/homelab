@@ -1,23 +1,74 @@
 # desloppify pod
 
-Runs [desloppify](https://github.com/peteromallet/desloppify) against
-`projects/webapp` in `schoolhouse-world/app`, opens a PR against the
-integration branch, and merges it there.
+Runs nightly against `projects/webapp` in `schoolhouse-world/app` and opens
+draft PRs as a gh-stack on an integration branch. Nothing merges: the stack
+is reviewed in a batch about once a month. Each night builds on the last, so
+a run sees the code as if earlier fixes had already landed.
+
+`DESLOP_SOURCE` picks what the night works on:
+
+| Source | Trunk | Branches | What decides the work |
+|---|---|---|---|
+| `quality` (selected; pod paused) | `quality-eval` | `quality/webapp-*` | Deterministic detectors, ranked by the runner |
+| `desloppify` | `chris-agentic-looping` | `desloppify/webapp-*` | desloppify's own queue and LLM review |
+
+## The quality source
+
+The runner, not the agent, decides what is worth fixing:
+
+1. **Trunk.** `quality-eval` mirrors main: it is fast-forwarded to
+   `origin/main` each night and `gh stack sync` rebases the stack onto it,
+   so a month of stacked work keeps applying to current main.
+2. **Detect** (`quality.py detect`). fallow (dead code, import cycles,
+   duplication, complexity hotspots), qlty smells (corroborates complexity)
+   and zizmor (workflow hardening) run on the top of the stack. Raw output is
+   kept per night under `$DESLOP_STATE_DIR/quality-webapp/<night>/`.
+3. **Plan** (`quality.py plan`). One task per night: categories rotate
+   least-recently-attempted first, and the batch is one coherent change (a
+   directory's dead exports, one cycle, one duplicated block, one function).
+   Findings already claimed by an open PR, rejected, or failed twice are
+   skipped, per `ledger.json`.
+4. **Fix.** The agent gets only that task and may not use `gh`. Its prompt
+   lists the gate's rules, rendered from `gate.describe_rules`.
+5. **Gate** (`quality.py gate`). The detectors run again. The commit is
+   refused if a targeted finding remains, a new import cycle appears, a
+   complexity or duplication finding just moved, a suppression comment was
+   added, comments exceed a quarter of the added lines, anything outside
+   `projects/webapp` changed, or `yarn lint` or the related tests fail.
+6. **Publish.** Only a passing commit is submitted, by the runner. The claim
+   is written to the ledger first, keyed by branch, and reconciled against
+   GitHub by branch name on every run, so a kill between submitting and
+   recording orphans nothing. The PR body lists only the checks that ran.
+
+A night is one unit: gated and recorded, or thrown away. A refused change
+costs its findings one of two attempts; a night that never reached a
+verdict (rate limit, timeout, failed migration, kill) costs none. A resumed
+branch is reset to its stack parent first, so work an interrupted night
+committed can never reach a PR ungated.
+
+**Rejecting work:** add the `quality-rejected` label. That leaves the stack
+intact, which closing a mid-stack PR does not. Closing still counts as a
+rejection, for the month-end review. Either way the findings are never
+attempted again.
+
+`workflow-hardening` is detected but not planned: changing
+`.github/workflows` needs the Workflows permission the PAT does not have.
 
 ## main is unreachable
 
-Four independent layers, in the order they stop a mistake:
-
 1. **Credential.** A fine-grained PAT scoped to this one repo with
-   Contents + Pull requests write and no Administration scope, so branch
-   protection cannot be removed. `nightly-desloppify.sh` refuses to start
-   if the token can read main's protection, which an over-scoped token can.
+   Contents + Pull requests write and no Administration scope.
+   `nightly-desloppify.sh` refuses to start if the token can read main's
+   protection, which an over-scoped token can.
 2. **Tool policy** (`policy.py`), consulted from a `PreToolUse` hook before
-   every tool call. Pushes to a protected branch, PRs based on anything but
-   the integration branch, `gh pr merge`, and protection-API calls are all
-   refused before they execute.
-3. **Branch protection** on the integration branch.
+   every tool call. Pushes, PRs based on anything but the integration
+   branch, `gh pr merge`, `gh stack submit --open` and protection-API calls
+   are refused before they execute.
+3. **The pre-push hook** the runner installs, which refuses protected
+   branches for pushes the policy never sees.
 4. **The prompt**, which is the weakest and is treated as such.
+
+The integration branches are not protected.
 
 `can_use_tool` is deliberately not used: it is consulted only for calls the
 CLI has not already auto-approved. Measured, five of five read-only
@@ -27,26 +78,21 @@ commands bypassed it while a `PreToolUse` hook saw every one.
 
 | File | What |
 |---|---|
+| `nightly-desloppify.sh` | Branch and stack setup, the run, reporting |
+| `run.py` | One agent session: hook, prompt per source, structured report |
 | `policy.py` | The allow/deny decision for every tool call |
-| `test_policy.py` | 108 cases; `python3 test_policy.py` |
-| `run.py` | One session: hook, structured report, budget cap |
-| `nightly-desloppify.sh` | Branch setup, state symlink, PR verification, merge |
+| `quality-steps.sh` | The quality source's trunk sync, prepare and publish steps |
+| `quality.py` | detect / refresh / plan / gate / record / pr-body |
+| `findings.py` | Detector output normalized into one shape |
+| `ledger.py` | What has been claimed, rejected, merged or failed |
+| `planner.py` | Category rotation and batching |
+| `gate.py` | Diff and resolution checks |
+| `fallowrc.json`, `qlty.toml` | Detector configs |
 
-## State
-
-desloppify's queue lives on the PVC at `$DESLOP_STATE_DIR/webapp` and is
-symlinked into the clone as `.desloppify`, so work is incremental across
-runs rather than restarting each night.
+Tests: `python3 test_policy.py`, `test_quality.py`, `test_report.py`,
+`test_timeout.py`, and the `test-*.sh` scripts.
 
 ## Why webapp only
 
-`app` is a yarn-workspaces monorepo with nine projects in `projects/`.
-desloppify's docs are explicit that scanning a parent containing several
-programs "mixes state and path context, producing unreliable results", so
+`app` is a yarn-workspaces monorepo with nine projects in `projects/`, and
 the scan is scoped to the one project the repo's own lint scripts target.
-
-## Merging
-
-The agent cannot merge; `gh pr merge` is refused by policy. The runner
-merges, and only after checking the PR's base is the integration branch and
-every changed file is inside `projects/webapp`.
