@@ -154,6 +154,14 @@ else
   esac
 fi
 
+init_line=$(grep -n 'gh stack init "$branch"' "$script" | head -1 | cut -d: -f1)
+trunk_line=$(grep -n 'checkout --quiet -B "$INTEGRATION_BRANCH"' "$script" | head -1 | cut -d: -f1)
+if [ -z "$trunk_line" ] || [ -z "$init_line" ] || [ "$trunk_line" -gt "$init_line" ]; then
+  echo "FAIL: a new stack must start from the trunk: the clone is shared, and"
+  echo "      gh stack init refuses a HEAD already in the other source's stack"
+  fail=1
+fi
+
 prefix="quality/"
 check "the quality source resumes its own unsubmitted branch" \
   '{"branches":[{"name":"quality/webapp-1","pr":201},

@@ -66,8 +66,11 @@ quality_prepare() {
   QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M)"
   mkdir -p "$QUALITY_NIGHT" || return 1
 
-  if ! (cd "$dir" && yarn install --immutable >/dev/null 2>&1); then
+  local install_out
+  if ! install_out=$( (cd "$dir" && yarn install --immutable) 2>&1 ); then
     echo "FATAL: yarn install --immutable failed on $branch"
+    printf '%s\n' "$install_out" | grep -E 'YN0001|YN0009|YN0028|Error|error' | tail -10
+    printf '%s\n' "$install_out" | tail -5
     return 1
   fi
 

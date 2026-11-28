@@ -16,7 +16,9 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-spec="$here/desloppify-statefulset.yaml"
+pod="${POD:-desloppify}"
+dir="${POD_DIR:-$here}"
+spec="$dir/$pod-statefulset.yaml"
 compose="${APP_REPO:-$HOME/app}/projects/webapp/src/tests/docker-compose.yml"
 fail=0
 

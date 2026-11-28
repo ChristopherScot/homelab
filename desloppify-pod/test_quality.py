@@ -302,3 +302,12 @@ assert "tests not run" in body and "related tests pass" not in body, \
 assert "`quality-eval`" in body
 
 print("test_quality: review fixes pinned")
+
+for command in ("yarn lint", "cd /workspace/app && yarn lint", "npm run lint"):
+    assert not policy.check_tool("Bash", {"command": command}, runner_publishes=True).allow, \
+        f"`{command}` OOM-killed the first cluster run; it must be refused"
+for command in ("yarn lint:typecheck", "yarn lint:oxlint", "yarn lint:biome"):
+    assert policy.check_tool("Bash", {"command": command}, runner_publishes=True).allow
+assert policy.check_tool("Bash", {"command": "yarn lint"}).allow, \
+    "the desloppify source is left as it was"
+print("test_quality: parallel lint refused in quality mode")

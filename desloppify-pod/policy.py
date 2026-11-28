@@ -930,6 +930,11 @@ def check_tool(name: str, payload: dict, *, runner_publishes: bool = False) -> D
         if runner_publishes and _invokes_gh(command):
             return Decision(False, "the runner opens the PR after its gate; "
                                    "commit your change and stop")
+        if runner_publishes and any(re.fullmatch(r"(yarn|npm run)\s+lint", c.strip())
+                                    for c in _split_commands(command.strip())):
+            return Decision(False, "`yarn lint` runs its type-checkers in parallel and "
+                                   "exceeds this pod's memory; run lint:typecheck, "
+                                   "lint:oxlint and lint:biome one at a time")
         return check_bash(command)
     if name in ALLOWED_TOOLS:
         return Decision(True, f"{name} allowed")

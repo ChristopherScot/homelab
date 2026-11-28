@@ -43,6 +43,7 @@ apps=(
   "claude-pods claude-pod app-of-apps/apps/claude-pods.yaml"
   "claude-pods/task claude-task app-of-apps/apps/claude-task.yaml"
   "desloppify-pod desloppify-pod app-of-apps/apps/desloppify-pod.yaml"
+  "quality-pod desloppify-pod app-of-apps/apps/quality-pod.yaml"
 )
 
 for entry in "${apps[@]}"; do
@@ -117,5 +118,5 @@ yq -e '.spec.ignoreDifferences[]
 yq -e '.spec.syncPolicy.syncOptions[] | select(. == "RespectIgnoreDifferences=true")' "$root" >/dev/null 2>&1 ||
   fail "$root lacks RespectIgnoreDifferences=true; the ignore applies to diffs but not to syncs"
 
-[ "$failed" -eq 0 ] && echo "PASS - all three apps digest-pinned, IfNotPresent at every ref, updater can read the pull secret, root app leaves the digest alone"
+[ "$failed" -eq 0 ] && echo "PASS - all ${#apps[@]} apps digest-pinned, IfNotPresent at every ref, updater can read the pull secret, root app leaves the digest alone"
 exit "$failed"

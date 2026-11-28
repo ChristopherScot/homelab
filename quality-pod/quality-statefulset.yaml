@@ -1,0 +1,189 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: quality
+  namespace: claude-pods
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: quality
+  namespace: claude-pods
+spec:
+  serviceName: quality
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 1
+  selector:
+    matchLabels:
+      app: quality
+  template:
+    metadata:
+      labels:
+        app: quality
+    spec:
+      serviceAccountName: quality
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: claude-session
+      securityContext:
+        fsGroup: 1000
+      imagePullSecrets:
+        - name: ghcr-pull
+      initContainers:
+        - name: postgres-test
+          restartPolicy: Always
+          image: postgres:16-alpine
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data-tests/pgdata
+            - name: POSTGRES_USER
+              value: shw
+            - name: POSTGRES_PASSWORD
+              value: shw
+            - name: POSTGRES_DB
+              value: shw
+            - name: TZ
+              value: UTC
+            - name: PGTZ
+              value: UTC
+          args: ["-p", "5430"]
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-p", "5430", "-U", "shw"]
+            periodSeconds: 2
+            failureThreshold: 30
+          volumeMounts:
+            - name: test-pgdata
+              mountPath: /var/lib/postgresql/data-tests
+          resources:
+            requests:
+              cpu: 10m
+              memory: 448Mi
+            limits:
+              memory: 512Mi
+
+        - name: redis-tests
+          restartPolicy: Always
+          image: redis:6-alpine
+          args: ["--port", "6377"]
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "-p", "6377", "ping"]
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 192Mi
+            limits:
+              memory: 256Mi
+
+        - name: hasura-tests
+          restartPolicy: Always
+          image: hasura/graphql-engine:v2.45.1
+          env:
+            - name: HASURA_GRAPHQL_SERVER_PORT
+              value: "8078"
+            - name: HASURA_GRAPHQL_DATABASE_URL
+              value: postgres://shw:shw@localhost:5430/shw
+            - name: HASURA_GRAPHQL_ENABLE_CONSOLE
+              value: "false"
+            - name: HASURA_GRAPHQL_ADMIN_SECRET
+              value: myadminsecretkey
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8078
+            periodSeconds: 2
+            failureThreshold: 45
+          resources:
+            requests:
+              cpu: 10m
+              memory: 640Mi
+            limits:
+              memory: 768Mi
+      containers:
+        - name: quality
+          image: ghcr.io/christopherscot/desloppify-pod:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sleep", "infinity"]
+          env:
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: quality-claude
+                  key: oauth-token
+                  optional: true
+            - name: NODE_OPTIONS
+              value: "--max_old_space_size=6144"
+            - name: DESLOP_STATE_DIR
+              value: /workspace/.quality-state
+            - name: DESLOP_WORK_ROOT
+              value: /workspace
+            - name: DESLOP_SOURCE
+              value: quality
+            - name: DESLOP_GIT_TOKEN_FILE
+              value: /run/secrets/git/token
+            - name: GIT_AUTHOR_NAME
+              value: ChristopherScot
+            - name: GIT_COMMITTER_NAME
+              value: ChristopherScot
+            - name: GIT_AUTHOR_EMAIL
+              value: 16506996+ChristopherScot@users.noreply.github.com
+            - name: GIT_COMMITTER_EMAIL
+              value: 16506996+ChristopherScot@users.noreply.github.com
+          volumeMounts:
+            - name: home
+              mountPath: /home/node
+            - name: workspace
+              mountPath: /workspace
+            - name: quality-git
+              mountPath: /run/secrets/git
+              readOnly: true
+            - name: quality-claude
+              mountPath: /run/secrets/claude
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 7Gi
+            limits:
+              memory: 8Gi
+
+      volumes:
+        - name: test-pgdata
+          emptyDir: {}
+        - name: quality-git
+          secret:
+            secretName: quality-git
+            optional: true
+        - name: quality-claude
+          secret:
+            secretName: quality-claude
+            optional: true
+  volumeClaimTemplates:
+    - metadata:
+        name: home
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: longhorn-single-ssd
+        resources:
+          requests:
+            storage: 5Gi
+    - metadata:
+        name: workspace
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: longhorn-single-ssd
+        resources:
+          requests:
+            storage: 25Gi

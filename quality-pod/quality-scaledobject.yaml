@@ -1,0 +1,26 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: quality
+  namespace: claude-pods
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: quality
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  cooldownPeriod: 300
+  triggers:
+    - type: cron
+      metadata:
+        timezone: America/New_York
+        start: 55 2 * * *
+        end: 30 6 * * *
+        desiredReplicas: "1"
+    - type: kubernetes-workload
+      metadata:
+        podSelector: 'quality.homelab/run=active'
+        value: "1"

@@ -98,7 +98,7 @@ trap publish_log EXIT
 
 echo "=== nightly-desloppify source=$SOURCE $(date -Is) ==="
 
-GH_TOKEN="$(cat /run/secrets/desloppify/token 2>/dev/null)"
+GH_TOKEN="$(cat "${DESLOP_GIT_TOKEN_FILE:-/run/secrets/desloppify/token}" 2>/dev/null)"
 export GH_TOKEN
 if [ -z "$GH_TOKEN" ]; then echo "FATAL: no GitHub token"; exit 1; fi
 
@@ -295,6 +295,12 @@ elif [ -n "$prev_pr" ] && [ "$prev_pr" != "null" ] \
   fi
   echo "work branch: $branch (added to the stack)"
 else
+  if ! co_err=$(git -C "$dir" checkout --quiet -B "$INTEGRATION_BRANCH" \
+                  "origin/$INTEGRATION_BRANCH" 2>&1); then
+    echo "FATAL: cannot check out $INTEGRATION_BRANCH to start a stack on it"
+    echo "$co_err" | head -5
+    exit 1
+  fi
   if ! init_err=$( (cd "$dir" && gh stack init "$branch" \
                       --base "$INTEGRATION_BRANCH") 2>&1 ); then
     echo "FATAL: gh stack init failed"
