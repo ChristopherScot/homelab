@@ -1,0 +1,200 @@
+# One dispatcher-issued command as a Job: the Go worker from the task
+# image, run once in the foreground, on a pod that owns nothing durable.
+#
+# Not applied as-is. run-job.sh fills in what differs per attempt - the
+# name, the stage/task/command labels, the worker's arguments and the
+# digest-pinned image - and creates the result:
+#
+#   claude-pods/worker/run-job.sh <author|test|merge> <task> <owner/repo> <command>
+#
+# What the pod does, in order:
+#   1. fetch-reference pulls books, skills and plugins from Garage with
+#      the read-only key into an emptyDir that becomes the worker's home.
+#      A failed pull fails the pod before the worker starts, so missing
+#      books can never look like a stage that ran.
+#   2. the worker container boots the task image's entrypoint with the
+#      command's identity as arguments. It trusts the one repository the
+#      worker will clone, then execs kaneo-worker, which fetches the
+#      frozen prompt from the dispatcher, clones the repository with the
+#      mounted token, runs Claude with the usual permissions and account
+#      failover, and reports the result. The worker is PID 1, so the
+#      SIGTERM a deleted pod receives goes straight to its checkpoint
+#      path. The entrypoint never reads the hostname.
+#   3. the container exits with the worker. backoffLimit 0 means a failed
+#      attempt stays failed: the dispatcher owns retries (15 minutes
+#      unclaimed, 4 hours stale), and a second pod on the same branch
+#      would overlap the first.
+#
+# The seed Job (seed-reference-job.yaml) writes the bucket with the other
+# key; nothing here can.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kaneo-worker
+  namespace: claude-pods
+  labels:
+    # Not app=claude-session (session-sleep's pod selection) and not
+    # app=claude-task (the pool StatefulSet's selector): a worker Job
+    # must never be counted, slept or adopted as either. Cleanup is
+    # scoped the same way: kubectl delete jobs -n claude-pods -l app=kaneo-worker
+    app: kaneo-worker
+spec:
+  backoffLimit: 0
+  completions: 1
+  parallelism: 1
+  # A backstop above every budget the worker gives itself: up to 4 hours
+  # of Claude, 2 minutes per tool, 20 minutes of post-merge CI watching,
+  # plus the shutdown budgets below. Reaching it means a wedged worker.
+  # Kubernetes then deletes the pod gracefully, which is the same SIGTERM
+  # path, not a retry.
+  activeDeadlineSeconds: 18000
+  # A finished Job keeps its pod, and so its log, for a day. The result
+  # itself lives on the card and the pull request, not here.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: kaneo-worker
+    spec:
+      restartPolicy: Never
+      # What the worker spends after SIGTERM, in sequence: the author
+      # commits and pushes a checkpoint (2 minutes) then reports (30
+      # seconds); the test stage reports (90 seconds) then resets its
+      # scratch (30 seconds). Each tool gets 2 seconds to die after its
+      # kill. 180 covers either path with room; the same figure the
+      # session pods reserve for the same worker.
+      terminationGracePeriodSeconds: 180
+      # The session pods' ServiceAccount (cluster-admin, ../rbac.yaml):
+      # the stages already run with it there, and the cards they work
+      # include cluster changes. Narrowing it is its own decision.
+      serviceAccountName: claude-session
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: fetch-reference
+          image: amazon/aws-cli:2.17.0
+          # Write the home as the worker's uid, so what lands here is the
+          # agent's to read and extend; root-owned books would be
+          # readable but ~/.claude would not be writable.
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+          env:
+            - name: HOME
+              value: /tmp
+          envFrom:
+            - secretRef:
+                name: garage-s3-reference
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              start=$(date +%s)
+              aws s3 sync s3://claude-reference/ /home/node/.claude/ --only-show-errors
+              for d in books skills plugins; do
+                [ -d "/home/node/.claude/$d" ] || { echo "reference pull left no $d; the bucket is unseeded or the key is wrong" >&2; exit 1; }
+              done
+              echo "pulled $(du -sh /home/node/.claude | cut -f1) in $(( $(date +%s) - start ))s"
+          volumeMounts:
+            - name: home
+              mountPath: /home/node
+      containers:
+        - name: worker
+          # run-job.sh replaces this with the digest the claude-task
+          # Application currently pins (argocd-image-updater writes it on
+          # the live StatefulSet) and refuses to launch on a bare tag, so
+          # each attempt records the exact image it ran and a build that
+          # lands on :latest changes only future attempts.
+          image: ghcr.io/christopherscot/claude-task:latest
+          imagePullPolicy: IfNotPresent
+          # args: <stage> <task> <owner/repo> <command>, set by run-job.sh;
+          # the image's entrypoint takes them (task/entrypoint.sh).
+          env:
+            # Git identity for commits made by the stages. Same as the
+            # session pods so nothing downstream sees a new author.
+            - name: GIT_AUTHOR_NAME
+              value: "Chris (claude-pod)"
+            - name: GIT_COMMITTER_NAME
+              value: "Chris (claude-pod)"
+            - name: GIT_AUTHOR_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: claude-git-identity
+                  key: email
+                  optional: true
+            - name: GIT_COMMITTER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: claude-git-identity
+                  key: email
+                  optional: true
+            # Kernel (kernel.sh) API key for `kbrowser` cloud browsers.
+            - name: KERNEL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kernel-api
+                  key: api_key
+                  optional: true
+          volumeMounts:
+            # The home the init container filled: reference material,
+            # then whatever Claude and the build tools write.
+            - name: home
+              mountPath: /home/node
+            # The repository clone and the worker's command archive under
+            # /workspace/.nightly. Gone with the pod: the archive is a
+            # record of this attempt, not recovery storage. Recovery is
+            # the checkpoint the worker pushes.
+            - name: workspace
+              mountPath: /workspace
+            # The worker reads /run/secrets/git/token and hands it to every
+            # tool as GH_TOKEN.
+            - name: git-creds
+              mountPath: /run/secrets/git
+              readOnly: true
+            # Kaneo API key: authenticates the worker's reports to the
+            # dispatcher. The worker makes no direct Kaneo calls.
+            - name: kaneo-api
+              mountPath: /run/secrets/kaneo
+              readOnly: true
+            # Claude subscription tokens (work, personal) for the worker's
+            # account failover.
+            - name: claude-oauth
+              mountPath: /run/secrets/claude
+              readOnly: true
+          # Same reservation and ceiling as the session pods; see
+          # ../statefulset.yaml for the reasoning.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+      volumes:
+        # No PersistentVolumeClaim anywhere below, which is the point:
+        # nothing outlives the pod, nothing is shared with another worker,
+        # and nothing has to be attached before a pod can schedule. The
+        # limits are the sizes the session pods' PVCs grew to.
+        - name: home
+          emptyDir:
+            sizeLimit: 15Gi
+        - name: workspace
+          emptyDir:
+            sizeLimit: 10Gi
+        - name: git-creds
+          secret:
+            secretName: claude-git-creds
+        # optional, like the session pods: a pod that starts before an
+        # ExternalSecret has synced should come up and fail the worker's
+        # own credential check with a clear message, and so fail the Job,
+        # rather than sit in CreateContainerConfigError until
+        # activeDeadlineSeconds.
+        - name: kaneo-api
+          secret:
+            secretName: kaneo-api
+            optional: true
+        - name: claude-oauth
+          secret:
+            secretName: claude-oauth
+            optional: true

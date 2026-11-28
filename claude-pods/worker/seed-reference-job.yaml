@@ -32,7 +32,9 @@ spec:
             - |
               set -eu
               E="$AWS_ENDPOINT_URL"
-              for d in books skills plugins; do
+              # agents too: the prompts name reviewer subagents by file,
+              # and a worker that boots from the bucket has no other copy.
+              for d in books skills plugins agents; do
                 src="/src/.claude/$d"
                 if [ ! -d "$src" ]; then
                   echo "skip $d: not present on the source volume"

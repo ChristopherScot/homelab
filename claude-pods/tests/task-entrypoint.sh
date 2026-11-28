@@ -43,11 +43,12 @@ printf 'ghp_fake\n' > "$tmp/secrets/git/token"
 # pod0's list: one already present, one slug, one full URL, one junk ref.
 printf 'owner/present, owner/missing\nhttps://example.com/elsewhere.git\njunk\n' > "$tmp/secrets/repos/pod0"
 
+# run <hostname> [entrypoint arguments...]
 run() {
   : > "$tmp/calls.log"
   HOSTNAME=$1 HOME="$tmp/home" PATH="$tmp/bin:$PATH" \
     TASK_WORKSPACE="$tmp/workspace" TASK_SECRETS_DIR="$tmp/secrets" TASK_SKILLS_DIR="$tmp/skills" \
-    bash "$script" 2>&1
+    bash "$script" "${@:2}" 2>&1
 }
 
 check() {
@@ -117,5 +118,41 @@ check "still idles after a failed clone" 1 "$(grep -c '^sleep infinity$' "$tmp/c
 jq -e --arg d "$tmp/workspace/missing" '.projects[$d].hasTrustDialogAccepted == true' "$tmp/home/.claude.json" >/dev/null 2>&1 \
   || { echo "FAIL: trust not written after another repo's clone failed"; fail=1; }
 
-[ "$fail" -eq 0 ] && echo "PASS: task entrypoint clones its ordinal's missing repos with the mounted token, trusts them, seeds skills and idles"
+# 8. One-command shape (worker/job.yaml): the arguments name the role and
+#    repository, so the pod0 list on disk and the hostname's ordinal are
+#    never consulted; the one repo is trusted before the worker clones
+#    it; and the script becomes the worker rather than idling, with the
+#    worker's argv and exit status intact.
+cat > "$tmp/bin/kaneo-worker" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" > "$tmp/worker.args"
+echo "kaneo-worker pid=\$\$ parent=\$PPID" >> "$tmp/calls.log"
+exit 17
+EOF
+chmod +x "$tmp/bin/kaneo-worker"
+printf 'ghp_fake\n' > "$tmp/secrets/git/token"
+rm -rf "$tmp/home/.claude.json" "$tmp/workspace/missing"
+out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
+check "exits with the worker's status" 17 "$rc"
+printf '%s\n' author 'task id' owner/commanded cmd1 > "$tmp/want"
+diff -u "$tmp/want" "$tmp/worker.args" || { echo "FAIL: worker argv altered"; fail=1; }
+check "clones nothing itself: the worker clones after authorization" 0 "$(grep -c 'git clone' "$tmp/calls.log")"
+check "never idles" 0 "$(grep -c '^sleep' "$tmp/calls.log")"
+printf '%s' "$out" | grep -q 'pod ordinal' && { echo "FAIL: one-command shape read the hostname ordinal"; fail=1; }
+for dir in "$tmp/workspace" "$tmp/workspace/commanded"; do
+  jq -e --arg d "$dir" '.projects[$d].hasTrustDialogAccepted == true' "$tmp/home/.claude.json" >/dev/null 2>&1 \
+    || { echo "FAIL: $dir is not pre-trusted for the commanded worker"; fail=1; }
+done
+jq -e --arg d "$tmp/workspace/missing" '.projects[$d] == null' "$tmp/home/.claude.json" >/dev/null 2>&1 \
+  || { echo "FAIL: one-command shape trusted pod0's list"; fail=1; }
+check "image skill still seeded" "kernel skill" "$(cat "$tmp/home/.claude/skills/kernel/SKILL.md")"
+
+# 9. Anything between the two shapes is a usage error, not a pool pod
+#    that quietly idles under a Job.
+: > "$tmp/calls.log"
+out=$(run kaneo-author-xyz author 'task id'); rc=$?
+check "wrong argument count is usage" 2 "$rc"
+check "touches nothing on a usage error" 0 "$(wc -l < "$tmp/calls.log" | tr -d ' ')"
+
+[ "$fail" -eq 0 ] && echo "PASS: task entrypoint clones its ordinal's missing repos with the mounted token, trusts them, seeds skills and idles; given a command it trusts its repo and becomes the worker"
 exit "$fail"
