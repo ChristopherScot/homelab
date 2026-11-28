@@ -126,10 +126,11 @@ nothing dispatches to `claude-task`. The split does not scale, delete or
 replace any session pod, change the session image or its workflow, or
 enrol a second image on the `claude-pods` Application.
 
-This image also runs one command at a time as a Job: `../worker/job.yaml`
-and `../worker/run-job.sh`, which read the digest the updater pins on the
-`claude-task` StatefulSet here. ../worker/README.md is the state of that
-work; launching those Jobs from the dispatcher is CLA-25.
+This image also runs one command at a time as a Job: `../worker/job.yaml`,
+filled in by `../worker/run-job.sh`, which reads the digest the updater
+pins on the `claude-task` StatefulSet here and writes it into the Job.
+../worker/README.md is the state of that work; launching those Jobs from
+the dispatcher is CLA-25.
 
 Retargeting the pool is a later card. It has to:
 
