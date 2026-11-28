@@ -5,11 +5,14 @@ draft PRs as a gh-stack on an integration branch. Nothing merges: the stack
 is reviewed in a batch about once a month. Each night builds on the last, so
 a run sees the code as if earlier fixes had already landed.
 
-`DESLOP_SOURCE` picks what the night works on:
+This directory holds the runner and harness, and deploys the `desloppify`
+source (currently paused). The `quality` source runs from the same image
+in its own pod; see `quality-pod/`. `DESLOP_SOURCE` picks what a night
+works on:
 
 | Source | Trunk | Branches | What decides the work |
 |---|---|---|---|
-| `quality` (selected) | `quality-eval` | `quality/webapp-*` | Deterministic detectors, ranked by the runner |
+| `quality` (deployed by `quality-pod/`) | `quality-eval` | `quality/webapp-*` | Deterministic detectors, ranked by the runner |
 | `desloppify` | `chris-agentic-looping` | `desloppify/webapp-*` | desloppify's own queue and LLM review |
 
 ## The quality source

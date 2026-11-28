@@ -10,12 +10,16 @@ on:
     paths:
       - 'desloppify-pod/**'
       - 'app-of-apps/apps/desloppify-pod.yaml'
+      - 'quality-pod/**'
+      - 'app-of-apps/apps/quality-pod.yaml'
       - '.github/workflows/desloppify-tests.yml'
   push:
     branches: [main]
     paths:
       - 'desloppify-pod/**'
       - 'app-of-apps/apps/desloppify-pod.yaml'
+      - 'quality-pod/**'
+      - 'app-of-apps/apps/quality-pod.yaml'
       - '.github/workflows/desloppify-tests.yml'
 
 permissions:
@@ -72,6 +76,16 @@ jobs:
 
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
+
+      - name: quality-pod manifests
+        env:
+          POD: quality
+          POD_DIR: ${{ github.workspace }}/quality-pod
+        run: |
+          set -e
+          desloppify-pod/test-cronjob.sh
+          desloppify-pod/test-keda-hold.sh
+          desloppify-pod/test-secret-scope.sh
 
       # Skips without a checkout of the app repo, which CI does not
       # have; it is here so a local run before changing the sidecars

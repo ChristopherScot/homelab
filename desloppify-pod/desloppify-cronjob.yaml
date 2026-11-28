@@ -61,6 +61,7 @@ metadata:
 spec:
   schedule: "0 3 * * *"
   timeZone: "America/New_York"
+  suspend: true
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -140,6 +141,5 @@ spec:
                 - desloppify-0
                 - --
                 - env
-                - DESLOP_SOURCE=quality
                 - DESLOP_MAX_COST_USD=50
                 - /usr/local/bin/nightly-desloppify.sh

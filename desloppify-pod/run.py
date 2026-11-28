@@ -198,6 +198,7 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
         for f in task["findings"])
     guidance = QUALITY_GUIDANCE.get(task["category"], "").format(project=PROJECT_PATH)
     rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH))
+    lint_steps = "\n".join(f"    yarn {step:<38} # from the repo root" for step in gate.LINT_STEPS)
     return f"""\
 You are fixing a specific set of findings in {args.repo}, checked out at
 {args.dir} on branch `{args.branch}`.
@@ -226,11 +227,13 @@ Follow the repository's own CLAUDE.md conventions.
 
 ## Verifying before you commit
 
-    yarn lint                                  # from the repo root
+{lint_steps}
     yarn test:db:migrate                       # from {PROJECT_PATH}, once
     yarn vitest related --run <changed files>  # from {PROJECT_PATH}
 
-Postgres, Redis and Hasura run beside you, on the ports
+Run the lint steps one at a time, never `yarn lint`: it runs all three in
+parallel, and two type-checkers over the whole webapp exceed this pod's
+memory. Postgres, Redis and Hasura run beside you, on the ports
 `src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts
 with `docker compose`, and there is no Docker here.
 
