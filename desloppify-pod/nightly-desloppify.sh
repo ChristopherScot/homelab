@@ -295,6 +295,12 @@ elif [ -n "$prev_pr" ] && [ "$prev_pr" != "null" ] \
   fi
   echo "work branch: $branch (added to the stack)"
 else
+  if ! co_err=$(git -C "$dir" checkout --quiet -B "$INTEGRATION_BRANCH" \
+                  "origin/$INTEGRATION_BRANCH" 2>&1); then
+    echo "FATAL: cannot check out $INTEGRATION_BRANCH to start a stack on it"
+    echo "$co_err" | head -5
+    exit 1
+  fi
   if ! init_err=$( (cd "$dir" && gh stack init "$branch" \
                       --base "$INTEGRATION_BRANCH") 2>&1 ); then
     echo "FATAL: gh stack init failed"
