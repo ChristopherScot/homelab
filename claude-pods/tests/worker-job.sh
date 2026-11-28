@@ -139,6 +139,19 @@ check "no preStop hook: SIGTERM reaches PID 1 directly" "null" "$(job '.spec.tem
 check "the unfilled template carries one placeholder argument" 1 \
   "$(yq '.spec.template.spec.containers[0].args | length' "$here/worker/job.yaml")"
 
+# 6b. The same worker as the pool StatefulSet runs, with what it needs
+#     written in both manifests (their headers say so). Hold the parts
+#     that are the worker's needs rather than the pod's shape equal, so
+#     a secret or variable added to one cannot be missed in the other.
+#     The per-ordinal repo lists are the pool's alone.
+for path in '.spec.template.spec.containers[0].env' '.spec.template.spec.containers[0].resources' \
+            '.spec.template.spec.terminationGracePeriodSeconds' '.spec.template.spec.serviceAccountName' \
+            '.spec.template.spec.imagePullSecrets' \
+            '[.spec.template.spec.containers[0].volumeMounts[] | select(.mountPath | test("^/run/secrets/") and .name != "repos")]'; do
+  check "worker container agrees with task/statefulset.yaml on $path" \
+    "$(yq -o=json -I=0 "$path" "$here/task/statefulset.yaml")" "$(yq -o=json -I=0 "$path" "$here/worker/job.yaml")"
+done
+
 # 7. Bad input is refused before the cluster is asked anything.
 for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "author abc123task Owner/Repo 'A;B'" \
             "author abc123task not-a-slug ABC" "author abc123task Owner/Repo -ABC" "author 'a b' Owner/Repo ABC"; do

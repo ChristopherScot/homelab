@@ -50,7 +50,9 @@ if [ "$#" -eq 4 ]; then
   # entry is prepared here. The path must be where the worker clones to:
   # /workspace/<last path element of owner/repo>, suffix and all.
   dirs+=("$workspace/$(basename "$3")")
+  run=(kaneo-worker "$@")
 else
+  run=(sleep infinity)
   # The clones below are the one git call the worker does not wrap, so they
   # need the token in their own environment; a private repo cloned without
   # it fails here and surfaces hours later as a stage with no checkout.
@@ -101,7 +103,4 @@ for (const dir of process.argv.slice(1)) {
 fs.writeFileSync(f, JSON.stringify(d, null, 2));
 ' "$workspace" "${dirs[@]}" || echo "WARN: could not write $HOME/.claude.json" >&2
 
-if [ "$#" -eq 4 ]; then
-  exec kaneo-worker "$@"
-fi
-exec sleep infinity
+exec "${run[@]}"

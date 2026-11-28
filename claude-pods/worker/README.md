@@ -84,8 +84,8 @@ What one attempt looks like:
 
 - **Identity is passed, never derived.** The pod's hostname under a Job
   is `kaneo-author-<cmd>-<random>`; nothing reads it. The Job sets only
-  `args`, and the task image's ENTRYPOINT is its entrypoint script (the
-  base image's own would have run `node author ...`). Given the worker's
+  `args`, which the task image's ENTRYPOINT (task/Dockerfile says why
+  it owns the entry) hands to its entrypoint script. Given the worker's
   argv, the script trusts the one repository the worker will clone and
   then `exec`s `kaneo-worker`, so the container's PID 1 is the worker and
   SIGTERM lands on its checkpoint path with no preStop hook in between.
@@ -112,10 +112,9 @@ What one attempt looks like:
   next. A second pod on the same branch would overlap the first, so no
   Kubernetes retry may create one. `activeDeadlineSeconds` sits above
   every budget the worker gives itself and is a backstop against a
-  wedged worker, not a retry; `terminationGracePeriodSeconds: 180` is
-  the same figure the session pods reserve for the same worker's
-  checkpoint and report budgets. Finished Jobs keep their log for a
-  day.
+  wedged worker, not a retry; the termination grace is the one job.yaml
+  derives from the worker's shutdown budgets. Finished Jobs keep their
+  log for a day.
 - **Distinct labels, narrow cleanup.** `app=kaneo-worker` plus
   `kaneo/stage`, `kaneo/task` and `kaneo/command`. session-sleep selects
   `app=claude-session` and the pool StatefulSet `app=claude-task`, so
@@ -134,23 +133,34 @@ one-command shape; task/image-smoke.sh checks it inside the built image.
 
 ## Verified on the live cluster
 
-Run on 2026-11-28 with `job.yaml` as committed and a command ID the
-dispatcher had never issued, so the worker had to stop at its first
-authenticated call. The published task image predated the entrypoint's
-one-command shape, so that run pointed the container at `kaneo-worker`
-directly; the entrypoint path is covered by the tests above and by the
-image smoke test on the next build.
+One run on 2026-11-28, with two deliberate differences from `job.yaml`
+as it now stands: the container's command was set to `kaneo-worker`
+directly, because the published task image predated the entrypoint's
+one-command shape, and the init container's gate was the three
+directories of that moment (`agents` joined afterwards and the bucket
+has not been reseeded since). The command ID was one the dispatcher had
+never issued, so the worker had to stop at its first authenticated call.
 
-- The Job scheduled with no PVC attached and resolved the pinned digest.
+- The Job scheduled with only emptyDir and secret volumes and ran the
+  digest the claude-task Application pins.
 - The init container pulled the bucket with the read-only key as uid
-  1000: 74 MB in 11 seconds, all three directories present.
-- The worker started, read its mounted credentials, took its lock and
-  asked the dispatcher for the command; the dispatcher refused the
-  unknown ID and the worker exited non-zero. The Job went to Failed
-  with the reason in its log, and nothing on the board moved.
+  1000: 74 MB in 11 seconds, books, skills and plugins present.
+- The worker started as PID 1, read its mounted credentials, took its
+  lock and asked the dispatcher for the command; the dispatcher refused
+  the unknown ID with HTTP 409 and the worker exited 1. The Job reached
+  Failed (BackoffLimitExceeded, one attempt) with the reason in its
+  log, and nothing on the board moved. The log showed the line twice,
+  which is the known duplication below.
+- The task image's pull took 34 minutes on that node, which was pulling
+  the session image at the same time. A cold node is a cold node; the
+  Job's deadline leaves room for it.
 
 Not verified, and why:
 
+- **The entrypoint's one-command shape inside the image and the
+  four-directory gate against the live bucket.** Both follow this
+  branch: the image CI runs the Job shape with args alone on the next
+  build, and the gate needs the seed Job run once more.
 - **A real dispatcher-issued command, account failover, and a
   checkpoint resumed from a second pod.** Every command the dispatcher
   issues today is launched into a session pod in the same breath, and a
@@ -231,6 +241,5 @@ verdicts are not author checkpoints.
 The session pod's preStop hook prevents new worker commands, signals the Go
 worker, and waits for its lock. The 180-second termination grace covers the
 worker's bounded checkpoint and report cleanup. A worker Job has no hook to
-need: its PID 1 is the worker, and the same 180 seconds are reserved. Either
-way SIGKILL, node loss, or an unavailable remote can still prevent a final
-push.
+need: its PID 1 is the worker, and the same grace is reserved. Either way
+SIGKILL, node loss, or an unavailable remote can still prevent a final push.

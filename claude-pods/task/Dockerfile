@@ -137,6 +137,5 @@ WORKDIR /workspace
 # would turn `args: [author, ...]` into `node author ...`. Owning the entry
 # here means the pool StatefulSet (no args) boots the repo list and idles,
 # and a worker Job (the worker's argv as args) runs that one command, with
-# neither manifest naming the script. CI runs the smoke test with
-# --entrypoint bash and the Job shape with args alone.
+# neither manifest naming the script.
 ENTRYPOINT ["/usr/local/bin/entrypoint"]

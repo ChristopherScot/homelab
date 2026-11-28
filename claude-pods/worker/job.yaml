@@ -8,10 +8,11 @@
 #   claude-pods/worker/run-job.sh <author|test|merge> <task> <owner/repo> <command>
 #
 # What the pod does, in order:
-#   1. fetch-reference pulls books, skills and plugins from Garage with
-#      the read-only key into an emptyDir that becomes the worker's home.
-#      A failed pull fails the pod before the worker starts, so missing
-#      books can never look like a stage that ran.
+#   1. fetch-reference pulls the reference directories (the list is at
+#      the init container) from Garage with the read-only key into an
+#      emptyDir that becomes the worker's home. A short pull fails the
+#      pod before the worker starts, so missing material can never look
+#      like a stage that ran.
 #   2. the worker container boots the task image's entrypoint with the
 #      command's identity as arguments. It trusts the one repository the
 #      worker will clone, then execs kaneo-worker, which fetches the
