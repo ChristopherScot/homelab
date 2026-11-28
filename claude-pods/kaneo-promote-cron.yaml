@@ -1,12 +1,9 @@
-# Once a day, ask the dispatcher to move one backlog card to To Do.
+# Once a day, ask the dispatcher to promote one backlog card to To Do.
 #
-# The dispatcher decides whether anything moves: only when To Do through
-# Mergeable are empty, every session pod is idle, and the work Claude
-# account has more than half of both its five-hour and seven-day windows
-# left. See "Daily backlog promotion" in the kaneo-dispatcher README.
-#
-# This schedule is the feature's on/off switch and its once-a-day limit.
-# A held or failed pass is not retried: tomorrow's run is the retry.
+# This schedule is the on/off switch. What the dispatcher checks before
+# moving anything, and its once-a-day guarantee, are in "Daily backlog
+# promotion" in the kaneo-dispatcher README. A held or failed pass is not
+# retried here: tomorrow's run is the retry.
 
 apiVersion: batch/v1
 kind: CronJob
