@@ -10,6 +10,8 @@ on:
       - 'desloppify-pod/Dockerfile'
       - 'desloppify-pod/*.sh'
       - 'desloppify-pod/*.py'
+      - 'desloppify-pod/*.json'
+      - 'desloppify-pod/*.toml'
       - 'desloppify-pod/git-hooks/**'
       - 'claude-pods/lib/claude-account.sh'
       - '.github/workflows/desloppify-image.yml'

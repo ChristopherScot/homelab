@@ -89,6 +89,7 @@ ALLOWED: dict[str, set[str]] = {
     "gh": {"pr", "issue", "label", "repo", "api", "search", "auth",
            "browse", "stack"},
     "desloppify": set(),
+    "fallow": set(),
     # Shell builtins and keywords. The table models binaries, so without
     # these a bare `cd` or the `for` opening a loop reads as an unknown
     # command. They execute nothing on their own - what follows them is
@@ -911,9 +912,25 @@ def check_bash(command: str) -> Decision:
     return Decision(True, f"{binary} {sub} allowed")
 
 
-def check_tool(name: str, payload: dict) -> Decision:
+def _invokes_gh(command: str) -> bool:
+    for clause in _split_commands(command.strip()):
+        try:
+            argv = shlex.split(clause)
+        except ValueError:
+            return True
+        words = [w for w in argv if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w)]
+        if any(w.rsplit("/", 1)[-1] == "gh" for w in words):
+            return True
+    return False
+
+
+def check_tool(name: str, payload: dict, *, runner_publishes: bool = False) -> Decision:
     if name == "Bash":
-        return check_bash(str(payload.get("command", "")))
+        command = str(payload.get("command", ""))
+        if runner_publishes and _invokes_gh(command):
+            return Decision(False, "the runner opens the PR after its gate; "
+                                   "commit your change and stop")
+        return check_bash(command)
     if name in ALLOWED_TOOLS:
         return Decision(True, f"{name} allowed")
     return Decision(False, f"{name} is not available to this pod")
