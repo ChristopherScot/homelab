@@ -1,0 +1,63 @@
+# Once a day, ask the dispatcher to promote one backlog card to To Do.
+#
+# This schedule is the on/off switch. What the dispatcher checks before
+# moving anything, and its once-a-day guarantee, are in "Daily backlog
+# promotion" in the kaneo-dispatcher README. A held or failed pass is not
+# retried here: tomorrow's run is the retry.
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kaneo-promote
+  namespace: claude-pods
+spec:
+  # Mid-morning, so a promoted card is authored, tested and merged during
+  # the day, and overnight usage has had time to roll off the 5h window.
+  schedule: "0 9 * * *"
+  timeZone: America/New_York
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # One HTTP round trip: the dispatcher answers 202 and does the pass
+      # in the background, logging the outcome there.
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          volumes:
+            - name: kaneo-webhook
+              secret:
+                secretName: kaneo-webhook
+          containers:
+            - name: trigger
+              image: ghcr.io/christopherscot/claude-pod:latest
+              # Digest-pinned by argocd-image-updater on the live Application (see kustomization.yaml); pull-on-change, cache otherwise.
+              imagePullPolicy: IfNotPresent
+              volumeMounts:
+                - name: kaneo-webhook
+                  mountPath: /run/secrets/kaneo
+                  readOnly: true
+              # Signed exactly like the reconcile trigger: same secret,
+              # empty body.
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  sig=$(printf '' | openssl dgst -sha256 -hmac "$(cat /run/secrets/kaneo/webhook-secret)" -hex | awk '{print $NF}')
+                  code=$(curl -sS -o /tmp/out -w '%{http_code}' -X POST \
+                    -H "X-Kaneo-Signature: $sig" \
+                    --data-binary '' \
+                    http://kaneo-dispatcher.claude-pods.svc.cluster.local:8080/promote)
+                  echo "promote -> HTTP $code"
+                  cat /tmp/out 2>/dev/null || true
+                  # A dispatcher from before /promote existed also answers
+                  # 202, through its webhook route, and does nothing. Only
+                  # the real route says this.
+                  [ "$code" = "202" ] && grep -qx 'promotion accepted' /tmp/out
