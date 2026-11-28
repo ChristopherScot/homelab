@@ -27,6 +27,12 @@
 #
 # The seed Job (seed-reference-job.yaml) writes the bucket with the other
 # key; nothing here can.
+#
+# The worker container below is the same worker as ../task/statefulset.yaml
+# runs, on the same image, credentials, identity env, resources and
+# shutdown grace. A secret or variable the worker gains is an edit to both
+# files; the pod shape (Job vs StatefulSet, emptyDir vs PVC) is what
+# keeps them from being one manifest.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -84,6 +90,11 @@ spec:
           env:
             - name: HOME
               value: /tmp
+            # Where the bucket lands: the agent's ~/.claude on the home
+            # volume mounted below. tests/worker-job.sh runs this script
+            # against a scratch directory through the same variable.
+            - name: REFERENCE_DIR
+              value: /home/node/.claude
           envFrom:
             - secretRef:
                 name: garage-s3-reference
@@ -92,11 +103,16 @@ spec:
             - |
               set -eu
               start=$(date +%s)
-              aws s3 sync s3://claude-reference/ /home/node/.claude/ --only-show-errors
-              for d in books skills plugins; do
-                [ -d "/home/node/.claude/$d" ] || { echo "reference pull left no $d; the bucket is unseeded or the key is wrong" >&2; exit 1; }
+              aws s3 sync s3://claude-reference/ "$REFERENCE_DIR/" --only-show-errors
+              # What a worker needs from the bucket; the same four
+              # directories seed-reference-job.yaml uploads. A bucket
+              # seeded before agents joined fails here until reseeded,
+              # which is the point: a stage without its reviewer
+              # subagents must not look like one that ran.
+              for d in books skills plugins agents; do
+                [ -d "$REFERENCE_DIR/$d" ] || { echo "reference pull left no $d; the bucket is unseeded or the key is wrong" >&2; exit 1; }
               done
-              echo "pulled $(du -sh /home/node/.claude | cut -f1) in $(( $(date +%s) - start ))s"
+              echo "pulled $(du -sh "$REFERENCE_DIR" | cut -f1) in $(( $(date +%s) - start ))s"
           volumeMounts:
             - name: home
               mountPath: /home/node
@@ -109,8 +125,12 @@ spec:
           # lands on :latest changes only future attempts.
           image: ghcr.io/christopherscot/claude-task:latest
           imagePullPolicy: IfNotPresent
-          # args: <stage> <task> <owner/repo> <command>, set by run-job.sh;
-          # the image's entrypoint takes them (task/entrypoint.sh).
+          # The worker's argv, <stage> <task> <owner/repo> <command>, set
+          # by run-job.sh; the image's entrypoint takes it. The one
+          # placeholder is deliberate: applied unfilled, this Job fails on
+          # usage within seconds instead of booting the entrypoint's
+          # no-argument shape, which would sit idle as a pool pod.
+          args: [unfilled-by-run-job.sh]
           env:
             # Git identity for commits made by the stages. Same as the
             # session pods so nothing downstream sees a new author.

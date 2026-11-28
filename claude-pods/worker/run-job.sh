@@ -23,9 +23,11 @@ usage() {
 [ "$#" -eq 4 ] || usage
 stage=$1 task=$2 repo=$3 command=$4
 case "$stage" in author|test|merge) ;; *) usage ;; esac
-# The task and command become label values and the command part of the
-# Job name, so they are held to what both accept; the worker checks the
-# rest. Dispatcher command IDs are 26 base32 characters.
+# The task and command become label values, and the command the tail of
+# the Job name, so they are held to what Kubernetes accepts: label
+# characters, and for the command DNS-label characters within a name of
+# at most 63 ("kaneo-author-" plus 50). Dispatcher command IDs are 26
+# base32 characters. The worker checks everything else.
 [[ "$task" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] || usage
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
@@ -37,16 +39,12 @@ case "$image" in
 esac
 
 name="kaneo-$stage-$(tr '[:upper:]' '[:lower:]' <<<"$command")"
-export NAME="$name" STAGE="$stage" TASK="$task" REPO="$repo" COMMAND="$command" IMAGE="$image"
-yq '
+NAME="$name" STAGE="$stage" TASK="$task" REPO="$repo" COMMAND="$command" IMAGE="$image" yq '
   .metadata.name = strenv(NAME) |
-  .metadata.labels["kaneo/stage"] = strenv(STAGE) |
-  .metadata.labels["kaneo/task"] = strenv(TASK) |
-  .metadata.labels["kaneo/command"] = strenv(COMMAND) |
   .metadata.annotations["kaneo/repo"] = strenv(REPO) |
-  .spec.template.metadata.labels["kaneo/stage"] = strenv(STAGE) |
-  .spec.template.metadata.labels["kaneo/task"] = strenv(TASK) |
-  .spec.template.metadata.labels["kaneo/command"] = strenv(COMMAND) |
+  (.metadata.labels, .spec.template.metadata.labels) |= . + {
+    "kaneo/stage": strenv(STAGE), "kaneo/task": strenv(TASK), "kaneo/command": strenv(COMMAND)
+  } |
   .spec.template.spec.containers[0].image = strenv(IMAGE) |
   .spec.template.spec.containers[0].args = [strenv(STAGE), strenv(TASK), strenv(REPO), strenv(COMMAND)]
 ' "$here/job.yaml" | kubectl create -f -

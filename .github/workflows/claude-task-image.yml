@@ -100,7 +100,21 @@ jobs:
             --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000 \
             --tmpfs /workspace:uid=1000,gid=1000 \
             -v "$PWD/claude-pods/task/image-smoke.sh:/image-smoke.sh:ro" \
-            claude-task:smoke bash /image-smoke.sh
+            --entrypoint bash claude-task:smoke /image-smoke.sh
+
+      # The worker Job (claude-pods/worker/job.yaml) sets only args, so the
+      # image's ENTRYPOINT must be the task entrypoint: the worker's argv,
+      # as the Job passes it, has to reach kaneo-worker, which refuses an
+      # empty command id with exit 1. Node's inherited docker-entrypoint.sh
+      # would have run `node author ...` instead.
+      - name: Smoke-test the Job shape (args only)
+        run: |
+          rc=0
+          docker run --rm --network=none --read-only \
+            --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000 \
+            --tmpfs /workspace:uid=1000,gid=1000 \
+            claude-task:smoke author task owner/repo '' || rc=$?
+          [ "$rc" = 1 ] || { echo "args-only run exited $rc, expected the worker's 1"; exit 1; }
 
       - name: Record image size
         run: |

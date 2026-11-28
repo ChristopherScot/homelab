@@ -87,20 +87,59 @@ check "the read-only reference key feeds the init container" "garage-s3-referenc
 check "the seed key is never mounted" 0 "$(grep -c garage-s3-seed "$tmp/job.yaml")"
 check "init container writes as the worker's uid" "1000" "$(job '.spec.template.spec.initContainers[0].securityContext.runAsUser')"
 check "no per-ordinal repo lists" 0 "$(grep -c claude-repos "$tmp/job.yaml")"
-check "init container fails the pod on an empty pull" "exit 1" \
-  "$(job '.spec.template.spec.initContainers[0].args[0]' | grep -oE 'exit 1' | head -1)"
 
-# 5. One attempt per Job; retries and recovery belong to the dispatcher.
+# 5. The reference pull is the gate: run the init container's script
+#    against a fake aws and check it fails the pod unless every directory
+#    a worker needs arrived, and that it pulls the right bucket to the
+#    directory the worker's home is mounted at.
+job '.spec.template.spec.initContainers[0].args[0]' > "$tmp/fetch.sh"
+check "the pull lands in the worker's home" "/home/node/.claude" \
+  "$(job '.spec.template.spec.initContainers[0].env[] | select(.name == "REFERENCE_DIR") | .value')"
+check "the home volume is mounted where the pull lands" "/home/node" \
+  "$(job '.spec.template.spec.initContainers[0].volumeMounts[] | select(.name == "home") | .mountPath')"
+# The fake aws records its argv and creates the directories FAKE_AWS_DIRS
+# names under the sync destination, like a bucket that holds only those.
+cat > "$tmp/bin/aws" <<EOF
+#!/bin/sh
+echo "aws \$*" >> "$tmp/calls.log"
+# aws s3 sync <source> <destination> ...
+dest=\$4
+for d in \$FAKE_AWS_DIRS; do mkdir -p "\$dest/\$d"; done
+EOF
+chmod +x "$tmp/bin/aws"
+fetch() {
+  : > "$tmp/calls.log"
+  rm -rf "$tmp/ref"; mkdir -p "$tmp/ref"
+  FAKE_AWS_DIRS=$1 REFERENCE_DIR="$tmp/ref" PATH="$tmp/bin:$PATH" sh "$tmp/fetch.sh" 2>&1
+}
+out=$(fetch "books skills plugins agents"); rc=$?
+check "a complete pull succeeds" 0 "$rc"
+check "syncs the reference bucket into the home" 1 \
+  "$(grep -c "^aws s3 sync s3://claude-reference/ $tmp/ref/ " "$tmp/calls.log")"
+for missing in books skills plugins agents; do
+  dirs=$(printf '%s\n' books skills plugins agents | grep -vx "$missing" | tr '\n' ' ')
+  out=$(fetch "$dirs"); rc=$?
+  check "a pull without $missing fails the pod" 1 "$rc"
+  printf '%s' "$out" | grep -q "reference pull left no $missing" || { echo "FAIL: missing $missing is not named"; fail=1; }
+done
+check "the init list matches what the seed Job uploads" \
+  "$(grep -oE 'for d in [a-z ]+; do' "$here/worker/seed-reference-job.yaml")" \
+  "$(grep -oE 'for d in [a-z ]+; do' "$tmp/fetch.sh")"
+
+# 6. One attempt per Job; retries and recovery belong to the dispatcher.
 check "backoffLimit" "0" "$(job '.spec.backoffLimit')"
 check "restartPolicy" "Never" "$(job '.spec.template.spec.restartPolicy')"
 check "completions" "1" "$(job '.spec.completions')"
-# The worker's shutdown budgets: author 120s checkpoint + 30s report,
-# test 90s report + 30s reset, plus tool kill delays.
+# 180 is the worker's shutdown budget; job.yaml derives it.
 grace=$(job '.spec.template.spec.terminationGracePeriodSeconds')
 [ "$grace" -ge 180 ] 2>/dev/null || { echo "FAIL: terminationGracePeriodSeconds is $grace, below the worker's 180s shutdown budget"; fail=1; }
 check "no preStop hook: SIGTERM reaches PID 1 directly" "null" "$(job '.spec.template.spec.containers[0].lifecycle')"
+# Applied unfilled, the template must fail as usage, never boot the
+# entrypoint's no-argument pool shape and idle.
+check "the unfilled template carries one placeholder argument" 1 \
+  "$(yq '.spec.template.spec.containers[0].args | length' "$here/worker/job.yaml")"
 
-# 6. Bad input is refused before the cluster is asked anything.
+# 7. Bad input is refused before the cluster is asked anything.
 for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "author abc123task Owner/Repo 'A;B'" \
             "author abc123task not-a-slug ABC" "author abc123task Owner/Repo -ABC" "author 'a b' Owner/Repo ABC"; do
   eval "set -- $args"

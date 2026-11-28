@@ -25,7 +25,7 @@ replacement after the running commands finish.
 | File | Role |
 |---|---|
 | `Dockerfile` | the task image; every ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
-| `entrypoint.sh` | clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle |
+| `entrypoint.sh` | with no arguments (the pool pod): clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle. With the worker's argv (`../worker/job.yaml`): seed skills, pre-trust the one commanded repository, exec `kaneo-worker` |
 | `image-smoke.sh` | run offline inside the built image by CI before it is published |
 | `statefulset.yaml` | `claude-task`, held at 0 replicas; the updater's pin target |
 | `kustomization.yaml` | lists the manifests the `claude-task` Application deploys |
@@ -126,7 +126,12 @@ nothing dispatches to `claude-task`. The split does not scale, delete or
 replace any session pod, change the session image or its workflow, or
 enrol a second image on the `claude-pods` Application.
 
-Retargeting is a later card. It has to:
+This image also runs one command at a time as a Job: `../worker/job.yaml`
+and `../worker/run-job.sh`, which read the digest the updater pins on the
+`claude-task` StatefulSet here. ../worker/README.md is the state of that
+work; launching those Jobs from the dispatcher is CLA-25.
+
+Retargeting the pool is a later card. It has to:
 
 - point the dispatcher at `claude-task` and widen `nightly-runner`'s
   `resourceNames` to match

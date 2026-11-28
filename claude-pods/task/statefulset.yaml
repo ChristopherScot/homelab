@@ -2,6 +2,9 @@
 # author/test/merge stages, with no interactive session inside. Mirrors
 # ../statefulset.yaml minus the interactive mounts and env; README.md
 # here says what has to change before the dispatcher execs into it.
+# ../worker/job.yaml runs the same worker container one command at a
+# time; what the worker needs (env, secrets, resources, grace) is kept
+# the same in both.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

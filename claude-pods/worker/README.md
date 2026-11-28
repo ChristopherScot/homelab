@@ -1,9 +1,11 @@
 # Ephemeral workers: state of play
 
 Groundwork for replacing the three role-pinned `claude-session` pods
-with disposable workers. **Nothing here is wired into the dispatcher
-yet** — Garage is deployed and running, its credentials are in Vault,
-and the Jobs are written.
+with disposable workers. Garage is deployed and running, its
+credentials are in Vault, and the worker Job is written and has been
+run against the live cluster. **Nothing here is launched by the
+dispatcher yet**: production dispatch still execs into the session
+pods, and teaching the dispatcher to create these Jobs is CLA-25.
 
 ## Why this shape
 
@@ -45,82 +47,154 @@ rebuild never changes what the pods hold. Adding a consumer, sharing a
 bucket, or rotating a key is walked through in garage/PERMISSIONS.md.
 Workers must never mount the seeder Secret.
 
-## Then the PoC proves the model
+## Seeding the bucket
 
 ```sh
 kubectl scale statefulset claude-session -n claude-pods --replicas=0
 kubectl apply -f claude-pods/worker/seed-reference-job.yaml
 kubectl logs -n claude-pods job/seed-reference -f
-
-kubectl apply -f claude-pods/worker/poc-worker-job.yaml
-kubectl logs -n claude-pods job/poc-worker -f
 ```
 
-The worker job prints its pull duration, the file counts it received,
-and the number of Longhorn/NFS mounts it holds — which should be zero.
+Run once, and again whenever a book, skill, plugin or agent is added on
+the session pod's home. The Job needs the session pods asleep because it
+reads their ReadWriteOnce volume. `agents/` joined the list with the
+worker Job: the author and merge prompts name the reviewer subagents by
+file, and a worker that boots from the bucket has no other copy of them.
+The worker Job's init container requires all four directories, so a
+bucket seeded before `agents/` was added fails every Job until this is
+run again - deliberately: a stage without its reviewers must not look
+like one that ran.
 
-## A trap found while reviewing this
+## Running one command as a Job
 
-`entrypoint.sh:58` derives the pod's identity from its hostname:
+`job.yaml` is the worker Job and `run-job.sh` fills in the one attempt:
 
 ```sh
-ORD="${HOSTNAME##*-}"
+claude-pods/worker/run-job.sh <author|test|merge> <task> <owner/repo> <command>
+kubectl logs -n claude-pods job/kaneo-<stage>-<command, lowercased> -f
 ```
 
-Under a StatefulSet that yields `0`, `1`, `2`. Under a **Job** - which
-is what `poc-worker-job.yaml` is - a pod's hostname is
-`poc-worker-<random>`, so `ORD` becomes the random suffix. Everything
-keyed on it then misses silently:
+The four arguments are exactly the Go worker's argv. The command ID has
+to be one the dispatcher issued for that task - the worker fetches its
+frozen prompt by it, and the dispatcher refuses an ID it does not know -
+so the launcher cannot start work the board did not ask for, and a
+made-up ID is a failed Job, not a stage.
 
-- `/run/secrets/repos/pod${ORD}` does not exist, so the repo list falls
-  back to `CLONE_REPOS` and the worker may clone nothing
-- the `case "$ORD"` role lookup falls through to `agent`
+What one attempt looks like:
 
-Neither errors. A Job-based worker would come up looking fine and
-quietly working the wrong set. Whatever replaces the ordinal has to be
-passed in explicitly - the hostname cannot carry it once workers stop
-being a StatefulSet.
+- **Identity is passed, never derived.** The pod's hostname under a Job
+  is `kaneo-author-<cmd>-<random>`; nothing reads it. The Job sets only
+  `args`, and the task image's ENTRYPOINT is its entrypoint script (the
+  base image's own would have run `node author ...`). Given the worker's
+  argv, the script trusts the one repository the worker will clone and
+  then `exec`s `kaneo-worker`, so the container's PID 1 is the worker and
+  SIGTERM lands on its checkpoint path with no preStop hook in between.
+  Applied unfilled, the template fails on usage in seconds rather than
+  idling as a pool pod.
+- **The home is pulled, not mounted.** An init container syncs the
+  bucket into an emptyDir with the read-only key, as uid 1000, and fails
+  the pod if `books`, `skills`, `plugins` or `agents` did not arrive.
+  Measured on the live cluster: 74 MB in 11 seconds. The image's own
+  skills are copied over the top on boot, as on the pool pods.
+- **The repository is cloned, not carried.** The worker clones the
+  commanded repository into a second emptyDir after the dispatcher
+  authorizes the start. Its command archive under `/workspace/.nightly`
+  is a record of this attempt and dies with the pod; recovery is the
+  `stash:` checkpoint the worker pushes, same as on the session pods.
+- **The image is the digest the claude-task Application pins.** The
+  launcher reads it from the `claude-task` StatefulSet, where
+  argocd-image-updater writes it, and refuses to launch on a bare tag.
+  A build landing on `:latest` therefore changes only future attempts;
+  a running one keeps the image it started on.
+- **One attempt per Job.** `backoffLimit: 0` and `restartPolicy: Never`:
+  a failed attempt stays failed and visible, and the dispatcher's own
+  retry timers (15 minutes unclaimed, 4 hours stale) decide what happens
+  next. A second pod on the same branch would overlap the first, so no
+  Kubernetes retry may create one. `activeDeadlineSeconds` sits above
+  every budget the worker gives itself and is a backstop against a
+  wedged worker, not a retry; `terminationGracePeriodSeconds: 180` is
+  the same figure the session pods reserve for the same worker's
+  checkpoint and report budgets. Finished Jobs keep their log for a
+  day.
+- **Distinct labels, narrow cleanup.** `app=kaneo-worker` plus
+  `kaneo/stage`, `kaneo/task` and `kaneo/command`. session-sleep selects
+  `app=claude-session` and the pool StatefulSet `app=claude-task`, so
+  nothing counts, sleeps or adopts a worker Job. Cleanup is
+  `kubectl delete jobs -n claude-pods -l app=kaneo-worker`, which
+  matches nothing else in the namespace.
 
-## What is NOT designed yet
+The ServiceAccount is the session pods' `claude-session`
+(cluster-admin, ../rbac.yaml), for the same reason task/statefulset.yaml
+binds to it: the cards include cluster work, and narrowing it is its own
+decision.
 
-- **The dispatcher change.** Today `ROUTES` maps a column to a fixed
-  pod name. It would map a column to a *script*, and pick any idle
-  worker. The busy lock already works this way (`podIsBusy` asks a pod,
-  not a role), so this is a modest change rather than a rewrite.
+tests/worker-job.sh drives the launcher against a fake kubectl and holds
+the invariants above; tests/task-entrypoint.sh covers the entrypoint's
+one-command shape; task/image-smoke.sh checks it inside the built image.
 
-  One thing that looked like a blocker and is not: `podWorksRepo`
-  refuses to dispatch a repo that is not on that pod's list in
-  `/run/secrets/repos/pod<n>`, which would make workers
-  non-interchangeable. Measured, the lists are near-identical - 24 of
-  26 repos are common to all three pods, and only pod1 carries the
-  other 2. So the check is guarding against a bad mount rather than
-  enforcing specialization, and giving every worker the union of 26
-  keeps it as a safety net while making workers genuinely
-  interchangeable.
+## Verified on the live cluster
+
+Run on 2026-11-28 with `job.yaml` as committed and a command ID the
+dispatcher had never issued, so the worker had to stop at its first
+authenticated call. The published task image predated the entrypoint's
+one-command shape, so that run pointed the container at `kaneo-worker`
+directly; the entrypoint path is covered by the tests above and by the
+image smoke test on the next build.
+
+- The Job scheduled with no PVC attached and resolved the pinned digest.
+- The init container pulled the bucket with the read-only key as uid
+  1000: 74 MB in 11 seconds, all three directories present.
+- The worker started, read its mounted credentials, took its lock and
+  asked the dispatcher for the command; the dispatcher refused the
+  unknown ID and the worker exited non-zero. The Job went to Failed
+  with the reason in its log, and nothing on the board moved.
+
+Not verified, and why:
+
+- **A real dispatcher-issued command, account failover, and a
+  checkpoint resumed from a second pod.** Every command the dispatcher
+  issues today is launched into a session pod in the same breath, and a
+  rejected launch finishes the command rather than leaving it for
+  another backend. There is no authorized way to assign one to a Job
+  until CLA-25 teaches the dispatcher to create Jobs, and a hand-made
+  command would be exactly the bypass this design refuses. Both are the
+  first things CLA-25 should run: a disposable card on a scratch
+  repository, moved to To Do with the Job backend selected, then
+  `kubectl delete pod` on the running worker to watch the `stash:`
+  checkpoint land and the resumed attempt pick it up.
+- **SIGTERM against a live Claude run** follows from the above; the
+  signal path itself (PID 1 is the worker, 180 s grace, no preStop) is
+  held by the tests.
+
+## Known gaps for CLA-25
+
+- **No shared lock between Jobs.** On a session pod the flock keeps two
+  stages from overlapping; each Job holds its own `/tmp`, so the only
+  guard against two attempts on one branch is the dispatcher's stale
+  timeout. The Job backend must delete or confirm-finished the previous
+  Job before issuing a replacement.
+- **Every worker log line appears twice in `kubectl logs`.** The worker
+  writes to its stdout and to `/proc/1/fd/1` so that a worker exec'd
+  into a pool pod reaches the container log; when the worker is PID 1
+  those are the same pipe. Harmless, and the fix belongs in the worker:
+  skip the `/proc/1/fd/1` writer when `os.SameFile` says it is stdout.
+- **The worker is PID 1.** Nothing reaps orphans it did not spawn. Its
+  tools run in their own process groups and are killed as groups, so
+  stragglers are bounded by the pod's life, but a long test run that
+  leaks grandchildren leaves zombies until the Job ends.
+- **Zero warm cache.** 1.4 GB of go-build cache per session pod, and a
+  real cost: the stage scripts do not invoke `go` themselves, but the
+  prompts they render do (`author.md` and `review.md` say
+  `go test ./...`, `test.md` says build and run it, and
+  `prompts/nightly-settings.json` allow-lists `Bash(go:*)` so those calls
+  do not stop for an approval nobody is there to give). A Job on a Go
+  repo starts cold, every time.
 - **Remote Control sessions.** Workers are anonymous, so the
-  `pod0-author` naming that tells you which agent is doing what would
-  be lost. Either name the session after the card it picked up, or keep
-  one long-lived pod for attaching that never does stage work.
-- **The go-build cache.** 1.4GB per session pod, and a real cost. The
-  stage scripts do not invoke `go` themselves, which is why an earlier
-  version of this file wrongly concluded the cache was only from
-  interactive use - but the prompts they render do: `author.md` and
-  `review.md` both say `go test ./...`, `test.md` says to build and run
-  it, and `prompts/nightly-settings.json` allow-lists `Bash(go:*)`
-  precisely so those calls do not stop for an approval nobody is there
-  to give. An ephemeral worker on a Go repo starts cold.
-- **Interactive work in a worker.** Separately from the cache: these
-  pods are also where hand work happens, and an ephemeral worker is a
-  bad place for that. Whether the pool keeps one long-lived pod for
-  interactive use is a different decision from how stages run.
-
-  Note the repo clones are NOT a concern, which was not obvious: a
-  session pod carries 32 full clones (153MB), but a worker only needs
-  the one repo its card names, and `git clone --depth 50` of homelab
-  measured 1 second and 3.2MB. Cloning on demand is cheaper than
-  carrying warm clones, so only the build cache is a real loss.
-- **Transcripts.** `.claude/projects` is ~79MB of session history. A
-  resumed card currently has it; an ephemeral worker would not.
+  `pod0-author` naming that tells you which agent is doing what is
+  lost. Either name the session after the card, or keep one long-lived
+  pod for attaching that never does stage work.
+- **Transcripts.** `.claude/projects` is ~79MB of session history on a
+  pool pod. A resumed card currently has it; a Job does not.
 
 ## What checks out
 
@@ -133,7 +207,9 @@ not rest on assumption:
   `/workspace/<repo>` (which a worker clones). So an ephemeral worker
   with no persistent home can run them unchanged - this was the last
   structural unknown.
-- **Workers can be interchangeable.** See the podWorksRepo note above.
+- **Workers are interchangeable.** The dispatcher scopes work to the
+  configured GitHub owner and the worker clones whatever repository it is
+  commanded; the per-ordinal repo lists only prewarm pool pods.
 - **Cloning on demand beats carrying clones.** 1s and 3.2MB shallow,
   against 153MB of warm clones per pod.
 - **Garage adoption works.** Argo adopted the hand-applied StatefulSet
@@ -142,8 +218,8 @@ not rest on assumption:
 - **The S3 data path works end to end.** Not inferred from "garage is
   running" - a pod in the cluster uploaded an object, listed it,
   downloaded it and diffed it byte-for-byte: upload 632ms, download
-  578ms, round trip OK. That is the assumption the whole worker design
-  rests on, and it is now measured rather than assumed.
+  578ms, round trip OK. The worker Job's init container is the same path
+  in production shape: 74 MB in 11 s with the read-only key.
 
 Author cleanup commits remaining tracked and untracked, non-ignored changes as
 `stash: unfinished work for <task> (<command>)` and pushes the task branch, even
@@ -154,5 +230,7 @@ verdicts are not author checkpoints.
 
 The session pod's preStop hook prevents new worker commands, signals the Go
 worker, and waits for its lock. The 180-second termination grace covers the
-worker's bounded checkpoint and report cleanup. This handles graceful shutdown;
-SIGKILL, node loss, or an unavailable remote can still prevent a final push.
+worker's bounded checkpoint and report cleanup. A worker Job has no hook to
+need: its PID 1 is the worker, and the same 180 seconds are reserved. Either
+way SIGKILL, node loss, or an unavailable remote can still prevent a final
+push.

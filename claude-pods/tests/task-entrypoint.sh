@@ -126,7 +126,7 @@ jq -e --arg d "$tmp/workspace/missing" '.projects[$d].hasTrustDialogAccepted == 
 cat > "$tmp/bin/kaneo-worker" <<EOF
 #!/bin/sh
 printf '%s\n' "\$@" > "$tmp/worker.args"
-echo "kaneo-worker pid=\$\$ parent=\$PPID" >> "$tmp/calls.log"
+echo "kaneo-worker token=\${GH_TOKEN:-unset}" >> "$tmp/calls.log"
 exit 17
 EOF
 chmod +x "$tmp/bin/kaneo-worker"
@@ -137,6 +137,9 @@ check "exits with the worker's status" 17 "$rc"
 printf '%s\n' author 'task id' owner/commanded cmd1 > "$tmp/want"
 diff -u "$tmp/want" "$tmp/worker.args" || { echo "FAIL: worker argv altered"; fail=1; }
 check "clones nothing itself: the worker clones after authorization" 0 "$(grep -c 'git clone' "$tmp/calls.log")"
+# The worker reads the token file itself and gives every tool its own
+# copy; the entrypoint's export is for the pool shape's clones only.
+check "hands the worker no token of its own" 1 "$(grep -c '^kaneo-worker token=unset$' "$tmp/calls.log")"
 check "never idles" 0 "$(grep -c '^sleep' "$tmp/calls.log")"
 printf '%s' "$out" | grep -q 'pod ordinal' && { echo "FAIL: one-command shape read the hostname ordinal"; fail=1; }
 for dir in "$tmp/workspace" "$tmp/workspace/commanded"; do

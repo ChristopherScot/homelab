@@ -43,22 +43,23 @@ if [ -d "$skills_src" ]; then
     || echo "WARN: could not seed skills into $HOME/.claude/skills" >&2
 fi
 
-# The clones below are the one git call the worker does not wrap, so they
-# need the token in their own environment; a private repo cloned without
-# it fails here and surfaces hours later as a stage with no checkout.
-if [ -r "$secrets/git/token" ]; then
-  GH_TOKEN="$(cat "$secrets/git/token")"
-  export GH_TOKEN
-else
-  echo "WARN: no git token at $secrets/git/token; private repos will not clone" >&2
-fi
-
 dirs=()
 if [ "$#" -eq 4 ]; then
-  # The worker clones the commanded repository itself once the dispatcher
-  # has authorized the command; only its trust entry is prepared here.
+  # The worker clones the commanded repository itself, with the mounted
+  # token, once the dispatcher has authorized the command; only its trust
+  # entry is prepared here. The path must be where the worker clones to:
+  # /workspace/<last path element of owner/repo>, suffix and all.
   dirs+=("$workspace/$(basename "$3")")
 else
+  # The clones below are the one git call the worker does not wrap, so they
+  # need the token in their own environment; a private repo cloned without
+  # it fails here and surfaces hours later as a stage with no checkout.
+  if [ -r "$secrets/git/token" ]; then
+    GH_TOKEN="$(cat "$secrets/git/token")"
+    export GH_TOKEN
+  else
+    echo "WARN: no git token at $secrets/git/token; private repos will not clone" >&2
+  fi
   # Optional startup clones warm the workspace; workers clone missing assignments after authorization.
   ORD="${HOSTNAME##*-}"
   REPOS="$(cat "$secrets/repos/pod${ORD}" 2>/dev/null || echo "${CLONE_REPOS:-}")"

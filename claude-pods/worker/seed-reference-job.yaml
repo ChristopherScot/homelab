@@ -32,8 +32,10 @@ spec:
             - |
               set -eu
               E="$AWS_ENDPOINT_URL"
-              # agents too: the prompts name reviewer subagents by file,
-              # and a worker that boots from the bucket has no other copy.
+              # The four directories a worker Job's init container
+              # requires (job.yaml); keep the two lists the same. agents
+              # because the prompts name reviewer subagents by file, and a
+              # worker that boots from the bucket has no other copy.
               for d in books skills plugins agents; do
                 src="/src/.claude/$d"
                 if [ ! -d "$src" ]; then
