@@ -10,6 +10,13 @@ arguments exits before obtaining credentials or taking work. The dispatcher
 selects the mode, PR/head and base/branch revisions. Workers execute that assignment and refuse changed remote revisions.
 There is no board scan, repository sweep or daily merge-compensation sweep.
 
+The dispatcher restricts task work to `ChristopherScot/*` through `NIGHTLY_OWNER`.
+New repositories under that owner need no per-pod list change. After its start
+is authorized, the worker clones a missing assigned repository using the mounted
+GitHub credential. Existing checkouts must have the assigned GitHub origin;
+local changes and other repositories are preserved. Startup clone lists only
+prepare the workspace and do not grant task permissions.
+
 Starts, outcomes, notes, mentions and links are reported to
 `$KANEO_DISPATCH_URL/worker-events` (default: the in-cluster dispatcher Service).
 The existing mounted API key authenticates the request; command identity scopes
@@ -55,6 +62,12 @@ The dispatcher refuses old scripts lacking `dispatcher-command-protocol: 3`,
 and these workers refuse missing, unsupported or mismatched prompt payloads.
 Validate with a disposable ticket before enabling the real backlog. No deployment is performed
 by this change. Recovery instructions live in the dispatcher README.
+
+The worker, its entrypoints and the tools it needs also ship as their own
+image, `claude-task` (task/Dockerfile, task/README.md), with no interactive
+tooling. The dispatcher still execs into the session pods on `claude-pod`;
+the task image is built, smoke-tested and digest-pinned on its own
+Application ahead of that retarget.
 
 The Go worker owns the typed protocol, prompt admission/archive, pod lock,
 checkout preparation, Claude account/model selection, result parsing and reports.

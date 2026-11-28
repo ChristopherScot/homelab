@@ -4,26 +4,13 @@ name: claude-pods tests
 # the post-merge revert in #60) can sit for weeks before a real run hits
 # it. Their tests live in claude-pods/tests/ and run here on every change
 # so they do not depend on someone remembering to.
+# The task worker requires independent CI for every PR and its exact merge
+# commit. Path filters leave documentation-only cards retrying forever.
 on:
   pull_request:
-    paths:
-      - 'claude-pods/**'
-      - 'bootstrap/vault-policies.sh'
-      # tests/image-pinning.sh also checks the Applications and the
-      # root app, so a change there runs it too.
-      - 'app-of-apps/app-of-apps.yaml'
-      - 'app-of-apps/apps/claude-pods.yaml'
-      - 'app-of-apps/apps/desloppify-pod.yaml'
-      - '.github/workflows/claude-pods-tests.yml'
   push:
     branches: [main]
-    paths:
-      - 'claude-pods/**'
-      - 'bootstrap/vault-policies.sh'
-      - 'app-of-apps/app-of-apps.yaml'
-      - 'app-of-apps/apps/claude-pods.yaml'
-      - 'app-of-apps/apps/desloppify-pod.yaml'
-      - '.github/workflows/claude-pods-tests.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

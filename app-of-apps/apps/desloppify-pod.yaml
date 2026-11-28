@@ -18,6 +18,8 @@ metadata:
     # Application deploys into.
     argocd-image-updater.argoproj.io/image-list: desloppify-pod=ghcr.io/christopherscot/desloppify-pod:latest
     argocd-image-updater.argoproj.io/desloppify-pod.update-strategy: digest
+    # A stable name= key avoids duplicate tag/digest override entries.
+    argocd-image-updater.argoproj.io/desloppify-pod.kustomize.image-name: ghcr.io/christopherscot/desloppify-pod
     argocd-image-updater.argoproj.io/desloppify-pod.pull-secret: pullsecret:claude-pods/ghcr-pull
     # Scaled to 0 outside KEDA's wake; without force-update the updater
     # ignores images with no running pod.

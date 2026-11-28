@@ -110,6 +110,8 @@ spec:
         # never roll on its own.
         argocd-image-updater.argoproj.io/image-list: '{{name}}={{image}}:latest'
         argocd-image-updater.argoproj.io/{{name}}.update-strategy: digest
+        # Keep a stable name= key when updating tag-and-digest references.
+        argocd-image-updater.argoproj.io/{{name}}.kustomize.image-name: '{{image}}'
         # Without force-update the updater ignores images with no
         # running pod, which skips services KEDA has scaled to zero.
         argocd-image-updater.argoproj.io/{{name}}.force-update: "true"
