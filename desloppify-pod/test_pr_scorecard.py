@@ -251,13 +251,29 @@ class APIAndReportTests(unittest.TestCase):
             epilogue = script[script.index('echo "run rc=$rc report=$report"'):]
             env = {**os.environ, "DESLOPPIFY_VENV": str(root), "report": str(report),
                    "HERE": tmp, "REPO": REPO, "branch": BRANCH, "dir": tmp,
-                   "scorecard_baseline": tmp, "WORK_ROOT": tmp,
+                   "scorecard_baseline": tmp, "WORK_ROOT": tmp, "SOURCE": "desloppify",
                    "INTEGRATION_BRANCH": "chris-agentic-looping"}
             out = subprocess.run(["bash", "-c", 'rc=0; workspace_ok() { return 0; };\n' + epilogue],
                                  env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
             self.assertIn("open against chris-agentic-looping", out.stdout)
             self.assertIn("scorecard publication failed", out.stdout)
+
+    def test_quality_source_skips_scorecard_capture_and_publication(self):
+        script = Path(__file__).with_name("nightly-desloppify.sh").read_text()
+        start = script.index('if [ "$SOURCE" = desloppify ]; then\n  scorecard_baseline=')
+        capture = script[start:script.index("\n\nrun_once()", start)]
+        epilogue = script[script.index('echo "run rc=$rc report=$report"'):]
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "SOURCE": "quality", "report": tmp + "/report.json",
+                   "DESLOPPIFY_VENV": "/missing-scorecard-runtime", "rc": "0"}
+            for status in (0, 7):
+                prefix = f'quality_publish() {{ echo QUALITY_PUBLISHED; return {status}; }};\n'
+                out = subprocess.run(["bash", "-uc", prefix + capture + "\n" + epilogue],
+                                     env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(out.returncode, status, out.stdout + out.stderr)
+                self.assertIn("QUALITY_PUBLISHED", out.stdout)
+                self.assertNotIn("scorecard", out.stderr)
 
     def test_api_uses_json_stdin_and_only_treats_404_as_absence(self):
         with patch.object(badge, "command") as run:

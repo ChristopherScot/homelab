@@ -1,0 +1,15 @@
+config_version = "0"
+
+exclude_patterns = [
+  "**/node_modules/**",
+  "**/generated/**",
+  "**/*.generated.*",
+  "**/migrations/**",
+  "**/thirdparty/**",
+]
+
+test_patterns = [
+  "**/*.test.*",
+  "**/*.spec.*",
+  "**/__tests__/**",
+]

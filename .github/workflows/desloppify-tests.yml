@@ -48,6 +48,10 @@ jobs:
           python3 -m pip install 'desloppify[scorecard]'
           python3 -m unittest -v test_pr_scorecard.py
 
+      - name: Quality source
+        working-directory: desloppify-pod
+        run: python3 test_quality.py
+
       - name: Workspace mount check
         run: desloppify-pod/test-mount-check.sh
 
@@ -62,6 +66,9 @@ jobs:
 
       - name: Resume an unfinished run
         run: desloppify-pod/test-resume.sh
+
+      - name: Resume a quality run without its ungated work
+        run: desloppify-pod/test-quality-resume.sh
 
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh

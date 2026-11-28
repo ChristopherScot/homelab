@@ -39,6 +39,7 @@ from claude_agent_sdk import (  # noqa: E402
     ToolUseBlock,
 )
 
+import gate  # noqa: E402
 import policy  # noqa: E402
 import report as report_mod  # noqa: E402
 
@@ -123,11 +124,11 @@ class Audit:
             self._fh.close()
 
 
-def make_hook(audit: Audit):
+def make_hook(audit: Audit, *, runner_publishes: bool = False):
     async def pre_tool_use(input_data, tool_use_id, context):
         name = input_data.get("tool_name", "")
         payload = input_data.get("tool_input", {}) or {}
-        decision = policy.check_tool(name, payload)
+        decision = policy.check_tool(name, payload, runner_publishes=runner_publishes)
         detail = (
             str(payload.get("command", ""))
             if name == "Bash"
@@ -153,6 +154,104 @@ def make_hook(audit: Audit):
 
 
 def build_prompt(args: argparse.Namespace) -> str:
+    if args.source == "quality":
+        return build_quality_prompt(args)
+    return build_desloppify_prompt(args)
+
+
+QUALITY_GUIDANCE = {
+    "dead-exports": (
+        "Each finding is an export nothing imports. Remove the `export` keyword when the "
+        "symbol is used inside its own file, and delete the declaration when it is not "
+        "used at all. A dead re-export in a barrel is deleted from the barrel. Confirm one "
+        "you doubt with `fallow dead-code --trace <file>:<export>` from `{project}`."
+    ),
+    "dead-files": (
+        "Each finding is a file nothing reachable imports. Confirm with "
+        "`fallow dead-code --trace <file>` from `{project}`, then delete it. Anything it was "
+        "the only importer of may become dead too; leave that for a later night."
+    ),
+    "import-cycles": (
+        "Break the one cycle listed, at its real edge: usually a type or constant that "
+        "belongs in a module of its own, or an import that should point at a leaf rather "
+        "than a barrel. Do not introduce a new cycle elsewhere to do it."
+    ),
+    "duplication": (
+        "The listed block is duplicated across the files named. Extract it once, where the "
+        "repo's conventions put shared logic (`src/client/services/` or "
+        "`src/server/services/`), and call it from each copy. Do not merge code that only "
+        "looks alike but means different things; if that is what you find, report BLOCKED "
+        "and say so."
+    ),
+    "complexity": (
+        "Reduce the complexity of the one function listed: extract well-named helpers, "
+        "flatten nesting with early returns, replace branching on a type with a lookup. "
+        "Behaviour must not change. The extracted helpers must not themselves be complex."
+    ),
+}
+
+
+def build_quality_prompt(args: argparse.Namespace) -> str:
+    task = json.loads(Path(args.task).read_text())
+    listing = "\n".join(
+        f"- `{f['path']}{':' + str(f['line']) if f.get('line') else ''}` - {f['message']}"
+        for f in task["findings"])
+    guidance = QUALITY_GUIDANCE.get(task["category"], "").format(project=PROJECT_PATH)
+    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH))
+    return f"""\
+You are fixing a specific set of findings in {args.repo}, checked out at
+{args.dir} on branch `{args.branch}`.
+
+## The task
+
+Category: `{task["category"]}`. A detector reported each of these, and
+fixing exactly these is the whole job:
+
+{listing}
+
+{guidance}
+
+Do not fix anything else you notice, however tempting. Unrelated changes
+make this PR harder to judge and are rejected.
+
+## Rules that the runner checks after you
+
+When you finish, the runner checks your commit and discards it unless:
+
+{rules}
+
+Do not add comments explaining the change; the PR body does that.
+
+Follow the repository's own CLAUDE.md conventions.
+
+## Verifying before you commit
+
+    yarn lint                                  # from the repo root
+    yarn test:db:migrate                       # from {PROJECT_PATH}, once
+    yarn vitest related --run <changed files>  # from {PROJECT_PATH}
+
+Postgres, Redis and Hasura run beside you, on the ports
+`src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts
+with `docker compose`, and there is no Docker here.
+
+## Shell calls
+
+{policy.SHELL_CONTRACT}
+
+## Finishing
+
+Commit once, on `{args.branch}`, with a one-line message saying what
+changed. Do not push, and do not use `gh` at all: the runner opens the PR
+after its checks pass. Leave `pr_numbers` empty in your report.
+
+Report PROGRESS when the commit is made, BLOCKED if you could not fix the
+findings without breaking the rules above (say which), and NOTHING_TO_DO
+if they turn out already fixed. Put a short plain-language summary of the
+change in `summary`; it opens the PR body.
+"""
+
+
+def build_desloppify_prompt(args: argparse.Namespace) -> str:
     return f"""\
 You are running desloppify against `{PROJECT_PATH}` in {args.repo}, checked
 out at {args.dir} on branch `{args.branch}`.
@@ -319,7 +418,9 @@ async def run(args: argparse.Namespace) -> int:
         # policy refuses was still refused.
         permission_mode="bypassPermissions",
         setting_sources=[],
-        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[make_hook(audit)])]},
+        hooks={"PreToolUse": [HookMatcher(
+            matcher=None,
+            hooks=[make_hook(audit, runner_publishes=args.source == "quality")])]},
         output_format=REPORT_SCHEMA,
         max_budget_usd=args.max_cost,
         max_turns=args.max_turns,
@@ -444,7 +545,10 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="Run desloppify on projects/webapp.")
+    p = argparse.ArgumentParser(description="Run one agent session on projects/webapp.")
+    p.add_argument("--source", choices=("desloppify", "quality"),
+                   default=os.environ.get("DESLOP_SOURCE", "desloppify"))
+    p.add_argument("--task", help="the quality source's task.json")
     p.add_argument("--repo", default=os.environ.get("DESLOP_REPO", "schoolhouse-world/app"))
     p.add_argument("--dir", required=True)
     p.add_argument("--branch", required=True)

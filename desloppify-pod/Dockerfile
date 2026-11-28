@@ -17,6 +17,10 @@
 FROM node:22-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.310
+ARG FALLOW_VERSION=3.50.0
+ARG ZIZMOR_VERSION=1.33.1
+ARG QLTY_VERSION=0.674.0
+ARG QLTY_SHA256=dab85546a700ed5e7529ac9e1e87e4dde11c1f92cb8d3b7c7c16585dc69b9664
 
 # git and gh for the clone and the pull requests; python for desloppify;
 # build-essential because several of its analysers build native extensions.
@@ -46,17 +50,30 @@ ENV DESLOPPIFY_VENV=/opt/desloppify-venv
 RUN python3 -m venv "$DESLOPPIFY_VENV" \
     && "$DESLOPPIFY_VENV/bin/pip" install --no-cache-dir --upgrade pip \
     && "$DESLOPPIFY_VENV/bin/pip" install --no-cache-dir \
-         "desloppify[full]" claude-agent-sdk
+         "desloppify[full]" claude-agent-sdk "zizmor==${ZIZMOR_VERSION}"
 ENV PATH="/opt/desloppify-venv/bin:${PATH}"
 
 
 # The Agent SDK spawns this binary, which is what authenticates the run
 # against the subscription rather than the API.
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+         "fallow@${FALLOW_VERSION}" \
     && npm cache clean --force
+
+# qlty ships as a release tarball, verified against the checksum pinned above.
+RUN curl -fsSL -o /tmp/qlty.tar.xz \
+      "https://github.com/qltysh/qlty/releases/download/v${QLTY_VERSION}/qlty-x86_64-unknown-linux-gnu.tar.xz" \
+    && echo "${QLTY_SHA256}  /tmp/qlty.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/qlty.tar.xz -C /tmp \
+    && install -m 755 /tmp/qlty-x86_64-unknown-linux-gnu/qlty /usr/local/bin/qlty \
+    && rm -rf /tmp/qlty.tar.xz /tmp/qlty-x86_64-unknown-linux-gnu \
+    && qlty --version
 
 COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
+COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py \
+     desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/quality-steps.sh \
+     desloppify-pod/fallowrc.json desloppify-pod/qlty.toml /usr/local/share/desloppify-pod/
 # Account selection is shared with the session pods. Only this file, not
 # the rest of claude-pods/lib - the kubectl and Kaneo helpers there have
 # no use here.

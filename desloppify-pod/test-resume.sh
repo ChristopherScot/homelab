@@ -25,17 +25,18 @@ script="$here/nightly-desloppify.sh"
 # If this extraction finds nothing the test fails loudly rather than
 # silently testing a stale copy of the expression.
 sel_expr=$(sed -n "/resume_branch=\$(printf/,/name \/\/ empty/p" "$script" \
-           | sed -e "s/.*jq -r '//" -e "s/' 2>.*$//" -e "s/^ *//" \
+           | sed -e "s/.*jq -r [^']*'//" -e "s/' 2>.*$//" -e "s/^ *//" \
            | tr '\n' ' ')
 if ! printf '%s' "$sel_expr" | grep -q 'branches'; then
   # Fall back to the literal, but say so - a silent fallback would let
   # the script's expression change without this test noticing.
   echo "NOTE: could not lift the selector from the script; using the literal"
   sel_expr='.branches | last | select(.pr == null)
-            | select(.name | startswith("desloppify/")) | .name // empty'
+            | select(.name | startswith($prefix)) | .name // empty'
 fi
 
-sel() { printf '%s' "$1" | jq -r "$sel_expr" 2>/dev/null; }
+prefix="desloppify/"
+sel() { printf '%s' "$1" | jq -r --arg prefix "$prefix" "$sel_expr" 2>/dev/null; }
 
 check() {
   local what=$1 json=$2 want=$3 got
@@ -152,6 +153,19 @@ else
       fail=1 ;;
   esac
 fi
+
+prefix="quality/"
+check "the quality source resumes its own unsubmitted branch" \
+  '{"branches":[{"name":"quality/webapp-1","pr":201},
+                {"name":"quality/webapp-2","isCurrent":true}]}' \
+  "quality/webapp-2"
+check "the quality source never adopts a desloppify branch" \
+  '{"branches":[{"name":"desloppify/webapp-9","isCurrent":true}]}' \
+  ""
+prefix="desloppify/"
+check "the desloppify source never adopts a quality branch" \
+  '{"branches":[{"name":"quality/webapp-2","isCurrent":true}]}' \
+  ""
 
 if [ "$fail" -eq 0 ]; then
   echo "PASS: resume adopts an unsubmitted top branch, ignores every other shape, and runs before the open-PR lookup"
