@@ -22,8 +22,10 @@
 set -uo pipefail
 fail=0
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-so="$here/desloppify-scaledobject.yaml"
-cj="$here/desloppify-cronjob.yaml"
+pod="${POD:-desloppify}"
+dir="${POD_DIR:-$here}"
+so="$dir/$pod-scaledobject.yaml"
+cj="$dir/$pod-cronjob.yaml"
 
 for f in "$so" "$cj"; do
   [ -f "$f" ] || { echo "FAIL: $f not found"; exit 1; }
@@ -80,7 +82,7 @@ fi
 # 3. The selector must not match the desloppify pod itself. That would
 #    make the StatefulSet hold itself up forever - the pod it counts
 #    would be the pod it scales, so the count never reaches 0.
-sts="$here/desloppify-statefulset.yaml"
+sts="$dir/$pod-statefulset.yaml"
 if [ -f "$sts" ] && [ -n "${selector:-}" ]; then
   key=${selector%%=*}
   own=$(yq eval-all "select(.kind == \"StatefulSet\") | .spec.template.metadata.labels.\"$key\"" "$sts" 2>/dev/null)

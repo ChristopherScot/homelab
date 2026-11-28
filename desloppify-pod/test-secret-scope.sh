@@ -12,7 +12,9 @@
 set -uo pipefail
 fail=0
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-manifest="$here/desloppify-secrets.yaml"
+pod="${POD:-desloppify}"
+dir="${POD_DIR:-$here}"
+manifest="$dir/$pod-secrets.yaml"
 
 EXPECTED="claude_oauth_token
 claude_oauth_token_personal
@@ -48,7 +50,7 @@ fi
 
 # And nothing may mount a secret this pod has no business holding.
 for forbidden in gcp-deploy claude-git-creds kernel-api kaneo-api claude-repos; do
-  if grep -q "secretName: $forbidden" "$here/desloppify-statefulset.yaml" 2>/dev/null; then
+  if grep -q "secretName: $forbidden" "$dir/$pod-statefulset.yaml" 2>/dev/null; then
     echo "FAIL: the pod mounts '$forbidden', which is not its credential"
     fail=1
   fi

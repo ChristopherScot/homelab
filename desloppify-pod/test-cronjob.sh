@@ -10,7 +10,9 @@
 set -uo pipefail
 fail=0
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-manifest="$here/desloppify-cronjob.yaml"
+pod="${POD:-desloppify}"
+dir="${POD_DIR:-$here}"
+manifest="$dir/$pod-cronjob.yaml"
 
 if grep -q "bitnami" "$manifest"; then
   if grep -qE '^\s+image:.*bitnami' "$manifest"; then
@@ -31,7 +33,7 @@ if grep -qE '^\s+command:' "$manifest"; then
 fi
 
 # It must still reach the right pod and script.
-grep -q "desloppify-0" "$manifest" || { echo "FAIL: does not name desloppify-0"; fail=1; }
+grep -q "$pod-0" "$manifest" || { echo "FAIL: does not name $pod-0"; fail=1; }
 grep -q "nightly-desloppify.sh" "$manifest" || { echo "FAIL: does not invoke the runner"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "PASS - pullable image, no shell wrapper, targets the right pod and script"

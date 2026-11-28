@@ -98,7 +98,7 @@ trap publish_log EXIT
 
 echo "=== nightly-desloppify source=$SOURCE $(date -Is) ==="
 
-GH_TOKEN="$(cat /run/secrets/desloppify/token 2>/dev/null)"
+GH_TOKEN="$(cat "${DESLOP_GIT_TOKEN_FILE:-/run/secrets/desloppify/token}" 2>/dev/null)"
 export GH_TOKEN
 if [ -z "$GH_TOKEN" ]; then echo "FATAL: no GitHub token"; exit 1; fi
 
