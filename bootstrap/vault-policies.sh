@@ -48,6 +48,14 @@ EOF
     bound_service_account_names="external-secrets-sa" \
     bound_service_account_namespaces="claude-pods" \
     policies="claude-pods" ttl=1h
+
+  vault policy write verdaccio - <<EOF
+path "kv/data/garage/s3-npm-cache" { capabilities = ["read"] }
+EOF
+  vault write auth/kubernetes/role/verdaccio \
+    bound_service_account_names="external-secrets-sa" \
+    bound_service_account_namespaces="verdaccio" \
+    policies="verdaccio" ttl=1h
 }
 
 case "${1:-}" in

@@ -1,0 +1,94 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: verdaccio
+  namespace: verdaccio
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: verdaccio
+  template:
+    metadata:
+      labels:
+        app: verdaccio
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 65533
+        fsGroup: 65533
+      initContainers:
+        - name: seed-registry-db
+          image: ghcr.io/christopherscot/verdaccio:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "/verdaccio/conf/seed-db.cjs"]
+          envFrom:
+            - secretRef:
+                name: garage-s3-npm-cache
+          env: &s3env
+            - name: AWS_S3_BUCKET
+              value: npm-cache
+            - name: AWS_S3_KEY_PREFIX
+              value: verdaccio/
+          volumeMounts:
+            - name: config
+              mountPath: /verdaccio/conf
+              readOnly: true
+      containers:
+        - name: verdaccio
+          image: ghcr.io/christopherscot/verdaccio:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 4873
+          envFrom:
+            - secretRef:
+                name: garage-s3-npm-cache
+          env: *s3env
+          volumeMounts:
+            - name: config
+              mountPath: /verdaccio/conf
+              readOnly: true
+            - name: storage
+              mountPath: /verdaccio/storage
+          readinessProbe:
+            httpGet:
+              path: /-/ping
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/ping
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: verdaccio-config
+        - name: storage
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: verdaccio
+  namespace: verdaccio
+spec:
+  selector:
+    app: verdaccio
+  ports:
+    - name: http
+      port: 4873
+      targetPort: http

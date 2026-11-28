@@ -10,12 +10,16 @@ on:
     paths:
       - 'garage/**'
       - 'bootstrap/garage-init.sh'
+      - 'bootstrap/vault-policies.sh'
+      - 'claude-pods/tests/garage-vault.sh'
       - '.github/workflows/garage-tests.yml'
   push:
     branches: [main]
     paths:
       - 'garage/**'
       - 'bootstrap/garage-init.sh'
+      - 'bootstrap/vault-policies.sh'
+      - 'claude-pods/tests/garage-vault.sh'
       - '.github/workflows/garage-tests.yml'
 
 permissions:
@@ -33,3 +37,6 @@ jobs:
             echo "== $t"
             bash "$t"
           done
+
+      - name: Garage keys in Vault stay scoped
+        run: bash claude-pods/tests/garage-vault.sh

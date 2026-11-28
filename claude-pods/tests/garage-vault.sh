@@ -11,7 +11,7 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$GARAGE_VAULT_CALLS"
 case "$1 $2" in
   'policy write') cat > "$GARAGE_VAULT_POLICIES/$3" ;;
-  'write auth/kubernetes/role/garage'|'write auth/kubernetes/role/claude-pods') ;;
+  'write auth/kubernetes/role/garage'|'write auth/kubernetes/role/claude-pods'|'write auth/kubernetes/role/verdaccio') ;;
   *) echo "Unexpected Vault operation" >&2; exit 1 ;;
 esac
 STUB
@@ -20,9 +20,10 @@ export GARAGE_VAULT_CALLS="$tmp/calls" GARAGE_VAULT_POLICIES="$tmp/policies"
 export VAULT_TOKEN=fixture VAULT_ADDR=http://vault.invalid
 export PATH="$tmp/bin:$PATH"
 bash "$root/bootstrap/vault-policies.sh" --garage-only
-[ "$(wc -l < "$tmp/calls" | tr -d ' ')" = 4 ]
+[ "$(wc -l < "$tmp/calls" | tr -d ' ')" = 6 ]
 grep -qF 'bound_service_account_namespaces=garage policies=garage ttl=1h' "$tmp/calls"
 grep -qF 'bound_service_account_namespaces=claude-pods policies=claude-pods ttl=1h' "$tmp/calls"
+grep -qF 'bound_service_account_namespaces=verdaccio policies=verdaccio ttl=1h' "$tmp/calls"
 grep -qF 'bound_service_account_names=external-secrets-sa' "$tmp/calls"
 grep -qF 'kv/data/garage/rpc' "$tmp/policies/garage"
 if grep -qF 's3-' "$tmp/policies/garage"; then exit 1; fi
@@ -31,10 +32,13 @@ for path in 'kv/data/claude-pods/*' 'kv/metadata/claude-pods/*' 'kv/data/garage/
 done
 if grep -qF 'garage/*' "$tmp/policies/claude-pods"; then exit 1; fi
 if grep -qF 'garage/rpc' "$tmp/policies/claude-pods"; then exit 1; fi
+if grep -qF 's3-npm-cache' "$tmp/policies/claude-pods"; then exit 1; fi
+[ "$(grep -c 'path ' "$tmp/policies/verdaccio")" = 1 ]
+grep -qF 'kv/data/garage/s3-npm-cache' "$tmp/policies/verdaccio"
 if grep -Eq '"(create|update|delete|sudo)"' "$tmp/policies/"*; then exit 1; fi
 : > "$tmp/calls"
 if bash "$root/bootstrap/vault-policies.sh" --unknown > /dev/null 2>&1; then
   echo 'FAIL: unknown scope must be refused' >&2; exit 1
 fi
 [ ! -s "$tmp/calls" ]
-echo 'PASS: Garage handoff touches only its two bound roles and read-only policies'
+echo 'PASS: Garage handoff touches only its three bound roles and read-only policies'

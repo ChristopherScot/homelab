@@ -54,6 +54,9 @@ KEY_RO="${GARAGE_KEY_RO:-claude-worker}"
 KEY_RO_SECRET="${GARAGE_KEY_RO_SECRET-claude-pods/garage-s3-reference}"
 KEY_RW="${GARAGE_KEY_RW:-claude-seed}"
 KEY_RW_SECRET="${GARAGE_KEY_RW_SECRET-claude-pods/garage-s3-seed}"
+NPM_BUCKET="${GARAGE_NPM_BUCKET:-npm-cache}"
+KEY_NPM="${GARAGE_KEY_NPM:-verdaccio}"
+KEY_NPM_SECRET="${GARAGE_KEY_NPM_SECRET-verdaccio/garage-s3-npm-cache}"
 # No capacity knob: each node's capacity is the size of its data PVC,
 # read when the node is assigned. Growing a running cluster is a layout
 # change by hand (garage/README.md), not a re-run of this.
@@ -197,15 +200,20 @@ else
   echo "layout: all $have nodes already assigned"
 fi
 
-# 3. Bucket.
-buckets="$(g json-api ListBuckets)"
-bucket_exists="$(printf '%s' "$buckets" | jq -r --arg name "$BUCKET" 'any(.[]; (.globalAliases | index($name)) != null)')"
-if [ "$bucket_exists" = true ]; then
-  echo "bucket: $BUCKET exists"
-else
-  g bucket create "$BUCKET" >/dev/null
-  echo "bucket: $BUCKET created"
-fi
+# 3. Buckets.
+ensure_bucket() { # <bucket name>
+  local buckets exists
+  buckets="$(g json-api ListBuckets)" || return 1
+  exists="$(printf '%s' "$buckets" | jq -r --arg name "$1" 'any(.[]; (.globalAliases | index($name)) != null)')"
+  if [ "$exists" = true ]; then
+    echo "bucket: $1 exists"
+  else
+    g bucket create "$1" >/dev/null
+    echo "bucket: $1 created"
+  fi
+}
+ensure_bucket "$BUCKET"
+ensure_bucket "$NPM_BUCKET"
 
 # 4. Keys. Imported from the named Secret when there is one, so the
 #    cluster learns the credential consumers already hold; created only
@@ -264,7 +272,8 @@ ensure_key() { # <key name> <namespace/secret, or empty>
           echo "       If Vault should already hold this key, fix the projection:" >&2
           echo "         kubectl describe externalsecret -n ${from%%/*} ${from#*/}" >&2
           echo "       If Vault has never held it (first-ever cluster), mint and then seed it:" >&2
-          echo "         GARAGE_KEY_RO_SECRET= GARAGE_KEY_RW_SECRET= $0" >&2
+          echo "         GARAGE_KEY_RO_SECRET= GARAGE_KEY_RW_SECRET= GARAGE_KEY_NPM_SECRET= $0" >&2
+          echo "       or switch off import for just the key that has never been in Vault." >&2
           exit 1
         fi
         ;;
@@ -307,6 +316,7 @@ ensure_key() { # <key name> <namespace/secret, or empty>
 }
 ensure_key "$KEY_RO" "$KEY_RO_SECRET"
 ensure_key "$KEY_RW" "$KEY_RW_SECRET"
+ensure_key "$KEY_NPM" "$KEY_NPM_SECRET"
 
 # 5. Grants. deny --write then allow --read, because allow only ADDS:
 #    running `allow --read` against a key that already had RW leaves it
@@ -317,6 +327,8 @@ g bucket allow --read "$BUCKET" --key "$KEY_RO" >/dev/null
 echo "grant: $KEY_RO has R on $BUCKET"
 g bucket allow --read --write "$BUCKET" --key "$KEY_RW" >/dev/null
 echo "grant: $KEY_RW has RW on $BUCKET"
+g bucket allow --read --write "$NPM_BUCKET" --key "$KEY_NPM" >/dev/null
+echo "grant: $KEY_NPM has RW on $NPM_BUCKET"
 
 # 6. Minted keys must be seeded into Vault before consumers can use them.
 if [ "${#created[@]}" -gt 0 ]; then
