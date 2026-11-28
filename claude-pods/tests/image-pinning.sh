@@ -87,6 +87,7 @@ for entry in "${apps[@]}"; do
   # 3. Updater annotations on the Application.
   for kv in \
     "$alias.update-strategy=digest" \
+    "$alias.kustomize.image-name=$image" \
     "$alias.pull-secret=pullsecret:$pull_secret_ns/$pull_secret" \
     "write-back-method=argocd"; do
     key="argocd-image-updater.argoproj.io/${kv%%=*}"

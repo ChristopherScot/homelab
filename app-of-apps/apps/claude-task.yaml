@@ -12,6 +12,8 @@ metadata:
     # session StatefulSet or the CronJobs on the claude-pods Application.
     argocd-image-updater.argoproj.io/image-list: claude-task=ghcr.io/christopherscot/claude-task:latest
     argocd-image-updater.argoproj.io/claude-task.update-strategy: digest
+    # A stable name= key avoids duplicate tag/digest override entries.
+    argocd-image-updater.argoproj.io/claude-task.kustomize.image-name: ghcr.io/christopherscot/claude-task
     # The StatefulSet is held at 0 replicas until the dispatcher targets
     # it; without force-update the updater ignores an image with no
     # running pod.
