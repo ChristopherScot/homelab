@@ -131,6 +131,12 @@ spec:
               value: /workspace
             - name: DESLOP_SOURCE
               value: quality
+            - name: YARN_NETWORK_CONCURRENCY
+              value: "8"
+            - name: YARN_HTTP_TIMEOUT
+              value: "600000"
+            - name: YARN_HTTP_RETRY
+              value: "5"
             - name: DESLOP_GIT_TOKEN_FILE
               value: /run/secrets/git/token
             - name: GIT_AUTHOR_NAME
