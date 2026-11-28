@@ -19,6 +19,8 @@ metadata:
     # pull.
     argocd-image-updater.argoproj.io/image-list: claude-pod=ghcr.io/christopherscot/claude-pod:latest
     argocd-image-updater.argoproj.io/claude-pod.update-strategy: digest
+    # A stable name= key avoids duplicate tag/digest override entries.
+    argocd-image-updater.argoproj.io/claude-pod.kustomize.image-name: ghcr.io/christopherscot/claude-pod
     # claude-session sleeps at 0 replicas; without force-update the
     # updater ignores images with no running pod.
     argocd-image-updater.argoproj.io/claude-pod.force-update: "true"
