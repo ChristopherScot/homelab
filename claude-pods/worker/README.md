@@ -181,8 +181,10 @@ Not verified, and why:
 - **No shared lock between Jobs.** On a session pod the flock keeps two
   stages from overlapping; each Job holds its own `/tmp`, so the only
   guard against two attempts on one branch is the dispatcher's stale
-  timeout. The Job backend must delete the previous Job and wait for its
-  pod to be gone before issuing a replacement. The Job's status is not
+  timeout. The Job backend must delete the previous Job with foreground
+  propagation (`propagationPolicy: Foreground`; an API delete of a
+  batch/v1 Job without one orphans its pod) and wait for its pod to be
+  gone before issuing a replacement. The Job's status is not
   enough: it turns Failed the moment its pod starts terminating, while
   the worker may still have up to 180 s of grace to push its `stash:`
   checkpoint (seen live: Failed at once, with the pod still terminating
