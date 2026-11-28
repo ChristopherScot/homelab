@@ -350,6 +350,13 @@ set_directives() (
 )
 set_directives
 
+scorecard_baseline="$report.scorecard-baseline"
+if ! "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/pr_scorecard.py" capture \
+    --state-dir "$STATE_DIR/webapp" --baseline "$scorecard_baseline"; then
+  echo "FATAL: could not capture the pre-session score baseline"
+  exit 1
+fi
+
 run_once() {
   "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/run.py" \
     --repo "$REPO" --dir "$dir" --branch "$branch" \
@@ -391,6 +398,13 @@ if [ "$rc" -ne 0 ] \
   fi
 fi
 echo "run rc=$rc report=$report"
+
+if ! "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/pr_scorecard.py" publish \
+    --repo "$REPO" --run-branch "$branch" --dir "$dir" \
+    --baseline "$scorecard_baseline" --report "$report"; then
+  echo "WARNING: scorecard publication failed; see the report's scorecard field"
+  [ "$rc" -ne 0 ] || rc=1
+fi
 
 # One logfmt line per run. The report reaches Loki either way, but as
 # pretty-printed JSON it can only be matched as text; these fields are
@@ -470,3 +484,4 @@ for n in $prs; do echo "  #$n  https://github.com/$REPO/pull/$n"; done
 echo "  (drafts -- mark ready for review before merging)"
 
 echo "=== nightly-desloppify complete $(date -Is) ==="
+exit "$rc"
