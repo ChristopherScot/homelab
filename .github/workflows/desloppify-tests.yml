@@ -12,6 +12,8 @@ on:
       - 'app-of-apps/apps/desloppify-pod.yaml'
       - 'quality-pod/**'
       - 'app-of-apps/apps/quality-pod.yaml'
+      - 'verdaccio/**'
+      - 'app-of-apps/apps/verdaccio.yaml'
       - '.github/workflows/desloppify-tests.yml'
   push:
     branches: [main]
@@ -20,6 +22,8 @@ on:
       - 'app-of-apps/apps/desloppify-pod.yaml'
       - 'quality-pod/**'
       - 'app-of-apps/apps/quality-pod.yaml'
+      - 'verdaccio/**'
+      - 'app-of-apps/apps/verdaccio.yaml'
       - '.github/workflows/desloppify-tests.yml'
 
 permissions:

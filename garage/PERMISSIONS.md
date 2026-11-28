@@ -41,6 +41,11 @@ which happens to be used by claude-pods today.
 |---|---|---|---|---|
 | `claude-worker` | R on `claude-reference` | `kv/garage/s3-reference` | `claude-pods/garage-s3-reference` | worker pods at boot |
 | `claude-seed` | RW on `claude-reference` | `kv/garage/s3-seed` | `claude-pods/garage-s3-seed` | the seed Job, run by hand |
+| `verdaccio` | RW on `npm-cache` | `kv/garage/s3-npm-cache` | `verdaccio/garage-s3-npm-cache` | the Verdaccio npm cache |
+
+`verdaccio` is the one unattended Write key: a read-through cache has to
+write what it fetches, and everything in `npm-cache` can be fetched again
+from npmjs, so a key that corrupts it costs a slow refill, not lost data.
 
 The split is the house pattern: whatever runs unattended gets Read, and
 the Write key is only ever mounted by the one Job a human starts. A

@@ -32,7 +32,7 @@ if a[0] == "get":
         if fault == "secret": fail("Forbidden")
         if fault in ("missing-secret", "external"): out("")
         name = a[4]
-        key = "worker" if name.endswith("reference") else "seed"
+        key = "worker" if name.endswith("reference") else "npm" if name.endswith("npm-cache") else "seed"
         out({"data": {"AWS_ACCESS_KEY_ID": base64.b64encode(("GK-"+key).encode()).decode(),
                       "AWS_SECRET_ACCESS_KEY": base64.b64encode(b"private-test-sentinel").decode()}})
     if kind == "externalsecret":
@@ -52,7 +52,7 @@ if a[0] == "json-api":
     if api == "GetClusterLayout": out({"roles": s["roles"], "stagedRoleChanges": s["staged"]})
     if api == "ListBuckets":
         if fault == "buckets": fail()
-        out([{"globalAliases": ["claude-reference"]}] if s["bucket"] else [])
+        out([{"globalAliases": [b]} for b in s["buckets"]])
     if api == "ListKeys":
         if fault == "keys": fail()
         keys = [{"id": k["id"], "name": n} for n,k in s["keys"].items()]
@@ -64,8 +64,9 @@ if a[:2] == ["layout", "show"]: out("garage layout apply --version 1")
 if a[:2] == ["layout", "apply"]:
     if fault == "apply": fail()
     s["roles"] = s["staged"]; s["staged"] = []; out("")
-if a[:2] == ["bucket", "create"]: s["bucket"] = True; out("")
-if a[0] == "bucket" and a[1] in ("deny", "allow"): out("")
+if a[:2] == ["bucket", "create"]: s["buckets"].append(a[2]); out("")
+if a[0] == "bucket" and a[1] in ("deny", "allow"):
+    s["grants"].append(" ".join(x for x in a[1:] if x != "--key")); out("")
 if a[:2] == ["key", "import"]:
     if fault == "import":
         print(a[-1]); fail("server echoed " + a[-1])
@@ -87,8 +88,8 @@ class BootstrapTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.directory = Path(self.tmp.name)
         self.state = self.directory / "state.json"
-        self.state.write_text(json.dumps(dict(roles=[], staged=[], keys={}, bucket=False,
-                                             calls=[], status_calls=0)))
+        self.state.write_text(json.dumps(dict(roles=[], staged=[], keys={}, buckets=[],
+                                             grants=[], calls=[], status_calls=0)))
         kubectl = self.directory / "kubectl"
         kubectl.write_text(MOCK)
         kubectl.chmod(0o755)
@@ -98,7 +99,7 @@ class BootstrapTests(unittest.TestCase):
         env.update(PATH=str(self.directory)+os.pathsep+env["PATH"],
                    MOCK_STATE=str(self.state), MOCK_FAULT=fault)
         if mint:
-            env.update(GARAGE_KEY_RO_SECRET="", GARAGE_KEY_RW_SECRET="")
+            env.update(GARAGE_KEY_RO_SECRET="", GARAGE_KEY_RW_SECRET="", GARAGE_KEY_NPM_SECRET="")
         result = subprocess.run(["bash", str(SCRIPT)], env=env, text=True,
                                 capture_output=True, timeout=15)
         self.assertNotIn("private-test-sentinel", result.stdout + result.stderr)
@@ -110,9 +111,14 @@ class BootstrapTests(unittest.TestCase):
         again = self.run_script()
         self.assertEqual(again.returncode, 0, again.stderr)
         state = json.loads(self.state.read_text())
-        self.assertEqual(len(state["keys"]), 2)
+        self.assertEqual(len(state["keys"]), 3)
+        self.assertEqual(state["keys"]["verdaccio"]["id"], "GK-npm")
+        self.assertEqual(sorted(state["buckets"]), ["claude-reference", "npm-cache"])
         self.assertEqual(state["calls"].count(["layout", "apply"]), 1)
-        self.assertEqual(state["calls"].count(["key", "import"]), 2)
+        self.assertEqual(state["calls"].count(["key", "import"]), 3)
+        self.assertIn("allow --read --write npm-cache verdaccio", state["grants"])
+        self.assertFalse([g for g in state["grants"] if "verdaccio" in g and "claude-reference" in g],
+                         "the npm cache key must not be granted the reference bucket")
 
     def test_resume_failed_apply(self):
         self.assertNotEqual(self.run_script("apply").returncode, 0)
@@ -154,8 +160,20 @@ class BootstrapTests(unittest.TestCase):
     def test_explicit_mint(self):
         result = self.run_script(mint=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(json.loads(self.state.read_text())["keys"]), 2)
+        self.assertEqual(len(json.loads(self.state.read_text())["keys"]), 3)
         self.assertIn("minted-sentinel", result.stdout)
+
+    def test_mint_only_the_key_vault_has_never_held(self):
+        envs = {k: v for k, v in os.environ.items() if not k.startswith("GARAGE_")}
+        envs.update(PATH=str(self.directory)+os.pathsep+envs["PATH"],
+                    MOCK_STATE=str(self.state), MOCK_FAULT="", GARAGE_KEY_NPM_SECRET="")
+        result = subprocess.run(["bash", str(SCRIPT)], env=envs, text=True,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state["keys"]["claude-worker"]["id"], "GK-worker")
+        self.assertEqual(state["keys"]["verdaccio"]["id"], "minted")
+        self.assertEqual(state["calls"].count(["key", "import"]), 2)
 
 
 if __name__ == "__main__":

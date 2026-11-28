@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secrets.yaml
+  - deployment.yaml
+configMapGenerator:
+  - name: verdaccio-config
+    namespace: verdaccio
+    files:
+      - conf/config.yaml
+      - conf/seed-db.cjs
+images:
+  - name: ghcr.io/christopherscot/verdaccio
+    newTag: latest
