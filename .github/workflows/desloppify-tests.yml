@@ -61,6 +61,9 @@ jobs:
       - name: Resume an unfinished run
         run: desloppify-pod/test-resume.sh
 
+      - name: Resume a quality run without its ungated work
+        run: desloppify-pod/test-quality-resume.sh
+
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
 

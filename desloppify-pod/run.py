@@ -39,6 +39,7 @@ from claude_agent_sdk import (  # noqa: E402
     ToolUseBlock,
 )
 
+import gate  # noqa: E402
 import policy  # noqa: E402
 import report as report_mod  # noqa: E402
 
@@ -196,6 +197,7 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
         f"- `{f['path']}{':' + str(f['line']) if f.get('line') else ''}` - {f['message']}"
         for f in task["findings"])
     guidance = QUALITY_GUIDANCE.get(task["category"], "").format(project=PROJECT_PATH)
+    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH))
     return f"""\
 You are fixing a specific set of findings in {args.repo}, checked out at
 {args.dir} on branch `{args.branch}`.
@@ -214,17 +216,11 @@ make this PR harder to judge and are rejected.
 
 ## Rules that the runner checks after you
 
-When you finish, the runner re-runs the detectors and refuses the work if:
+When you finish, the runner checks your commit and discards it unless:
 
-- any finding above is still reported;
-- the change introduces a new import cycle, or moves a duplication or
-  complexity finding somewhere else instead of removing it;
-- you added suppression comments (`fallow-ignore`, `biome-ignore`,
-  `eslint-disable`, `@ts-expect-error` and the like);
-- more than a quarter of the lines you added are comments. Do not add
-  comments explaining the change; the PR body does that;
-- anything outside `{PROJECT_PATH}` changed;
-- `yarn lint` fails, or tests related to the changed files fail.
+{rules}
+
+Do not add comments explaining the change; the PR body does that.
 
 Follow the repository's own CLAUDE.md conventions.
 

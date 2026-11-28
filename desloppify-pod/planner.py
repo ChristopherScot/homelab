@@ -1,6 +1,6 @@
 """Choose tonight's one task from the findings the ledger has not seen.
 
-Categories rotate least-recently-used first, so no single detector fills
+Categories rotate least-recently-attempted first, so no single detector fills
 the month. Within a category the batch is one coherent change: a
 directory's dead exports, one cycle, one duplicated block, one function.
 """
@@ -99,5 +99,5 @@ def plan(findings: list[Finding], ledger: Ledger,
         return None
     order = {c: i for i, c in enumerate(PRIORITY)}
     category = min(candidates,
-                   key=lambda c: (ledger.last_used(c), order.get(c, len(order))))
+                   key=lambda c: (ledger.last_attempted(c), order.get(c, len(order))))
     return Task(category=category, findings=batch(category, candidates[category]))

@@ -14,12 +14,28 @@ from dataclasses import dataclass, field
 from findings import COMPLEXITY, DUPLICATION, IMPORT_CYCLES, Finding
 from planner import Task
 
-SUPPRESSION = re.compile(
-    r"biome-ignore|eslint-disable|oxlint-disable|@ts-expect-error|@ts-ignore"
-    r"|fallow-ignore|nolint|noqa|type:\s*ignore")
+SUPPRESSION_MARKERS = ("fallow-ignore", "biome-ignore", "eslint-disable", "oxlint-disable",
+                       "@ts-expect-error", "@ts-ignore", "nolint", "noqa", "type: ignore")
+SUPPRESSION = re.compile("|".join(re.escape(m).replace(r"\ ", r"\s*")
+                                  for m in SUPPRESSION_MARKERS))
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
+
+
+def describe_rules(project: str) -> list[str]:
+    """The gate's rules in words, rendered from the constants that enforce them."""
+    markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
+    return [
+        "every targeted finding is gone when the detectors re-run",
+        "no new import cycle appears anywhere",
+        "a duplication or complexity finding is removed, not moved somewhere else",
+        f"no suppression comments are added ({markers})",
+        f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
+        f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
+        f"nothing outside `{project}` changes",
+        "`yarn lint` passes, and tests related to the changed files pass",
+    ]
 
 
 @dataclass

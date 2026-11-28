@@ -263,6 +263,9 @@ if [ -n "$resume_branch" ]; then
     exit 1
   fi
   echo "work branch: $branch (resumed; picking up where the last run stopped)"
+  if [ "$SOURCE" = quality ]; then
+    quality_reset_resumed "$stack_json" || exit 1
+  fi
 elif [ -n "$prev_pr" ] && [ "$prev_pr" != "null" ] \
    && (cd "$dir" && gh stack checkout "$prev_pr" >/dev/null 2>&1); then
   echo "found the existing stack via PR #$prev_pr"
@@ -389,13 +392,11 @@ run_once() {
 # for a third that does not exist.
 task_args=()
 if [ "$SOURCE" = quality ]; then
-  quality_prepare
-  prep=$?
-  if [ "$prep" -eq 3 ]; then
+  quality_prepare || exit 1
+  if [ -n "$QUALITY_IDLE" ]; then
     echo "=== nightly quality complete (nothing left to plan) $(date -Is) ==="
     exit 0
   fi
-  [ "$prep" -eq 0 ] || exit "$prep"
   task_args=(--task "$QUALITY_TASK")
 fi
 

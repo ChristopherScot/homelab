@@ -9,7 +9,7 @@ a run sees the code as if earlier fixes had already landed.
 
 | Source | Trunk | Branches | What decides the work |
 |---|---|---|---|
-| `quality` (current) | `quality-eval` | `quality/webapp-*` | Deterministic detectors, ranked by the runner |
+| `quality` (selected; pod paused) | `quality-eval` | `quality/webapp-*` | Deterministic detectors, ranked by the runner |
 | `desloppify` | `chris-agentic-looping` | `desloppify/webapp-*` | desloppify's own queue and LLM review |
 
 ## The quality source
@@ -24,21 +24,32 @@ The runner, not the agent, decides what is worth fixing:
    and zizmor (workflow hardening) run on the top of the stack. Raw output is
    kept per night under `$DESLOP_STATE_DIR/quality-webapp/<night>/`.
 3. **Plan** (`quality.py plan`). One task per night: categories rotate
-   least-recently-used first, and the batch is one coherent change (a
+   least-recently-attempted first, and the batch is one coherent change (a
    directory's dead exports, one cycle, one duplicated block, one function).
    Findings already claimed by an open PR, rejected, or failed twice are
    skipped, per `ledger.json`.
-4. **Fix.** The agent gets only that task and may not use `gh`.
+4. **Fix.** The agent gets only that task and may not use `gh`. Its prompt
+   lists the gate's rules, rendered from `gate.describe_rules`.
 5. **Gate** (`quality.py gate`). The detectors run again. The commit is
    refused if a targeted finding remains, a new import cycle appears, a
    complexity or duplication finding just moved, a suppression comment was
    added, comments exceed a quarter of the added lines, anything outside
    `projects/webapp` changed, or `yarn lint` or the related tests fail.
-6. **Publish.** Only a passing commit is submitted, by the runner, with the
-   evidence in the PR body. A refused one is discarded and recorded.
+6. **Publish.** Only a passing commit is submitted, by the runner. The claim
+   is written to the ledger first, keyed by branch, and reconciled against
+   GitHub by branch name on every run, so a kill between submitting and
+   recording orphans nothing. The PR body lists only the checks that ran.
 
-**Rejecting work:** close the PR. The next run marks its findings rejected
-and never attempts them again.
+A night is one unit: gated and recorded, or thrown away. A refused change
+costs its findings one of two attempts; a night that never reached a
+verdict (rate limit, timeout, failed migration, kill) costs none. A resumed
+branch is reset to its stack parent first, so work an interrupted night
+committed can never reach a PR ungated.
+
+**Rejecting work:** add the `quality-rejected` label. That leaves the stack
+intact, which closing a mid-stack PR does not. Closing still counts as a
+rejection, for the month-end review. Either way the findings are never
+attempted again.
 
 `workflow-hardening` is detected but not planned: changing
 `.github/workflows` needs the Workflows permission the PAT does not have.

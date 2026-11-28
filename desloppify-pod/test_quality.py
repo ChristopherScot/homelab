@@ -18,7 +18,7 @@ from findings import (
     from_fallow,
     from_zizmor,
 )
-from ledger import MERGED, REJECTED, Ledger
+from ledger import MERGED, REJECTED, Ledger, PullRequest
 from planner import Task, plan
 
 SCOPE = Scope(project="projects/webapp",
@@ -117,8 +117,7 @@ assert zz[0].category == WORKFLOW_HARDENING and zz[0].rule == "unpinned-uses"
 # --- ledger ---------------------------------------------------------------
 
 ledger = Ledger()
-ledger.claim(["a", "b"], branch="quality/webapp-1", pr=10, category=DEAD_EXPORTS,
-             date="2026-12-01")
+ledger.claim(["a", "b"], branch="quality/webapp-1", category=DEAD_EXPORTS, date="2026-12-01")
 ledger.fail(["c"], branch="quality/webapp-2", category=COMPLEXITY,
             date="2026-12-02", reason="lint")
 assert ledger.excluded() == {"a", "b"}, "one failure is a retry, not a verdict"
@@ -126,13 +125,43 @@ ledger.fail(["c"], branch="quality/webapp-3", category=COMPLEXITY,
             date="2026-12-03", reason="lint")
 assert "c" in ledger.excluded(), "two failures and it stops costing a night"
 
-ledger.claim(["d"], branch="quality/webapp-4", pr=11, category=IMPORT_CYCLES,
-             date="2026-12-04")
-rejected = ledger.apply_pr_states({10: "CLOSED", 11: "MERGED"})
-assert sorted(rejected) == ["a", "b"]
+ledger.interrupt(branch="quality/webapp-x", category=COMPLEXITY, date="2026-12-03",
+                 reason="rate limited")
+ledger.fail(["z"], branch="quality/webapp-y", category=DUPLICATION, date="2026-12-03",
+            reason="lint")
+ledger.interrupt(branch="quality/webapp-y2", category=DUPLICATION, date="2026-12-04",
+                 reason="migration failed")
+assert ledger.findings["z"]["attempts"] == 1, \
+    "an outage is not a verdict on the change; it must not use up an attempt"
+
+ledger.claim(["d"], branch="quality/webapp-4", category=IMPORT_CYCLES, date="2026-12-04")
+ledger.claim(["e"], branch="quality/webapp-5", category=IMPORT_CYCLES, date="2026-12-04")
+ledger.claim(["f"], branch="quality/webapp-6", category=IMPORT_CYCLES, date="2026-12-01")
+rejected = ledger.reconcile({
+    "quality/webapp-1": PullRequest("CLOSED"),
+    "quality/webapp-4": PullRequest("MERGED"),
+    "quality/webapp-5": PullRequest("OPEN", labels=("quality-rejected",)),
+}, today="2026-12-05")
+assert sorted(rejected) == ["a", "b", "e"], rejected
 assert ledger.findings["a"]["status"] == REJECTED
+assert ledger.findings["e"]["status"] == REJECTED, \
+    "the label rejects without closing, so the stack above it stays intact"
 assert ledger.findings["d"]["status"] == MERGED
-assert {"a", "b", "d"} <= ledger.excluded()
+assert "f" not in ledger.findings, \
+    "a claim whose branch never got a PR is released, not held forever"
+assert {"a", "b", "d", "e"} <= ledger.excluded()
+
+young = Ledger()
+young.claim(["g"], branch="quality/webapp-7", category=DEAD_FILES, date="2026-12-05")
+young.reconcile({}, today="2026-12-05")
+assert young.findings["g"]["status"] == "claimed", \
+    "a claim written just before a submit that has not shown up yet is kept"
+
+from quality import prs_by_branch, render_pr_body  # noqa: E402
+
+listing = [{"number": 7, "state": "OPEN", "headRefName": "quality/webapp-9",
+            "labels": [{"name": "quality-rejected"}]}]
+assert prs_by_branch(listing)["quality/webapp-9"].rejected
 
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "ledger.json"
@@ -157,20 +186,28 @@ assert task.category == DEAD_EXPORTS, "with no history, priority order decides"
 assert task.ids == ["e1", "e2"], "one directory per PR, the biggest group first"
 
 history = Ledger()
-history.claim(["e1", "e2"], branch="quality/webapp-1", pr=1, category=DEAD_EXPORTS,
+history.claim(["e1", "e2"], branch="quality/webapp-1", category=DEAD_EXPORTS,
               date="2026-12-01")
 task = plan(pool, history, enabled)
 assert task.category == IMPORT_CYCLES, "the category used least recently goes next"
 assert task.ids == ["c2"], "the shortest cycle first: cheapest to break, least risky"
 assert all(f.category != WORKFLOW_HARDENING for f in task.findings)
 
-history.claim(["c2"], branch="quality/webapp-2", pr=2, category=IMPORT_CYCLES,
+history.claim(["c2"], branch="quality/webapp-2", category=IMPORT_CYCLES,
               date="2026-12-02")
 task = plan(pool, history, enabled)
 assert task.category == DEAD_EXPORTS and task.ids == ["e3"], \
     "claimed findings are skipped even though the trunk still reports them"
 
 assert plan(pool, Ledger(), ()) is None
+
+stuck = Ledger()
+stuck.fail(["c2"], branch="quality/webapp-1", category=IMPORT_CYCLES, date="2026-12-01",
+           reason="lint")
+stuck.claim(["e1", "e2"], branch="quality/webapp-0", category=DEAD_EXPORTS, date="2026-11-30")
+task = plan(pool, stuck, enabled)
+assert task.category == DEAD_EXPORTS, \
+    "a category whose attempts keep failing still rotates out; failures count as attempts"
 assert Task.from_dict(json.loads(json.dumps(task.to_dict()))).ids == task.ids
 
 # --- gate: diff -----------------------------------------------------------
@@ -246,3 +283,22 @@ assert policy.check_tool("Bash", {"command": "rg ghost src"}, runner_publishes=T
     "only the gh binary is refused, not words containing it"
 
 print("test_quality: runner-publishes policy pinned")
+
+# --- gate rules and the PR body say only what ran --------------------------
+
+rules = gate.describe_rules("projects/webapp")
+assert any(f"{int(gate.MAX_COMMENT_SHARE * 100)}%" in r for r in rules)
+assert all(any(m in r for r in rules) for m in gate.SUPPRESSION_MARKERS), \
+    "the prompt's rules are rendered from the markers the gate enforces"
+
+body_task = Task(category=DEAD_FILES, findings=[finding("f1", category=DEAD_FILES)])
+body = render_pr_body(body_task, {"checks": ["`yarn lint` passes",
+                                             "tests not run: no remaining TS/JS file changed"],
+                                  "category_before": 3, "category_after": 0},
+                      "Deleted an unused file.", "quality-eval")
+assert "went from 3 to 0" in body, "zero findings left is the best result, not an unknown"
+assert "tests not run" in body and "related tests pass" not in body, \
+    "the body claims only the checks that actually ran"
+assert "`quality-eval`" in body
+
+print("test_quality: review fixes pinned")

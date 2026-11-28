@@ -2,14 +2,18 @@
 
 The stack lets each run see the code as if earlier fixes were merged, but
 a finding an open PR already addresses can still be detected again from
-the trunk; the ledger is what keeps it from being planned twice. A PR
-closed without merging marks its findings rejected for good.
+the trunk; the ledger is what keeps it from being planned twice.
+
+Claims are keyed by branch and written before the PR is submitted, then
+reconciled against GitHub by branch name on every run, so a run killed
+between submitting and recording leaves nothing orphaned.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 CLAIMED = "claimed"
@@ -18,6 +22,18 @@ MERGED = "merged"
 FAILED = "failed"
 
 MAX_FAILED_ATTEMPTS = 2
+UNPUBLISHED_CLAIM_DAYS = 3
+REJECTED_LABEL = "quality-rejected"
+
+
+@dataclass
+class PullRequest:
+    state: str
+    labels: tuple[str, ...] = ()
+
+    @property
+    def rejected(self) -> bool:
+        return self.state == "CLOSED" or REJECTED_LABEL in self.labels
 
 
 @dataclass
@@ -46,41 +62,51 @@ class Ledger:
                 and entry.get("attempts", 0) >= MAX_FAILED_ATTEMPTS)
         }
 
-    def claim(self, ids: list[str], *, branch: str, pr: int | None,
-              category: str, date: str) -> None:
+    def claim(self, ids: list[str], *, branch: str, category: str, date: str) -> None:
         for fid in ids:
-            self.findings[fid] = {"status": CLAIMED, "branch": branch,
-                                  "pr": pr, "at": date}
-        self.history.append({"date": date, "category": category,
-                             "branch": branch, "pr": pr, "outcome": "submitted",
-                             "findings": len(ids)})
+            self.findings[fid] = {"status": CLAIMED, "branch": branch, "at": date}
+        self.history.append({"date": date, "category": category, "branch": branch,
+                             "outcome": "submitted", "findings": len(ids)})
 
     def fail(self, ids: list[str], *, branch: str, category: str,
              date: str, reason: str) -> None:
+        """The change itself was judged and refused: costs each finding an attempt."""
         for fid in ids:
             prior = self.findings.get(fid, {})
             attempts = prior.get("attempts", 0) + 1 if prior.get("status") == FAILED else 1
             self.findings[fid] = {"status": FAILED, "branch": branch,
                                   "attempts": attempts, "reason": reason, "at": date}
-        self.history.append({"date": date, "category": category,
-                             "branch": branch, "pr": None, "outcome": "gate_failed",
-                             "reason": reason, "findings": len(ids)})
+        self.history.append({"date": date, "category": category, "branch": branch,
+                             "outcome": "gate_failed", "reason": reason,
+                             "findings": len(ids)})
 
-    def apply_pr_states(self, states: dict[int, str]) -> list[str]:
-        """Fold GitHub's view of each claimed PR back in. Returns ids rejected now."""
+    def interrupt(self, *, branch: str, category: str, date: str, reason: str) -> None:
+        """The night never reached a verdict on the change: costs no attempt."""
+        self.history.append({"date": date, "category": category, "branch": branch,
+                             "outcome": "interrupted", "reason": reason})
+
+    def reconcile(self, prs_by_branch: dict[str, PullRequest], today: str) -> list[str]:
+        """Fold GitHub's view of each claimed branch back in. Returns ids rejected now."""
         rejected = []
+        released = []
         for fid, entry in self.findings.items():
-            if entry["status"] != CLAIMED or entry.get("pr") is None:
+            if entry["status"] != CLAIMED:
                 continue
-            state = states.get(entry["pr"])
-            if state == "CLOSED":
+            pr = prs_by_branch.get(entry["branch"])
+            if pr is None:
+                age = (date.fromisoformat(today) - date.fromisoformat(entry["at"])).days
+                if age >= UNPUBLISHED_CLAIM_DAYS:
+                    released.append(fid)
+            elif pr.state == "MERGED":
+                entry["status"] = MERGED
+            elif pr.rejected:
                 entry["status"] = REJECTED
                 rejected.append(fid)
-            elif state == "MERGED":
-                entry["status"] = MERGED
+        for fid in released:
+            del self.findings[fid]
         return rejected
 
-    def last_used(self, category: str) -> str:
+    def last_attempted(self, category: str) -> str:
         dates = [h["date"] for h in self.history
-                 if h["category"] == category and h["outcome"] == "submitted"]
+                 if h["category"] == category and h["outcome"] in ("submitted", "gate_failed")]
         return max(dates) if dates else ""
