@@ -21,6 +21,7 @@ SUPPRESSION = re.compile("|".join(re.escape(m).replace(r"\ ", r"\s*")
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
+LINT_STEPS = ("lint:typecheck", "lint:oxlint", "lint:biome")
 
 
 def describe_rules(project: str) -> list[str]:
@@ -34,7 +35,9 @@ def describe_rules(project: str) -> list[str]:
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
         f"nothing outside `{project}` changes",
-        "`yarn lint` passes, and tests related to the changed files pass",
+        "lint passes, run one step at a time: "
+        + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
+        + ", and tests related to the changed files pass",
     ]
 
 
