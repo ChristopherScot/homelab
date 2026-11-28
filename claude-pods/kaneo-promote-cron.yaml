@@ -60,4 +60,7 @@ spec:
                     http://kaneo-dispatcher.claude-pods.svc.cluster.local:8080/promote)
                   echo "promote -> HTTP $code"
                   cat /tmp/out 2>/dev/null || true
-                  [ "$code" = "202" ]
+                  # A dispatcher from before /promote existed also answers
+                  # 202, through its webhook route, and does nothing. Only
+                  # the real route says this.
+                  [ "$code" = "202" ] && grep -qx 'promotion accepted' /tmp/out
