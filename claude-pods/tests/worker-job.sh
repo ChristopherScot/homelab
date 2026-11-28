@@ -98,7 +98,8 @@ check "the pull lands in the worker's home" "/home/node/.claude" \
 check "the home volume is mounted where the pull lands" "/home/node" \
   "$(job '.spec.template.spec.initContainers[0].volumeMounts[] | select(.name == "home") | .mountPath')"
 # The fake aws records its argv and creates the directories FAKE_AWS_DIRS
-# names under the sync destination, like a bucket that holds only those.
+# names under the sync destination, like a bucket that holds only those;
+# with FAKE_AWS_DENY set it fails instead, like a key the bucket refuses.
 cat > "$tmp/bin/aws" <<EOF
 #!/bin/sh
 echo "aws \$*" >> "$tmp/calls.log"
@@ -128,6 +129,7 @@ done
 # check could blame the bucket's contents.
 out=$(FAKE_AWS_DENY=1 fetch "books skills plugins agents"); rc=$?
 check "a denied sync fails the pod" 1 "$rc"
+printf '%s' "$out" | grep -q AccessDenied || { echo "FAIL: a denied sync does not show aws's error"; fail=1; }
 check "a denied sync is not blamed on the bucket" 0 \
   "$(printf '%s' "$out" | grep -c "reference pull left no")"
 check "the init list matches what the seed Job uploads" \
