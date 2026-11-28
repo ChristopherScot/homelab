@@ -38,8 +38,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # gh stack: nightly PRs build on the previous night's unmerged work
 # rather than each cutting from the integration branch and conflicting.
-RUN gh extension install github/gh-stack --pin v0.2.0 \
-    || echo "WARNING: gh stack unavailable; runs will not stack"
+ARG GH_STACK_VERSION=v0.2.0
+ARG GH_STACK_SHA256=577065033b49d4505730ea0ad43ab1b0374b0d9b1308e9765647a6aa8eba3cb7
+ENV XDG_DATA_HOME=/opt/xdg-data
+RUN mkdir -p "$XDG_DATA_HOME/gh/extensions/gh-stack" \
+    && curl -fsSL -o "$XDG_DATA_HOME/gh/extensions/gh-stack/gh-stack" \
+         "https://github.com/github/gh-stack/releases/download/${GH_STACK_VERSION}/linux-amd64" \
+    && echo "${GH_STACK_SHA256}  $XDG_DATA_HOME/gh/extensions/gh-stack/gh-stack" | sha256sum -c - \
+    && chmod 755 "$XDG_DATA_HOME/gh/extensions/gh-stack/gh-stack" \
+    && chown -R node:node "$XDG_DATA_HOME"
 
 # yarn 4 via corepack: the repo pins its own release in .yarn/, and
 # corepack honours the packageManager field rather than overriding it.
@@ -84,6 +91,7 @@ COPY --chmod=755 desloppify-pod/git-hooks/ /usr/local/share/desloppify-pod/git-h
 # and is persisted on a PVC.
 USER node
 ENV HOME=/home/node
+RUN gh stack --help >/dev/null
 WORKDIR /workspace
 
 CMD ["sleep", "infinity"]
