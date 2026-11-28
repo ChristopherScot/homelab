@@ -38,6 +38,7 @@ metadata:
   namespace: claude-pods
   annotations:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    autoscaling.keda.sh/paused-replicas: "0"
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
