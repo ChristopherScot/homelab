@@ -21,14 +21,6 @@
 #   REMOVE_UNMONITORED - would fight qbit-manage's books-mam-seedonly
 #                    category, which exists to keep seeding after the *arr
 #                    has stopped caring.
-#   REMOVE_ORPHANS - deletes any queue item the *arr can't match to a known
-#                    series/movie on the first pass: no strikes, no
-#                    blocklist. Grabs from the public magnet indexers
-#                    (limetorrents, damagnet-forced, filemood-forced)
-#                    routinely show up unmatched while still downloading,
-#                    so between 2026-11-15 and 11-28 it silently deleted
-#                    ~a dozen live grabs (The Institute S01 four minutes
-#                    after the grab, MobLand S02E08 three times).
 #
 # Complements rather than overlaps qbit-manage: that one only applies
 # per-category share limits, and has no view of the *arr queues.
