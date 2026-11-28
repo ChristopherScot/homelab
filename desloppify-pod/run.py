@@ -341,6 +341,7 @@ waits for a human to read it.
 
 Title each PR after its cluster. The body should say what findings it
 resolved, what the score did, and anything deliberately deferred.
+The runner adds the scorecard after you finish; do not edit its marked section.
 
 A cluster of hundreds of items is not reviewable. Carve off a coherent
 subset, say in the body which part you took, and leave the rest queued.

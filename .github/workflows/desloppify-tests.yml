@@ -46,6 +46,12 @@ jobs:
         working-directory: desloppify-pod
         run: python3 test_report.py
 
+      - name: PR scorecard publication
+        working-directory: desloppify-pod
+        run: |
+          python3 -m pip install 'desloppify[scorecard]'
+          python3 -m unittest -v test_pr_scorecard.py
+
       - name: Quality source
         working-directory: desloppify-pod
         run: python3 test_quality.py
