@@ -19,5 +19,14 @@ deploy() { printf '%s\n' "$rendered" | yq "select(.kind == \"Deployment\" and .m
   echo "FAIL: the seed-registry-db init container is gone; the plugin crashes on a fresh bucket without it"
   fail=1; }
 
-[ "$fail" -eq 0 ] && echo "PASS - no service-link env, S3 registry database selected, registry database seeded before start"
+node_options=$(deploy '.spec.template.spec.containers[] | select(.name == "verdaccio") | .env[] | select(.name == "NODE_OPTIONS") | .value')
+case "$node_options" in
+  *--dns-result-order=ipv4first*--no-network-family-autoselection*) ;;
+  *)
+    echo "FAIL: verdaccio needs NODE_OPTIONS with --dns-result-order=ipv4first --no-network-family-autoselection:"
+    echo "      the cluster has no IPv6 route and Node's 250ms dual-stack race times out every uplink fetch"
+    fail=1 ;;
+esac
+
+[ "$fail" -eq 0 ] && echo "PASS - no service-link env, S3 registry database selected, registry database seeded before start, IPv4 uplink"
 exit "$fail"
