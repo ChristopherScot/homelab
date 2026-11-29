@@ -75,5 +75,11 @@ rc=0; timeout 5 /usr/local/bin/entrypoint >/dev/null 2>&1 || rc=$?
 test "$rc" = 124 || fail "entrypoint exited $rc before idling"
 test -f "$HOME/.claude.json" || fail "entrypoint did not write $HOME/.claude.json"
 test -f "$HOME/.claude/skills/kernel/SKILL.md" || fail "entrypoint did not seed skills"
+# Given a command (worker/job.yaml) it becomes the worker instead, which
+# rejects an empty command id before credentials; a partial argv is usage.
+rc=0; timeout 5 /usr/local/bin/entrypoint author task owner/repo '' >/dev/null 2>&1 || rc=$?
+test "$rc" = 1 || fail "entrypoint with an empty command id exited $rc, expected the worker's 1"
+rc=0; timeout 5 /usr/local/bin/entrypoint author >/dev/null 2>&1 || rc=$?
+test "$rc" = 2 || fail "entrypoint with a partial command exited $rc, expected usage (2)"
 
 echo "PASS: task image carries the worker, its entrypoints and tools, and no interactive tooling ($(claude --version))"

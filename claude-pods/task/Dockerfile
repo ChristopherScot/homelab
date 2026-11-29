@@ -132,5 +132,10 @@ USER node
 ENV HOME=/home/node
 WORKDIR /workspace
 
-# Clone the pod's repo list, then idle until the dispatcher execs a stage.
-CMD ["/usr/local/bin/entrypoint"]
+# ENTRYPOINT, not CMD: a Kubernetes `args:` replaces CMD but keeps the
+# ENTRYPOINT, and the base image's is node's docker-entrypoint.sh, which
+# would turn `args: [author, ...]` into `node author ...`. Owning the entry
+# here means the pool StatefulSet (no args) boots the repo list and idles,
+# and a worker Job (the worker's argv as args) runs that one command, with
+# neither manifest naming the script.
+ENTRYPOINT ["/usr/local/bin/entrypoint"]

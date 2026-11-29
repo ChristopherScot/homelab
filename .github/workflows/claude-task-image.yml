@@ -100,7 +100,29 @@ jobs:
             --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000 \
             --tmpfs /workspace:uid=1000,gid=1000 \
             -v "$PWD/claude-pods/task/image-smoke.sh:/image-smoke.sh:ro" \
-            claude-task:smoke bash /image-smoke.sh
+            --entrypoint bash claude-task:smoke /image-smoke.sh
+
+      # The worker Job (claude-pods/worker/job.yaml) sets only args, which
+      # reach whatever the image's ENTRYPOINT is (task/Dockerfile says why
+      # that must be the task entrypoint). A partial argv is the probe
+      # that tells the two apart: the entrypoint answers usage, exit 2,
+      # where the base image's node wrapper would exit 1. With that
+      # settled, the full argv reaching kaneo-worker is its exit 1 for an
+      # empty command id.
+      - name: Smoke-test the Job shape (args only)
+        run: |
+          rc=0
+          docker run --rm --network=none --read-only \
+            --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000 \
+            --tmpfs /workspace:uid=1000,gid=1000 \
+            claude-task:smoke author || rc=$?
+          [ "$rc" = 2 ] || { echo "partial argv exited $rc, expected the entrypoint's usage (2); is ENTRYPOINT the task entrypoint?"; exit 1; }
+          rc=0
+          docker run --rm --network=none --read-only \
+            --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000 \
+            --tmpfs /workspace:uid=1000,gid=1000 \
+            claude-task:smoke author task owner/repo '' || rc=$?
+          [ "$rc" = 1 ] || { echo "args-only run exited $rc, expected the worker's 1"; exit 1; }
 
       - name: Record image size
         run: |
