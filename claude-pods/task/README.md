@@ -27,6 +27,7 @@ replacement after the running commands finish.
 | `Dockerfile` | the task image; every ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
 | `entrypoint.sh` | clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle |
 | `image-smoke.sh` | run offline inside the built image by CI before it is published |
+| `image-cache.yaml` | keeps the current task image on one schedulable Linux/amd64 node for Spegel peers |
 | `statefulset.yaml` | `claude-task`, held at 0 replicas; the updater's pin target |
 | `kustomization.yaml` | lists the manifests the `claude-task` Application deploys |
 
@@ -35,6 +36,20 @@ smoke-tests the image and prints its size to the job summary. On a push
 to main or a manual dispatch it then pushes `:latest` and a `sha-` tag;
 on a pull request it stops after the size report, so a PR proves the
 image without publishing it.
+
+The task and session builds each use their image name as the BuildKit cache
+scope. On the next worker-only update, compare the two published linux/amd64
+manifests. The apt, Go and npm layer digests should carry over when their
+inputs and base image are unchanged.
+
+Argo applies the same image digest to the worker and the single
+`claude-task-image-cache` replica. Its only process is `sleep infinity`,
+which keeps that digest in use on one node while the worker pool is at zero.
+Other nodes can fetch the cached content through Spegel. To measure the
+benefit, wait for the cache replica to be Ready and record the kubelet pull
+duration for the same digest on a different worker node. An “already present”
+event measures a local cache hit. A GHCR mirror hit during that pull provides
+evidence of peer service.
 
 Tests that need no image: `../tests/task-entrypoint.sh` (the boot script
 against a fake git and secrets tree), `../tests/image-pins.sh` (the two
