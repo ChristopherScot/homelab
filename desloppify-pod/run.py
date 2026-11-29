@@ -225,11 +225,22 @@ Do not add comments explaining the change; the PR body does that.
 
 Follow the repository's own CLAUDE.md conventions.
 
-## Verifying before you commit
+## Commit first, then verify
+
+Commit as soon as the change is made and the lint steps pass:
 
 {lint_steps}
+
+Then run the tests and fix what they find, folding each fix into the same
+commit with `git commit --amend --no-edit`:
+
     yarn test:db:migrate                       # from {PROJECT_PATH}, once
     yarn vitest related --run <changed files>  # from {PROJECT_PATH}
+
+Your run has a time limit. When it ends, the runner judges whatever is
+committed, and an uncommitted change is thrown away however close it was.
+The runner also runs the related tests itself, so a commit you could not
+finish testing is still checked.
 
 Run the lint steps one at a time, never `yarn lint`: it runs all three in
 parallel, and two type-checkers over the whole webapp exceed this pod's
@@ -243,8 +254,8 @@ with `docker compose`, and there is no Docker here.
 
 ## Finishing
 
-Commit once, on `{args.branch}`, with a one-line message saying what
-changed. Do not push, and do not use `gh` at all: the runner opens the PR
+Leave exactly one commit on `{args.branch}`, with a one-line message
+saying what changed. Do not push, and do not use `gh` at all: the runner opens the PR
 after its checks pass. Leave `pr_numbers` empty in your report.
 
 Report PROGRESS when the commit is made, BLOCKED if you could not fix the

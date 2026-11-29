@@ -210,6 +210,17 @@ assert task.category == DEAD_EXPORTS, \
     "a category whose attempts keep failing still rotates out; failures count as attempts"
 assert Task.from_dict(json.loads(json.dumps(task.to_dict()))).ids == task.ids
 
+tonight = Ledger()
+tonight.mark_tried(["e1", "e2"], "night-1")
+task = plan(pool, tonight, enabled, tried_in="night-1")
+assert "e1" not in task.ids and "e2" not in task.ids, \
+    "findings already tried tonight are not retried the same night"
+task = plan(pool, tonight, enabled, tried_in="night-2")
+assert task.ids == ["e1", "e2"], "the next night they are planned again"
+tonight.fail(["e1"], branch="b", category=DEAD_EXPORTS, date="2026-12-03", reason="x")
+tonight.mark_tried(["e1"], "night-1")
+assert tonight.findings["e1"]["attempts"] == 1 and "e1" in tonight.tried_in("night-1")
+
 # --- gate: diff -----------------------------------------------------------
 
 
@@ -335,6 +346,16 @@ assert v.blamed == {gate.UNNAMED_FAILURE}, \
     "an unhandled error on every run with the change and none without it is the change's"
 v = gate.judge_tests([tr(False), tr(False)], tr(False))
 assert not v.refuses and v.excused == {gate.UNNAMED_FAILURE}
+assert not v.already_broken, "an unnamed failure at both ends hides what broke"
+v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
+assert v.already_broken and not v.refuses, "a test failing identically at the base is not this change's"
+crash = f"t.test.ts > {gate.SUITE_FAILED}"
+v = gate.judge_tests([tr(False, {crash}), tr(False, {crash})], tr(False, {crash}))
+assert not v.already_broken, "a suite that fails to load at both ends hides what broke"
+v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > renamed"}))
+assert not v.already_broken, "a same-file failure under another name stays inconclusive"
+v = gate.judge_tests([tr(False, {"t > a", "t > f"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
+assert not v.already_broken, "a flaky failure keeps the verdict inconclusive"
 assert not gate.judge_tests([tr(False, {"t > a"})], None).refuses, \
     "with nothing to compare against there is no verdict"
 assert "pass without it" in gate.judge_tests([tr(False, {"t"}), tr(False, {"t"})], tr(True, (), {"t"})).describe()

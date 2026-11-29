@@ -89,8 +89,8 @@ def batch(category: str, findings: list[Finding]) -> list[Finding]:
 
 
 def plan(findings: list[Finding], ledger: Ledger,
-         enabled: tuple[str, ...]) -> Task | None:
-    skip = ledger.excluded()
+         enabled: tuple[str, ...], tried_in: str | None = None) -> Task | None:
+    skip = ledger.excluded() | (ledger.tried_in(tried_in) if tried_in else set())
     candidates: dict[str, list[Finding]] = defaultdict(list)
     for f in findings:
         if f.category in enabled and f.id not in skip:

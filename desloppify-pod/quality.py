@@ -197,7 +197,8 @@ def cmd_refresh(args) -> int:
 
 def cmd_plan(args) -> int:
     ledger = Ledger.load(Path(args.ledger))
-    task = plan(_read_findings(Path(args.findings)), ledger, ENABLED)
+    task = plan(_read_findings(Path(args.findings)), ledger, ENABLED,
+                tried_in=args.skip_tried_in)
     if task is None:
         print("quality_plan outcome=nothing_to_do")
         return NOTHING_TO_PLAN
@@ -300,6 +301,9 @@ def _verify(repo: Path, project: str, changed: list[str], base: str,
     verdict = gate.judge_tests([first, again], base_run)
     if verdict.refuses:
         return [verdict.describe()], checks, None
+    if verdict.already_broken:
+        checks.append(verdict.describe_already_broken())
+        return [], checks, None
     return [], checks, f"{verdict.describe()}; logs in {raw_dir}"
 
 
@@ -365,6 +369,8 @@ def cmd_record(args) -> int:
     else:
         ledger.interrupt(task.ids if args.inconclusive else [], branch=args.branch,
                          category=task.category, date=today, reason=reason)
+    if args.tried_in and args.outcome != "claimed":
+        ledger.mark_tried(task.ids, args.tried_in)
     ledger.save(ledger_path)
     print(f"quality_record outcome={args.outcome} findings={len(task.ids)}")
     parked = ledger.parked(task.ids) if args.outcome == "interrupted" else []
@@ -486,6 +492,8 @@ def main() -> int:
     pl.add_argument("--findings", required=True)
     pl.add_argument("--ledger", required=True)
     pl.add_argument("--out", required=True)
+    pl.add_argument("--skip-tried-in",
+                    help="a night's id; findings that night already tried are not planned")
     pl.set_defaults(fn=cmd_plan)
 
     g = sub.add_parser("gate")
@@ -506,6 +514,8 @@ def main() -> int:
     rec.add_argument("--reason")
     rec.add_argument("--inconclusive", action="store_true",
                      help="the gate judged the change and could not decide; counts toward parking")
+    rec.add_argument("--tried-in",
+                     help="the night loop's id; the findings are not planned again that night")
     rec.set_defaults(fn=cmd_record)
 
     b = sub.add_parser("pr-body")

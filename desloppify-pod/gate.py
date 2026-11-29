@@ -161,6 +161,7 @@ def check_resolution(task: Task, before: list[Finding], after: list[Finding],
 
 
 UNNAMED_FAILURE = "(vitest failed without naming a test)"
+SUITE_FAILED = "(suite failed to run)"
 
 
 def _relative_to(path: str, root: str) -> str:
@@ -198,7 +199,7 @@ class TestRun:
                     passed.add(key)
             if suite.get("status") == "failed" and not any(
                     a.get("status") == "failed" for a in assertions):
-                failed.add(f"{name} > (suite failed to run)")
+                failed.add(f"{name} > {SUITE_FAILED}")
         return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
 
 
@@ -207,10 +208,20 @@ class TestVerdict:
     blamed: frozenset[str]
     excused: frozenset[str]
     unknown: frozenset[str]
+    preexisting: frozenset[str] = frozenset()
 
     @property
     def refuses(self) -> bool:
         return bool(self.blamed)
+
+    @property
+    def already_broken(self) -> bool:
+        return (not self.blamed and not self.unknown and bool(self.excused)
+                and self.excused == self.preexisting)
+
+    def describe_already_broken(self) -> str:
+        return (f"{len(self.excused)} related test(s) also fail at the base under the same name, "
+                f"so they give no evidence about this change, e.g. {sorted(self.excused)[0]}")
 
     def describe(self) -> str:
         if self.blamed:
@@ -235,15 +246,20 @@ def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> T
     flaky = frozenset.union(*(r.failures for r in with_change)) - consistent if with_change else frozenset()
     if without_change is None:
         return TestVerdict(blamed=frozenset(), excused=frozenset(), unknown=consistent | flaky)
-    blamed, excused, unknown = set(), set(), set(flaky)
+    blamed, excused, unknown, preexisting = set(), set(), set(flaky), set()
     for test in consistent:
         if test == UNNAMED_FAILURE:
             (blamed if without_change.ok else excused).add(test)
         elif test in without_change.passed:
             blamed.add(test)
-        elif test in without_change.failures or any(
+        elif test in without_change.failures:
+            excused.add(test)
+            if not test.endswith(" > " + SUITE_FAILED):
+                preexisting.add(test)
+        elif any(
                 f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
             excused.add(test)
         else:
             unknown.add(test)
-    return TestVerdict(blamed=frozenset(blamed), excused=frozenset(excused), unknown=frozenset(unknown))
+    return TestVerdict(blamed=frozenset(blamed), excused=frozenset(excused), unknown=frozenset(unknown),
+                       preexisting=frozenset(preexisting))
