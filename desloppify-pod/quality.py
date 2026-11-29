@@ -15,7 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -197,7 +197,8 @@ def cmd_refresh(args) -> int:
 
 def cmd_plan(args) -> int:
     ledger = Ledger.load(Path(args.ledger))
-    task = plan(_read_findings(Path(args.findings)), ledger, ENABLED)
+    task = plan(_read_findings(Path(args.findings)), ledger, ENABLED,
+                tried_since=args.skip_tried_since)
     if task is None:
         print("quality_plan outcome=nothing_to_do")
         return NOTHING_TO_PLAN
@@ -368,6 +369,8 @@ def cmd_record(args) -> int:
     else:
         ledger.interrupt(task.ids if args.inconclusive else [], branch=args.branch,
                          category=task.category, date=today, reason=reason)
+    if args.mark_tried and args.outcome != "claimed":
+        ledger.mark_tried(task.ids, datetime.now(timezone.utc).strftime(ledger_mod.TRIED_AT_FORMAT))
     ledger.save(ledger_path)
     print(f"quality_record outcome={args.outcome} findings={len(task.ids)}")
     parked = ledger.parked(task.ids) if args.outcome == "interrupted" else []
@@ -489,6 +492,8 @@ def main() -> int:
     pl.add_argument("--findings", required=True)
     pl.add_argument("--ledger", required=True)
     pl.add_argument("--out", required=True)
+    pl.add_argument("--skip-tried-since",
+                    help="UTC timestamp; findings tried at or after it are not planned")
     pl.set_defaults(fn=cmd_plan)
 
     g = sub.add_parser("gate")
@@ -509,6 +514,8 @@ def main() -> int:
     rec.add_argument("--reason")
     rec.add_argument("--inconclusive", action="store_true",
                      help="the gate judged the change and could not decide; counts toward parking")
+    rec.add_argument("--mark-tried", action="store_true",
+                     help="tried during this night's loop; not planned again until the next night")
     rec.set_defaults(fn=cmd_record)
 
     b = sub.add_parser("pr-body")

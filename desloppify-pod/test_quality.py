@@ -210,6 +210,17 @@ assert task.category == DEAD_EXPORTS, \
     "a category whose attempts keep failing still rotates out; failures count as attempts"
 assert Task.from_dict(json.loads(json.dumps(task.to_dict()))).ids == task.ids
 
+tonight = Ledger()
+tonight.mark_tried(["e1", "e2"], "2026-12-03T08:47:06")
+task = plan(pool, tonight, enabled, tried_since="2026-12-03T08:00:00")
+assert "e1" not in task.ids and "e2" not in task.ids, \
+    "findings already tried tonight are not retried the same night"
+task = plan(pool, tonight, enabled, tried_since="2026-12-04T08:00:00")
+assert task.ids == ["e1", "e2"], "the next night they are planned again"
+tonight.fail(["e1"], branch="b", category=DEAD_EXPORTS, date="2026-12-03", reason="x")
+tonight.mark_tried(["e1"], "2026-12-03T09:00:00")
+assert tonight.findings["e1"]["attempts"] == 1 and "e1" in tonight.tried_since("2026-12-03T08:00:00")
+
 # --- gate: diff -----------------------------------------------------------
 
 
