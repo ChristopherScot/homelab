@@ -157,28 +157,42 @@ out=$(run kaneo-author-xyz author 'task id'); rc=$?
 check "wrong argument count is usage" 2 "$rc"
 check "touches nothing on a usage error" 0 "$(wc -l < "$tmp/calls.log" | tr -d ' ')"
 
-# 10. A boot step that fails is a warning on a pool pod, which serves
-#     many repos and has someone to read it, but ends a Job before the
-#     worker starts: nobody is there to answer the trust prompt a missing
-#     .claude.json leaves, or to notice a stage running without skills.
-#     A directory where the trust file goes makes the write fail; a file
-#     where the skills directory goes makes the seed fail.
+# 10. A boot step that fails ends a Job before the worker starts: nobody
+#     is there to answer the trust prompt a missing .claude.json leaves,
+#     or to notice a stage running without skills. On a pool pod the same
+#     failure is a warning, since one bad step must not take every repo
+#     the pod serves down with it. A directory where the trust file goes
+#     makes the write fail; a file where the skills directory goes makes
+#     the seed fail.
 rm -rf "$tmp/home/.claude.json" "$tmp/worker.args"
 mkdir "$tmp/home/.claude.json"
 out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
 check "a Job whose trust write fails exits before the worker" 1 "$rc"
 [ -f "$tmp/worker.args" ] && { echo "FAIL: the worker ran without its trust file"; fail=1; }
 printf '%s' "$out" | grep -q 'ERROR: could not write' || { echo "FAIL: the failed trust write is not reported as an error"; fail=1; }
+
+# The same broken trust file on a pool pod.
 out=$(run claude-task-0); rc=$?
 check "a pool pod whose trust write fails still idles" 0 "$rc"
 check "still idles after a failed trust write" 1 "$(grep -c '^sleep infinity$' "$tmp/calls.log")"
 printf '%s' "$out" | grep -q 'WARN: could not write' || { echo "FAIL: the pool pod's failed trust write is not a warning"; fail=1; }
+
+# A Job whose skills cannot be seeded.
 rm -rf "$tmp/home/.claude.json" "$tmp/home/.claude/skills"
 : > "$tmp/home/.claude/skills"
 out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
 check "a Job whose skills seed fails exits before the worker" 1 "$rc"
 [ -f "$tmp/worker.args" ] && { echo "FAIL: the worker ran without its skills"; fail=1; }
 printf '%s' "$out" | grep -q 'ERROR: could not seed skills' || { echo "FAIL: the failed skills seed is not reported as an error"; fail=1; }
+
+# A Job on an image with no skills directory at all.
+rm -f "$tmp/home/.claude/skills"
+mv "$tmp/skills" "$tmp/skills.away"
+out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
+mv "$tmp/skills.away" "$tmp/skills"
+check "a Job with no skills source exits before the worker" 1 "$rc"
+[ -f "$tmp/worker.args" ] && { echo "FAIL: the worker ran with no skills source"; fail=1; }
+printf '%s' "$out" | grep -q 'ERROR: no skills to seed' || { echo "FAIL: a missing skills source is not reported as an error"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "PASS: task entrypoint clones its ordinal's missing repos with the mounted token, trusts them, seeds skills and idles; given a command it trusts its repo and becomes the worker"
 exit "$fail"

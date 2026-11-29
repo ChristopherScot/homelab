@@ -118,10 +118,10 @@ fetch() {
 # init gate; read it from the seed Job, and refuse to go on without it,
 # so the loops below cannot pass against an empty list if either script
 # is rewritten in a shape the pattern does not see.
-seed_list=$(grep -oE 'for d in [a-z ]+; do' "$here/worker/seed-reference-job.yaml")
+loop='for d in [a-z ]+; do'
+seed_list=$(grep -oE "$loop" "$here/worker/seed-reference-job.yaml")
 [ -n "$seed_list" ] || { echo "FAIL: cannot read the directory list from seed-reference-job.yaml"; exit 1; }
-check "the init list matches what the seed Job uploads" "$seed_list" \
-  "$(grep -oE 'for d in [a-z ]+; do' "$tmp/fetch.sh")"
+check "the init list matches what the seed Job uploads" "$seed_list" "$(grep -oE "$loop" "$tmp/fetch.sh")"
 all=${seed_list#for d in }; all=${all%; do}
 out=$(fetch "$all"); rc=$?
 check "a complete pull succeeds" 0 "$rc"
@@ -173,7 +173,7 @@ done
 #    (run-job.sh says how).
 for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "author abc123task Owner/Repo 'A;B'" \
             "author abc123task not-a-slug ABC" "author abc123task Owner/Repo -ABC" "author 'a b' Owner/Repo ABC" \
-            "author abc123task Owner/Repo.git ABC"; do
+            "author abc123task Owner/Repo.git ABC" "author abc123task Owner/Repo.GIT ABC"; do
   eval "set -- $args"
   out=$(run "$@"); rc=$?
   check "refuses [$args]" 2 "$rc"

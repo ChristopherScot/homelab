@@ -51,6 +51,8 @@ if [ -d "$skills_src" ]; then
   mkdir -p "$HOME/.claude/skills" \
     && cp -rf "$skills_src/." "$HOME/.claude/skills/" \
     || setup_failed "could not seed skills into $HOME/.claude/skills"
+else
+  setup_failed "no skills to seed at $skills_src"
 fi
 
 dirs=()

@@ -31,9 +31,10 @@ case "$stage" in author|test|merge) ;; *) usage ;; esac
 # that would pass it: the worker clones https://github.com/<repo>.git, so
 # a slug already ending in .git names a URL GitHub has no repository at
 # and the attempt fails at the clone, blocking the card, instead of here.
+# That check belongs in the worker; this copy goes when it gets one.
 [[ "$task" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] || usage
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
-[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.git$ ]] || usage
+[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.[Gg][Ii][Tt]$ ]] || usage
 
 image=$(kubectl get statefulset claude-task -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
 case "$image" in
