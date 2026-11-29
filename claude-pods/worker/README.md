@@ -253,3 +253,14 @@ worker, and waits for its lock. The 180-second termination grace covers the
 worker's bounded checkpoint and report cleanup. A worker Job has no hook to
 need: its PID 1 is the worker, and the same grace is reserved. Either way
 SIGKILL, node loss, or an unavailable remote can still prevent a final push.
+
+### Verify a worker Job
+
+From a clean checkout on a Linux/amd64 Docker host with kind, kubectl, jq and
+yq, run `claude-pods/worker/verify-job.sh /tmp/worker-job-evidence.json`.
+It builds the checkout, creates its own kind cluster and kubeconfig, and uses
+the production launcher's `--render IMAGE STAGE TASK REPO COMMAND` mode.
+The check inspects the admitted Pod, reproduces the old token-mount regression,
+and probes the mounts from both containers with fixture secrets. It deletes
+the cluster on exit. CI publishes the result as `worker-job-evidence`.
+Dispatcher command execution and recovery are covered separately by CLA-25/26.

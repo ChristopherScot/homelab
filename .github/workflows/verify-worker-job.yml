@@ -1,0 +1,40 @@
+name: Verify worker Job
+on:
+  pull_request:
+    paths:
+      - 'claude-pods/**'
+      - '.github/workflows/verify-worker-job.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: claude-pods
+          file: claude-pods/task/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: claude-task-verify:${{ github.event.pull_request.head.sha || github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.event.pull_request.head.sha || github.sha }}
+          cache-from: type=gha,scope=claude-task
+      - name: Verify worker credentials in kind
+        run: claude-pods/worker/verify-job.sh
+        env:
+          WORKER_VERIFY_PREBUILT: '1'
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('worker-job-evidence.json') != '' }}
+        with:
+          name: worker-job-evidence
+          path: worker-job-evidence.json
+          if-no-files-found: error
