@@ -85,8 +85,8 @@ both log in once at startup and never retry.
 # A csi-livenessprobe sidecar does NOT solve this: the driver's
 # Probe RPC is a hardcoded `return &csi.ProbeResponse{}, nil`
 # that never touches DSM, so it reports healthy throughout.
-# Gating startup is the only lever that works without patching
-# upstream.
+# The init check covers new pods. The csi-plugin startup probe also
+# covers container restarts and checks the result of the actual login.
 #
 # Host and port are read from the mounted client-info secret so
 # the NAS address lives in exactly one place (Vault).
@@ -136,4 +136,45 @@ both log in once at startup and never retry.
     - name: client-info
       mountPath: /etc/synology
       readOnly: true
+{{- end }}
+
+{{/*
+v1.2.1 logs a failed AddDsm and then opens the CSI socket anyway.
+Watch the driver's own startup output so kubelet retries failed logins
+even when restarting an existing container after a reboot.
+*/}}
+{{- define "synology-csi.pluginStartup" -}}
+command:
+  - /bin/bash
+  - -eu
+  - -c
+  - |
+    ready=/tmp/synology-csi-started
+    rm -f "$ready"
+    # Keep the driver as PID 1 so it receives kubelet's termination signal.
+    exec "$@" > >(
+      failed=0
+      connected=0
+      started=0
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+        if [ "$started" -eq 0 ]; then
+          case "$line" in
+            *"Failed to add DSM:"*) failed=1 ;;
+            *"Add DSM ["*) connected=1 ;;
+            *"Listening for connections on address:"*)
+              started=1
+              if [ "$connected" -eq 1 ] && [ "$failed" -eq 0 ]; then
+                touch "$ready"
+              fi
+              ;;
+          esac
+        fi
+      done
+    )
+startupProbe:
+  exec:
+    command: [/bin/sh, -ec, 'test -f /tmp/synology-csi-started']
+  periodSeconds: 10
+  failureThreshold: 9
 {{- end }}

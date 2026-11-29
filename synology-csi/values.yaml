@@ -47,10 +47,8 @@ node:
   # If your kubelet path is not standard, specify it here :
   ## example for miocrok8s distrib : /var/snap/microk8s/common/var/lib/kubelet
   kubeletPath: /var/lib/kubelet
-  # Gate csi-plugin startup on DSM being reachable. The driver logs in
-  # once at startup and never retries, so a plugin that starts while the
-  # NAS is still booting is broken until manually restarted. See the
-  # comment on the initContainer in templates/node.yaml.
+  # Wait for the DSM API on pod creation, then check the actual login
+  # on every node and controller plugin start. Kubelet retries failed starts.
   waitForDsm:
     enabled: true
     # Long enough for a NAS to finish booting after a power cut, short
