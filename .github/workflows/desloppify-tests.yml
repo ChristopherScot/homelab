@@ -14,6 +14,8 @@ on:
       - 'app-of-apps/apps/quality-pod.yaml'
       - 'verdaccio/**'
       - 'app-of-apps/apps/verdaccio.yaml'
+      - 'athens/**'
+      - 'app-of-apps/apps/athens.yaml'
       - '.github/workflows/desloppify-tests.yml'
   push:
     branches: [main]
@@ -24,6 +26,8 @@ on:
       - 'app-of-apps/apps/quality-pod.yaml'
       - 'verdaccio/**'
       - 'app-of-apps/apps/verdaccio.yaml'
+      - 'athens/**'
+      - 'app-of-apps/apps/athens.yaml'
       - '.github/workflows/desloppify-tests.yml'
 
 permissions:
@@ -83,6 +87,9 @@ jobs:
 
       - name: verdaccio manifests
         run: verdaccio/tests/manifests.sh
+
+      - name: athens manifests
+        run: athens/tests/manifests.sh
 
       - name: quality-pod manifests
         env:

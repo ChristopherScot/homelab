@@ -1,0 +1,82 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: athens
+  namespace: athens
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: athens
+  template:
+    metadata:
+      labels:
+        app: athens
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: athens
+          image: gomods/athens:v0.20.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - secretRef:
+                name: garage-s3-go-modules
+          env:
+            - name: ATHENS_STORAGE_TYPE
+              value: s3
+            - name: ATHENS_S3_BUCKET_NAME
+              value: go-modules
+            - name: AWS_REGION
+              value: garage
+            - name: AWS_ENDPOINT
+              value: http://garage.garage.svc.cluster.local:3900
+            - name: AWS_FORCE_PATH_STYLE
+              value: "true"
+            - name: ATHENS_GO_BINARY_ENV_VARS
+              value: GOPROXY=https://proxy.golang.org
+            - name: ATHENS_LOG_LEVEL
+              value: info
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: athens
+  namespace: athens
+spec:
+  selector:
+    app: athens
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

@@ -32,7 +32,8 @@ if a[0] == "get":
         if fault == "secret": fail("Forbidden")
         if fault in ("missing-secret", "external"): out("")
         name = a[4]
-        key = "worker" if name.endswith("reference") else "npm" if name.endswith("npm-cache") else "seed"
+        key = ("worker" if name.endswith("reference") else "npm" if name.endswith("npm-cache")
+               else "go" if name.endswith("go-modules") else "seed")
         out({"data": {"AWS_ACCESS_KEY_ID": base64.b64encode(("GK-"+key).encode()).decode(),
                       "AWS_SECRET_ACCESS_KEY": base64.b64encode(b"private-test-sentinel").decode()}})
     if kind == "externalsecret":
@@ -99,7 +100,7 @@ class BootstrapTests(unittest.TestCase):
         env.update(PATH=str(self.directory)+os.pathsep+env["PATH"],
                    MOCK_STATE=str(self.state), MOCK_FAULT=fault)
         if mint:
-            env.update(GARAGE_KEY_RO_SECRET="", GARAGE_KEY_RW_SECRET="", GARAGE_KEY_NPM_SECRET="")
+            env.update(GARAGE_KEY_RO_SECRET="", GARAGE_KEY_RW_SECRET="", GARAGE_KEY_NPM_SECRET="", GARAGE_KEY_GO_SECRET="")
         result = subprocess.run(["bash", str(SCRIPT)], env=env, text=True,
                                 capture_output=True, timeout=15)
         self.assertNotIn("private-test-sentinel", result.stdout + result.stderr)
@@ -111,12 +112,16 @@ class BootstrapTests(unittest.TestCase):
         again = self.run_script()
         self.assertEqual(again.returncode, 0, again.stderr)
         state = json.loads(self.state.read_text())
-        self.assertEqual(len(state["keys"]), 3)
+        self.assertEqual(len(state["keys"]), 4)
         self.assertEqual(state["keys"]["verdaccio"]["id"], "GK-npm")
-        self.assertEqual(sorted(state["buckets"]), ["claude-reference", "npm-cache"])
+        self.assertEqual(state["keys"]["athens"]["id"], "GK-go")
+        self.assertEqual(sorted(state["buckets"]), ["claude-reference", "go-modules", "npm-cache"])
         self.assertEqual(state["calls"].count(["layout", "apply"]), 1)
-        self.assertEqual(state["calls"].count(["key", "import"]), 3)
+        self.assertEqual(state["calls"].count(["key", "import"]), 4)
         self.assertIn("allow --read --write npm-cache verdaccio", state["grants"])
+        self.assertIn("allow --read --write go-modules athens", state["grants"])
+        self.assertFalse([g for g in state["grants"] if "athens" in g and "go-modules" not in g],
+                         "the Go module cache key must only be granted its own bucket")
         self.assertFalse([g for g in state["grants"] if "verdaccio" in g and "claude-reference" in g],
                          "the npm cache key must not be granted the reference bucket")
 
@@ -160,20 +165,21 @@ class BootstrapTests(unittest.TestCase):
     def test_explicit_mint(self):
         result = self.run_script(mint=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(json.loads(self.state.read_text())["keys"]), 3)
+        self.assertEqual(len(json.loads(self.state.read_text())["keys"]), 4)
         self.assertIn("minted-sentinel", result.stdout)
 
     def test_mint_only_the_key_vault_has_never_held(self):
         envs = {k: v for k, v in os.environ.items() if not k.startswith("GARAGE_")}
         envs.update(PATH=str(self.directory)+os.pathsep+envs["PATH"],
-                    MOCK_STATE=str(self.state), MOCK_FAULT="", GARAGE_KEY_NPM_SECRET="")
+                    MOCK_STATE=str(self.state), MOCK_FAULT="", GARAGE_KEY_GO_SECRET="")
         result = subprocess.run(["bash", str(SCRIPT)], env=envs, text=True,
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         state = json.loads(self.state.read_text())
         self.assertEqual(state["keys"]["claude-worker"]["id"], "GK-worker")
-        self.assertEqual(state["keys"]["verdaccio"]["id"], "minted")
-        self.assertEqual(state["calls"].count(["key", "import"]), 2)
+        self.assertEqual(state["keys"]["verdaccio"]["id"], "GK-npm")
+        self.assertEqual(state["keys"]["athens"]["id"], "minted")
+        self.assertEqual(state["calls"].count(["key", "import"]), 3)
 
 
 if __name__ == "__main__":

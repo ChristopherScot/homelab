@@ -56,6 +56,14 @@ EOF
     bound_service_account_names="external-secrets-sa" \
     bound_service_account_namespaces="verdaccio" \
     policies="verdaccio" ttl=1h
+
+  vault policy write athens - <<EOF
+path "kv/data/garage/s3-go-modules" { capabilities = ["read"] }
+EOF
+  vault write auth/kubernetes/role/athens \
+    bound_service_account_names="external-secrets-sa" \
+    bound_service_account_namespaces="athens" \
+    policies="athens" ttl=1h
 }
 
 case "${1:-}" in
