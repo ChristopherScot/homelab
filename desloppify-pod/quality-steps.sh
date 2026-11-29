@@ -168,7 +168,8 @@ quality_publish() {
 
   subject=$(git -C "$dir" log -1 --format=%s)
   body=$(quality pr-body --task "$QUALITY_TASK" --gate "$QUALITY_NIGHT/gate.json" \
-           --trunk "$INTEGRATION_BRANCH" --report "$report")
+           --trunk "$INTEGRATION_BRANCH" --report "$report" \
+           --before-raw "$QUALITY_NIGHT/before" --after-raw "$QUALITY_NIGHT/after")
   gh pr edit "$pr" --repo "$REPO" --title "quality($QUALITY_CATEGORY): $subject" --body "$body" \
     >/dev/null || echo "WARNING: could not set the title and body of #$pr"
 

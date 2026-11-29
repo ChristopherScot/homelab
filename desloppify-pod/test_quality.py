@@ -480,3 +480,47 @@ stop = quality.next_step(**{**go, "spent_usd": 98.5})
 assert not stop[0] and "budget" in stop[1]
 
 print("test_quality: night loop decision pinned")
+
+# --- the PR scorecard ---------------------------------------------------------
+
+import scorecard  # noqa: E402
+
+fallow_before = {"check": {"summary": {"unused_exports": 10, "unused_types": 4, "unused_files": 2,
+                                       "circular_dependencies": 5}},
+                 "dupes": {"stats": {"duplicated_lines": 100, "duplication_percentage": 3.0,
+                                     "clone_groups": 7}},
+                 "health": {"summary": {"functions_above_threshold": 9, "severity_critical_count": 3,
+                                        "severity_high_count": 2, "average_maintainability": 90.0}}}
+fallow_after = json.loads(json.dumps(fallow_before))
+fallow_after["check"]["summary"]["unused_exports"] = 7
+fallow_after["health"]["summary"]["functions_above_threshold"] = 10
+fallow_after["health"]["summary"]["average_maintainability"] = 90.5
+qlty_before = {"runs": [{"results": [{"ruleId": "qlty:similar-code"}] * 3 +
+                                    [{"ruleId": "qlty:return-statements"}]}]}
+qlty_after = {"runs": [{"results": [{"ruleId": "qlty:similar-code"}] * 2}]}
+
+before = scorecard.measure(fallow_before, qlty_before)
+after = scorecard.measure(fallow_after, qlty_after)
+assert before["unused exports"] == 10 and before["similar code blocks"] == 3
+assert before["complex functions"] == 0, "a rule qlty reported nothing for counts as zero, not missing"
+assert "return-statements" not in " ".join(before), "only the rules the scorecard names are counted"
+card = scorecard.render(before, after)
+assert card.startswith(scorecard.START) and card.endswith(scorecard.END)
+assert "| Dead code | unused exports | 10 | 7 | ✅ −3 |" in card
+assert "| Complexity | functions over threshold | 9 | 10 | ⚠️ +1 |" in card, "a regression is flagged"
+assert "| Complexity | average maintainability | 90.0 | 90.5 | ✅ +0.5 |" in card, \
+    "maintainability going up is the good direction"
+assert "| Structure | import cycles | 5 | 5 | · |" in card
+assert "similar code blocks | 3 | 2 | ✅ −1" in card
+
+no_qlty = scorecard.render(scorecard.measure(fallow_before, None), scorecard.measure(fallow_after, None))
+assert "Smells" not in no_qlty and "unused exports" in no_qlty, \
+    "a missing qlty report leaves its rows out instead of reporting zeros"
+assert scorecard.render({}, {}) == "", "no reports, no scorecard section"
+
+body = render_pr_body(Task(category=DEAD_EXPORTS, findings=[finding("e1")]),
+                      {"checks": ["`yarn lint` passes"], "category_before": 10, "category_after": 7},
+                      "Removed dead exports.", "quality-eval", card)
+assert scorecard.START in body and body.index(scorecard.START) < body.index("Draft for the month-end review")
+
+print("test_quality: scorecard pinned")
