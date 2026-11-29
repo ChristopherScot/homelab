@@ -14,7 +14,8 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 
-from findings import COMPLEXITY, DUPLICATION, IMPORT_CYCLES, Finding
+from findings import (COMPLEXITY, DEAD_CODE, DUPLICATION, ERROR_HANDLING, IMPORT_CYCLES,
+                      STATIC_ANALYSIS, Finding)
 from planner import Task
 
 SUPPRESSION_MARKERS = ("fallow-ignore", "biome-ignore", "eslint-disable", "oxlint-disable",
@@ -27,7 +28,22 @@ MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
 LINT_STEPS = ("lint:typecheck", "lint:oxlint", "lint:biome")
 GO_CHECKS = (("go", "build", "./..."), ("go", "vet", "./..."))
+GO_BUILD_CONSTRAINT = re.compile(r"^//go:build |^//go:linkname |^//export ", re.M)
+GO_PLATFORM_FILE = re.compile(
+    r"_(aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|"
+    r"wasip1|windows|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|"
+    r"riscv64|s390x|wasm)(_test)?\.go$")
+# Findings any change must not add to the files it touches, whatever its task.
+NEVER_INTRODUCE = (STATIC_ANALYSIS, ERROR_HANDLING)
 GOLANGCI_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golangci.toml")
+
+
+def describe_resolution(lang: str) -> str:
+    if lang == "go":
+        return ("detectors re-run: every targeted finding is gone, no new staticcheck or "
+                "error-handling finding in the files it touches")
+    return ("detectors re-run: every targeted finding is gone, no new import cycle through "
+            "an import the change adds")
 
 
 def describe_rules(project: str, lang: str = "ts") -> list[str]:
@@ -35,8 +51,8 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     if lang == "go":
         checks = (", ".join(f"`{' '.join(c)}`" for c in GO_CHECKS)
-                  + " pass, and no test in the changed packages (`go test -race`) fails "
-                  "because of the change")
+                  + " pass, changed files are gofmt-formatted, and no test in the module "
+                  "(`go test -race ./...`) fails because of the change")
     else:
         checks = ("lint passes, run one step at a time: "
                   + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
@@ -46,6 +62,9 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
         "every targeted finding is gone when the detectors re-run",
         *([] if lang == "go" else ["no import it adds closes a new import cycle"]),
         "a duplication or complexity finding is removed, not moved into any file the change touches",
+        *(["no new staticcheck or error-handling finding appears in any file the change touches",
+           "a removed symbol is not still referenced from a file with a `//go:build` constraint "
+           "or a platform suffix, which this build does not compile"] if lang == "go" else []),
         f"no suppression comments are added ({markers})",
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
@@ -167,6 +186,11 @@ def check_resolution(task: Task, before: list[Finding], after: list[Finding],
     if new_cycles:
         problems.append(f"introduces {len(new_cycles)} import cycle(s) through an import it "
                         f"adds, e.g. through {new_cycles[0].path}")
+
+    introduced = [f for f in new if f.category in NEVER_INTRODUCE and _touches(f, changed)]
+    if introduced:
+        problems.append(f"introduces {len(introduced)} new {introduced[0].category} finding(s) "
+                        f"in files it touches, e.g. {introduced[0].path}: {introduced[0].message}")
 
     if task.category in (COMPLEXITY, DUPLICATION):
         same = [f for f in new if f.category == task.category and _touches(f, changed)]

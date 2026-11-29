@@ -131,8 +131,11 @@ echo "token scope: ok (cannot read main protection)"
 # stops anything else that holds the token. A repo without one is
 # skipped rather than trusted.
 if [ "${DESLOP_REQUIRE_MAIN_RULESET:-}" = 1 ]; then
-  if ! gh api "repos/$REPO/rules/branches/main" \
-       --jq 'any(.[]; .type == "pull_request")' 2>/dev/null | grep -qx true; then
+  if ! main_rules=$(gh api "repos/$REPO/rules/branches/main" 2>&1); then
+    echo "FATAL: could not read main's rules in $REPO: $(printf '%s' "$main_rules" | head -c 300)"
+    exit 1
+  fi
+  if ! printf '%s' "$main_rules" | jq -e 'any(.[]; .type == "pull_request")' >/dev/null 2>&1; then
     echo "SKIP: main in $REPO has no ruleset requiring a pull request; refusing to run"
     exit 78
   fi

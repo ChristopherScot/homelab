@@ -1,0 +1,6 @@
+{"ImportPath":"example.com/m/broken [example.com/m/broken.test]","Action":"build-fail"}
+{"Action":"fail","Package":"example.com/m/broken","Elapsed":0,"FailedBuild":"example.com/m/broken [example.com/m/broken.test]"}
+{"Action":"pass","Package":"example.com/m/ok","Test":"TestPass","Elapsed":0}
+{"Action":"fail","Package":"example.com/m/ok","Test":"TestFail","Elapsed":0}
+{"Action":"fail","Package":"example.com/m/ok","Elapsed":0.122}
+{"Action":"fail","Package":"example.com/m/bad","Elapsed":0.224}

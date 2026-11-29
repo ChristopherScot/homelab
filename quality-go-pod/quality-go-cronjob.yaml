@@ -85,5 +85,4 @@ spec:
                 - DESLOP_LANG=go
                 - DESLOP_QUALITY_BUDGET_S=12600
                 - DESLOP_QUALITY_BUDGET_USD=100
-                - DESLOP_MAX_COST_USD=50
                 - /usr/local/bin/quality-repos.sh

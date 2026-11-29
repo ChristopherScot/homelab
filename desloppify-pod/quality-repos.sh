@@ -8,6 +8,7 @@
 #   DESLOP_LANG              language of every repo in the list (default go)
 #   DESLOP_QUALITY_BUDGET_S  the whole night's time (default 12600)
 #   DESLOP_QUALITY_BUDGET_USD the whole night's spend (default 100)
+#   DESLOP_QUALITY_STATE_ROOT one state directory per repo is made under it
 set -uo pipefail
 
 read -r -a repos <<<"${DESLOP_QUALITY_REPOS:-}"
@@ -17,7 +18,7 @@ if [ "${#repos[@]}" -eq 0 ]; then
 fi
 
 runner="${DESLOP_RUNNER:-/usr/local/bin/nightly-desloppify.sh}"
-state_root="${DESLOP_STATE_DIR:-/workspace/.quality-state}"
+state_root="${DESLOP_QUALITY_STATE_ROOT:-/workspace/.quality-state}"
 budget_s="${DESLOP_QUALITY_BUDGET_S:-12600}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
 min_share_s="${DESLOP_QUALITY_MIN_REPO_S:-1200}"

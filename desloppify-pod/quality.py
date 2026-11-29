@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import posixpath
+import re
 import shutil
 import signal
 import subprocess
@@ -318,11 +318,38 @@ def _test_without_change(repo: Path, project: str, base: str, vitest: str,
         _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
 
 
-def _go_packages(repo: Path, project: str, changed: list[str]) -> list[str]:
+def _go_files(project: str, changed: list[str]) -> list[str]:
     prefix = "" if project in ("", ".") else project + "/"
-    dirs = sorted({posixpath.dirname(p[len(prefix):]) or "." for p in changed
-                   if p.startswith(prefix) and p.endswith(".go") and (repo / p).exists()})
-    return ["./" + d if d != "." else "." for d in dirs]
+    return [p for p in changed if p.startswith(prefix) and p.endswith(".go")]
+
+
+def _unformatted(repo: Path, files: list[str]) -> list[str]:
+    present = [p for p in files if (repo / p).exists()]
+    if not present:
+        return []
+    out = _run(["gofmt", "-l", *present], cwd=repo)
+    return out.stdout.split() or ([f"gofmt failed: {_tail(out, 2)}"] if out.returncode else [])
+
+
+def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:
+    root = repo / project
+    symbols = {m.split(".")[-1] for f in task.findings
+               for m in re.findall(r"`([^`]+)`", f.message)}
+    if not symbols:
+        return []
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, sorted(symbols))) + r")\b")
+    hits = []
+    for path in sorted(root.rglob("*.go")):
+        if "/vendor/" in path.as_posix():
+            continue
+        text = path.read_text(errors="replace")
+        if not (gate.GO_BUILD_CONSTRAINT.search(text) or gate.GO_PLATFORM_FILE.search(path.name)):
+            continue
+        match = pattern.search(text)
+        if match:
+            hits.append(f"`{match.group(1)}` is still referenced from "
+                        f"{path.relative_to(repo).as_posix()}, which this build does not compile")
+    return hits
 
 
 def _go_test(workdir: Path, packages: list[str], log: Path) -> gate.TestRun:
@@ -332,29 +359,39 @@ def _go_test(workdir: Path, packages: list[str], log: Path) -> gate.TestRun:
 
 
 def _verify_go(repo: Path, project: str, changed: list[str], base: str,
-               raw_dir: Path) -> tuple[list[str], list[str], str | None]:
+               raw_dir: Path, task: Task) -> tuple[list[str], list[str], str | None]:
     checks: list[str] = []
     root = repo / project
+    if task.category == DEAD_CODE:
+        stranded = _constrained_references(repo, project, task)
+        if stranded:
+            return stranded[:3], checks, None
+        checks.append("no removed symbol is referenced from a build-constrained or platform file")
     for cmd in gate.GO_CHECKS:
         step = _run(list(cmd), cwd=root, timeout=1800)
         if step.returncode != 0:
             return [f"`{' '.join(cmd)}` fails: {_tail(step)}"], checks, None
     checks.append(", ".join(f"`{' '.join(c)}`" for c in gate.GO_CHECKS) + " pass")
 
-    packages = _go_packages(repo, project, changed)
-    if not packages:
-        checks.append("tests not run: no remaining Go package changed")
+    files = _go_files(project, changed)
+    unformatted = _unformatted(repo, files)
+    if unformatted:
+        return [f"not gofmt-formatted: {', '.join(unformatted[:5])}"], checks, None
+    checks.append("changed files are gofmt-formatted")
+
+    if not files:
+        checks.append("tests not run: no Go file changed")
         return [], checks, None
+    packages = ["./..."]
     raw_dir.mkdir(parents=True, exist_ok=True)
     first = _go_test(root, packages, raw_dir / "tests-change.log")
     if first.ok:
-        checks.append(f"`go test -race` passes for {len(packages)} changed package(s)")
+        checks.append("`go test -race ./...` passes for the whole module")
         return [], checks, None
     again = _go_test(root, packages, raw_dir / "tests-change-rerun.log")
     tree = _base_worktree(repo, base)
     try:
-        at_base = [p for p in packages if (tree / project / p).is_dir()]
-        base_run = _go_test(tree / project, at_base, raw_dir / "tests-base.log") if at_base else None
+        base_run = _go_test(tree / project, packages, raw_dir / "tests-base.log")
     finally:
         _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
     verdict = gate.judge_tests([first, again], base_run)
@@ -367,9 +404,10 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
 
 
 def _verify(repo: Path, project: str, changed: list[str], base: str,
-            raw_dir: Path, lang: str = "ts") -> tuple[list[str], list[str], str | None]:
+            raw_dir: Path, lang: str, task: Task) -> tuple[list[str], list[str], str | None]:
+    """Returns (problems with the change, checks that ran, why no verdict was reached)."""
     if lang == "go":
-        return _verify_go(repo, project, changed, base, raw_dir)
+        return _verify_go(repo, project, changed, base, raw_dir, task)
     return _verify_ts(repo, project, changed, base, raw_dir)
 
 
@@ -431,10 +469,9 @@ def cmd_gate(args) -> int:
             after, _ = run_detectors(repo, args.project, Path(args.raw_dir), args.lang)
             problems += gate.check_resolution(task, before, after, stats)
             if not problems:
-                checks.append("detectors re-run: every targeted finding is gone, no new import "
-                              "cycle through an import the change adds")
+                checks.append(gate.describe_resolution(args.lang))
                 more, ran, inconclusive = _verify(repo, args.project, stats.files, args.base,
-                                                  Path(args.raw_dir), args.lang)
+                                                  Path(args.raw_dir), args.lang, task)
                 problems += more
                 checks += ran
                 if inconclusive:
@@ -527,8 +564,8 @@ def cmd_pr_body(args) -> int:
         summary = (report.get("output") or {}).get("summary", "")
     card = ""
     if args.before_raw and args.after_raw:
-        card = scorecard.render(scorecard.load(Path(args.before_raw)),
-                                scorecard.load(Path(args.after_raw)))
+        card = scorecard.render(scorecard.load(Path(args.before_raw), args.lang),
+                                scorecard.load(Path(args.after_raw), args.lang), args.lang)
     sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card))
     return 0
 
@@ -633,6 +670,7 @@ def main() -> int:
     b.add_argument("--report")
     b.add_argument("--before-raw", help="the night's detector output before the change")
     b.add_argument("--after-raw", help="the gate's detector output after the change")
+    b.add_argument("--lang", choices=("ts", "go"), default="ts")
     b.set_defaults(fn=cmd_pr_body)
 
     nx = sub.add_parser("next")

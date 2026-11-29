@@ -1,4 +1,4 @@
-"""A PR's effect on the codebase, measured by fallow and qlty before and after it.
+"""A PR's effect on the codebase, measured by the night's detectors before and after it.
 
 Both reports already exist for every published PR: the night's detection
 before the agent ran, and the gate's re-run after. Nothing is scanned here.
@@ -135,14 +135,14 @@ def measure_go(golangci: dict | None, deadcode: list | None, govulncheck: str | 
     return {k: float(v) for k, v in values.items() if v is not None}
 
 
-def load(raw_dir: Path) -> dict[str, float]:
+def load(raw_dir: Path, lang: str) -> dict[str, float]:
     def read(name: str) -> dict | None:
         path = raw_dir / name
         try:
             return json.loads(path.read_text()) if path.exists() else None
         except json.JSONDecodeError:
             return None
-    if (raw_dir / "golangci.json").exists():
+    if lang == "go":
         vuln = raw_dir / "govulncheck.json"
         dead = raw_dir / "deadcode.json"
         dead_report = None
@@ -169,10 +169,9 @@ def _delta(metric: Metric, before: float, after: float) -> str:
     return f"{'✅' if better else '⚠️'} {sign}{_fmt(abs(change), metric.decimals)}"
 
 
-def render(before: dict[str, float], after: dict[str, float]) -> str:
+def render(before: dict[str, float], after: dict[str, float], lang: str) -> str:
     rows = []
-    metrics = GO_METRICS if "unused or unreachable code" in before else METRICS
-    for metric in metrics:
+    for metric in GO_METRICS if lang == "go" else METRICS:
         if metric.name not in before or metric.name not in after:
             continue
         b, a = before[metric.name], after[metric.name]

@@ -1,0 +1,5 @@
+[
+ {"Name": "main", "Path": "example.com/tool", "Funcs": [{"Name": "runIn", "Position": {"File": "exec.go", "Line": 74, "Col": 6}, "Generated": false, "Marker": false}]},
+ {"Name": "vault", "Path": "example.com/tool/internal/vault", "Funcs": [{"Name": "Client.ReadPolicy", "Position": {"File": "internal/vault/client.go", "Line": 120, "Col": 18}, "Generated": false, "Marker": false}]},
+ {"Name": "api", "Path": "example.com/tool/api", "Funcs": [{"Name": "NewClient", "Position": {"File": "api/client.go", "Line": 30, "Col": 6}, "Generated": false, "Marker": false}]}
+]

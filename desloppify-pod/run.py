@@ -194,9 +194,14 @@ TS_GUIDANCE = {
 GO_GUIDANCE = {
     "dead-code": (
         "Each finding is code nothing uses: an unused function, method, type, field or "
-        "constant, or a function unreachable from any `main` or test. Delete it, and delete "
-        "tests that exist only to exercise it. Anything it was the only user of may become "
-        "dead too; delete that only if it is in a file you are already changing."
+        "constant, or a function unreachable from any `main` or test. The detectors only see "
+        "this platform's default build, so first search the repository for the name: if a "
+        "file with a `//go:build` line, a platform suffix (`_windows.go`, `_darwin.go`, ...), "
+        "a `//go:linkname` or an `//export` mentions it, it is not dead; report BLOCKED. "
+        "Otherwise delete it, and delete tests that exist only to exercise it. When you delete "
+        "a whole file, keep any `init` function or package-level registration it holds. "
+        "Anything it was the only user of may become dead too; delete that only if it is in a "
+        "file you are already changing."
     ),
     "static-analysis": (
         "Each finding is a staticcheck report. Fix what it reports with the smallest change "
@@ -204,12 +209,14 @@ GO_GUIDANCE = {
         "why rather than working around it."
     ),
     "error-handling": (
-        "`errorlint` findings: compare errors with `errors.Is`, unwrap them with "
-        "`errors.As`, and wrap with `%w` instead of `%v` when the caller may need the cause. "
+        "`errorlint` findings: compare errors with `errors.Is` instead of `==`, and use "
+        "`errors.As` instead of a type assertion or type switch on an error. Pass a pointer "
+        "to `errors.As`. Do not change how errors are formatted with `fmt.Errorf`. "
         "`nilerr` findings return nil after an error was found. Read the callers and tests "
         "to decide what was intended: return the error when the function is plainly meant "
-        "to fail, and restructure the code so a deliberate swallow is obvious without a "
-        "comment when it is not. If you cannot tell which was intended, report BLOCKED."
+        "to fail. If ignoring the error is deliberate, report BLOCKED and say why rather "
+        "than restructuring the code to hide it from the linter. If you cannot tell which "
+        "was intended, report BLOCKED."
     ),
     "modernize": (
         "Each finding is an older idiom with a direct modern replacement (the `min`/`max` "
@@ -219,14 +226,18 @@ GO_GUIDANCE = {
     "duplication": (
         "The listed block is duplicated across the files named. Extract it once, in the "
         "package that already owns that responsibility, and call it from each copy. Do not "
-        "merge code that only looks alike but means different things; if that is what you "
-        "find, report BLOCKED and say so."
+        "create a `util`, `common` or `helper` package for it, and do not export an "
+        "identifier only so another package can share it. Do not merge code that only looks "
+        "alike but means different things; if that is what you find, report BLOCKED and say "
+        "so."
     ),
     "complexity": (
         "Reduce the complexity of the one function or block listed: return early instead "
         "of nesting, extract well-named helpers, and replace long `if`/`else` chains with a "
-        "`switch` or a table. Behaviour must not change. The extracted helpers must not "
-        "themselves be complex."
+        "`switch` or a table. Behaviour must not change: a `break` that ends a loop from "
+        "inside an `if` ends only the `switch` once that `if` becomes a `case`, and a `defer` "
+        "moved into an extracted helper runs when the helper returns. The extracted helpers "
+        "must not themselves be complex."
     ),
 }
 
@@ -252,9 +263,10 @@ def _go_verification() -> str:
         f"""\
 these pass:
 
+    gofmt -l <changed files>             # must print nothing
     go build ./... && go vet ./...
     golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
-        "    go test -race <changed packages>",
+        "    go test -race ./...",
         f"""\
 All of these run from {where}. golangci-lint is the detector that reported
 the findings, so it also tells you whether they are gone.""")

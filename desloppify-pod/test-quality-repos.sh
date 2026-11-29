@@ -15,7 +15,7 @@ R
 chmod +x "$tmp/runner"
 
 run() {
-  CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_STATE_DIR="$tmp/state" \
+  CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
     DESLOP_QUALITY_BUDGET_S=3600 DESLOP_QUALITY_BUDGET_USD=90 DESLOP_QUALITY_MIN_REPO_S=600 \
     DESLOP_QUALITY_REPOS="$1" bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
 }

@@ -16,6 +16,9 @@ min-complexity = 5
 [linters.settings.dupl]
 threshold = 100
 
+[linters.settings.errorlint]
+errorf = false
+
 [linters.settings.staticcheck]
 checks = ["all", "-ST*", "-QF*"]
 

@@ -17,7 +17,7 @@ from the schoolhouse `quality` pod.
 | Guard | a repo whose `main` has no ruleset requiring a pull request is skipped |
 | Credentials | `quality-go-git` (a fine-grained PAT for the listed repos: Contents + Pull requests write, no Administration) at `kv/claude-pods/quality-go` `github_token`, and `quality-go-claude` |
 | Modules | `GOPROXY` is the cluster's Athens cache |
-| State | `/workspace/.quality-state/<repo>/`, one log, ledger and reports per repo |
+| State | `/workspace/.quality-state/<repo>/` holds that repo's logs and reports; its ledger is in `quality-<repo>/` inside it |
 | Reject a PR | add the `quality-rejected` label |
 
 The window starts after the schoolhouse quality pod's ends at 06:30, so the

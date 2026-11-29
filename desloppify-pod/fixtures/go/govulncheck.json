@@ -1,0 +1,65 @@
+{
+  "config": {
+    "protocol_version": "v1.0.0",
+    "scanner_name": "govulncheck"
+  }
+}
+{
+  "osv": {
+    "id": "GO-2026-0001"
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-0001",
+    "trace": [
+      {
+        "module": "golang.org/x/net",
+        "version": "v0.1.0",
+        "package": "golang.org/x/net/html",
+        "function": "Parse"
+      },
+      {
+        "module": "example.com/tool",
+        "package": "example.com/tool",
+        "function": "main"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-0001",
+    "trace": [
+      {
+        "module": "golang.org/x/net",
+        "version": "v0.1.0",
+        "package": "golang.org/x/net/html",
+        "function": "Render"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-0002",
+    "trace": [
+      {
+        "module": "golang.org/x/text",
+        "version": "v0.3.0"
+      }
+    ]
+  }
+}
+{
+  "finding": {
+    "osv": "GO-2026-0003",
+    "trace": [
+      {
+        "module": "golang.org/x/crypto",
+        "version": "v0.1.0",
+        "package": "golang.org/x/crypto/ssh"
+      }
+    ]
+  }
+}

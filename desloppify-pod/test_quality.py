@@ -31,9 +31,9 @@ def fallow_report(**sections):
 
 
 def finding(fid, category=DEAD_EXPORTS, path="projects/webapp/src/a/x.ts",
-            line=1, weight=0.0, rule="", files=()):
+            line=1, weight=0.0, rule="", files=(), message=None):
     return Finding(id=fid, detector="fallow", category=category, path=path,
-                   line=line, message=fid, weight=weight, rule=rule, files=files)
+                   line=line, message=message or fid, weight=weight, rule=rule, files=files)
 
 
 # --- findings: scope -----------------------------------------------------
@@ -530,7 +530,7 @@ after = scorecard.measure(fallow_after, qlty_after)
 assert before["unused exports"] == 10 and before["similar code blocks"] == 3
 assert before["complex functions"] == 0, "a rule qlty reported nothing for counts as zero, not missing"
 assert "return-statements" not in " ".join(before), "only the rules the scorecard names are counted"
-card = scorecard.render(before, after)
+card = scorecard.render(before, after, "ts")
 assert card.startswith(scorecard.START) and card.endswith(scorecard.END)
 assert "| Dead code | unused exports | 10 | 7 | ✅ −3 |" in card
 assert "| Complexity | functions over threshold | 9 | 10 | ⚠️ +1 |" in card, "a regression is flagged"
@@ -539,10 +539,10 @@ assert "| Complexity | average maintainability | 90.0 | 90.5 | ✅ +0.5 |" in ca
 assert "| Structure | import cycles | 5 | 5 | · |" in card
 assert "similar code blocks | 3 | 2 | ✅ −1" in card
 
-no_qlty = scorecard.render(scorecard.measure(fallow_before, None), scorecard.measure(fallow_after, None))
+no_qlty = scorecard.render(scorecard.measure(fallow_before, None), scorecard.measure(fallow_after, None), "ts")
 assert "Smells" not in no_qlty and "unused exports" in no_qlty, \
     "a missing qlty report leaves its rows out instead of reporting zeros"
-assert scorecard.render({}, {}) == "", "no reports, no scorecard section"
+assert scorecard.render({}, {}, "ts") == "", "no reports, no scorecard section"
 
 body = render_pr_body(Task(category=DEAD_EXPORTS, findings=[finding("e1")]),
                       {"checks": ["`yarn lint` passes"], "category_before": 10, "category_after": 7},
@@ -550,3 +550,74 @@ body = render_pr_body(Task(category=DEAD_EXPORTS, findings=[finding("e1")]),
 assert scorecard.START in body and body.index(scorecard.START) < body.index("Draft for the month-end review")
 
 print("test_quality: scorecard pinned")
+
+# --- Go parsers, against real tool output trimmed into fixtures/go ---------
+
+GO_FIX = Path(__file__).parent / "fixtures" / "go"
+import findings as fmod  # noqa: E402
+
+golangci = json.loads((GO_FIX / "golangci.json").read_text())
+deadcode = json.loads((GO_FIX / "deadcode.json").read_text())
+parsed = fmod.from_golangci(golangci)
+by_rule = {f.rule: f for f in parsed}
+assert {f.category for f in parsed} == {fmod.COMPLEXITY, fmod.MODERNIZE, fmod.ERROR_HANDLING,
+                                         fmod.DEAD_CODE, fmod.DUPLICATION, fmod.STATIC_ANALYSIS}
+assert "errcheck" not in by_rule, "linters the config does not enable are ignored"
+assert not any(f.path.endswith("_test.go") for f in parsed), "test files are not findings"
+assert by_rule["gocognit"].weight == 27 and by_rule["gocognit"].category == fmod.COMPLEXITY
+assert by_rule["nestif"].category == fmod.COMPLEXITY
+assert by_rule["SA4006"].category == fmod.STATIC_ANALYSIS
+assert by_rule["nilerr"].category == by_rule["errorlint"].category == fmod.ERROR_HANDLING
+
+dead = fmod.from_deadcode(deadcode)
+assert sorted(f.path for f in dead) == ["exec.go", "internal/vault/client.go"], \
+    "deadcode is trusted only in main and internal packages; exported library code may have callers elsewhere"
+merged = fmod.merge(parsed + dead)
+assert len(merged) == len(parsed) + len(dead) - 1, \
+    "unused and deadcode reporting the same symbol make one finding"
+
+go_run = gate.TestRun.from_go_test(False, (GO_FIX / "gotest.jsonl").read_text())
+assert go_run.failed == {"example.com/m/ok > TestFail", "example.com/m/bad > (package failed)",
+                         "example.com/m/broken > (package failed)"}, \
+    "a failing test is named; a package that fails outside any test (TestMain, build) fails as a package"
+assert go_run.passed == {"example.com/m/ok > TestPass"}
+assert not gate.TestRun.from_go_test(True, "").ok, "no events at all is not a pass"
+
+assert scorecard._govulncheck_reachable((GO_FIX / "govulncheck.json").read_text()) == 1, \
+    "only a finding whose trace reaches a function counts, once per advisory"
+go_card = scorecard.measure_go(golangci, deadcode, (GO_FIX / "govulncheck.json").read_text(), None)
+assert go_card["unused or unreachable code"] == 3 and go_card["highest cognitive complexity"] == 27
+assert "| Dead code |" in scorecard.render(go_card, go_card, "go")
+assert scorecard.render(go_card, go_card, "ts") == "", "a TS scorecard has no Go rows to show"
+print("test_quality: Go parsers pinned")
+
+# --- Go gate: new findings, stranded references, whole-module tests ---------
+
+go_touched = stats(["server.go"])
+go_task = Task(category=fmod.MODERNIZE,
+               findings=[finding("m1", category=fmod.MODERNIZE, path="server.go")])
+added_sa = finding("sa1", category=fmod.STATIC_ANALYSIS, path="server.go")
+assert gate.check_resolution(go_task, go_task.findings, [added_sa], go_touched), \
+    "a change may not add a staticcheck finding to a file it touches, whatever its task"
+elsewhere = finding("sa2", category=fmod.STATIC_ANALYSIS, path="other.go")
+assert gate.check_resolution(go_task, go_task.findings, [elsewhere], go_touched) == [], \
+    "findings in files the change does not touch are not its doing"
+
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp)
+    (repo / "plain.go").write_text("package x\n\nfunc keep() { helper() }\n")
+    (repo / "sys_windows.go").write_text("package x\n\nfunc init() { stranded() }\n")
+    (repo / "it.go").write_text("//go:build integration\n\npackage x\n\nfunc t() { tagged() }\n")
+    def dead_task(*names):
+        return Task(category=fmod.DEAD_CODE, findings=[
+            finding(n, category=fmod.DEAD_CODE, path="plain.go", message=f"`{n}` is never used")
+            for n in names])
+    assert quality._constrained_references(repo, ".", dead_task("helper")) == [], \
+        "a reference from an ordinary file is the compiler's to catch"
+    hits = quality._constrained_references(repo, ".", dead_task("stranded", "T.tagged"))
+    assert len(hits) == 2 and any("sys_windows.go" in h for h in hits) and any("it.go" in h for h in hits), \
+        "references from platform files and build-tagged files block the deletion"
+
+assert quality._go_files(".", ["a/gone.go", "README.md", "b/x_test.go"]) == ["a/gone.go", "b/x_test.go"], \
+    "deleted Go files still count as changed, so their package is still tested"
+print("test_quality: Go gate pinned")
