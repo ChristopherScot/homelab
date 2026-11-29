@@ -63,7 +63,7 @@ quality_reset_resumed() {
 
 quality_prepare() {
   QUALITY_IDLE=""
-  QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M)"
+  QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$QUALITY_NIGHT" || return 1
 
   local install_out
@@ -106,6 +106,7 @@ quality_open_pr() {
 
 quality_publish() {
   local report=$1 outcome stop head existing reason pr body subject rc
+  QUALITY_PUBLISHED=0
   outcome=$(jq -r '.outcome // "BLOCKED"' "$report" 2>/dev/null)
   stop=$(jq -r '.stop_reason // "unknown"' "$report" 2>/dev/null)
   head=$(git -C "$dir" rev-parse HEAD)
@@ -132,7 +133,7 @@ quality_publish() {
       quality_record interrupted "$reason"
     fi
     quality_discard
-    echo "=== nightly quality complete (no PR: $reason) $(date -Is) ==="
+    echo "--- quality task done (no PR: $reason) $(date -Is)"
     return 0
   fi
 
@@ -148,7 +149,7 @@ quality_publish() {
       quality_record failed "${reason:-gate failed}"
     fi
     quality_discard
-    echo "=== nightly quality complete (gate refused the change) $(date -Is) ==="
+    echo "--- quality task done (gate refused the change) $(date -Is)"
     return 0
   fi
 
@@ -172,5 +173,57 @@ quality_publish() {
     >/dev/null || echo "WARNING: could not set the title and body of #$pr"
 
   echo "quality_pr pr=$pr category=$QUALITY_CATEGORY url=https://github.com/$REPO/pull/$pr"
-  echo "=== nightly quality complete $(date -Is) ==="
+  QUALITY_PUBLISHED=1
+  echo "--- quality task done (PR #$pr) $(date -Is)"
+}
+
+quality_next_branch() {
+  local next add_err
+  next="$BRANCH_PREFIX/webapp-$(date +%Y%m%d-%H%M%S)"
+  if ! add_err=$( (cd "$dir" && gh stack add "$next") 2>&1 ); then
+    echo "FATAL: gh stack add $next failed"
+    echo "$add_err" | head -5
+    return 1
+  fi
+  branch="$next"
+  echo "work branch: $branch (added to the stack for the next task)"
+}
+
+quality_night() {
+  local published=0 attempted=0 started decision reports=() report_args
+  started=$(date +%s)
+  while :; do
+    report_args=()
+    for r in "${reports[@]}"; do report_args+=(--report "$r"); done
+    decision=$(quality next --published "$published" --attempted "$attempted" \
+      --max-prs "${DESLOP_QUALITY_MAX_PRS:-3}" --max-attempts "${DESLOP_QUALITY_MAX_ATTEMPTS:-8}" \
+      --elapsed "$(( $(date +%s) - started ))" --budget-s "${DESLOP_QUALITY_BUDGET_S:-10200}" \
+      --budget-usd "${DESLOP_QUALITY_BUDGET_USD:-100}" "${report_args[@]}")
+    case "$decision" in
+      "go "*) read -r _ QUALITY_AGENT_TIMEOUT QUALITY_AGENT_MAX_COST <<<"$decision" ;;
+      *)
+        echo "quality_night_stop published=$published attempted=$attempted reason=\"${decision#stop }\""
+        break ;;
+    esac
+
+    quality_prepare || return 1
+    if [ -n "$QUALITY_IDLE" ]; then
+      echo "quality_night_stop published=$published attempted=$attempted reason=\"nothing left to plan\""
+      break
+    fi
+    report="$STATE_DIR/report-$(date +%Y%m%d-%H%M%S).json"
+    reports+=("$report")
+    task_args=(--task "$QUALITY_TASK")
+    echo "quality_task n=$((attempted + 1)) category=$QUALITY_CATEGORY agent_timeout_s=$QUALITY_AGENT_TIMEOUT agent_max_usd=$QUALITY_AGENT_MAX_COST"
+    run_agent
+    quality_publish "$report" || return 1
+    attempted=$((attempted + 1))
+    if [ "$QUALITY_PUBLISHED" = 1 ]; then
+      published=$((published + 1))
+      if [ "$published" -lt "${DESLOP_QUALITY_MAX_PRS:-3}" ]; then
+        quality_next_branch || return 1
+      fi
+    fi
+  done
+  echo "=== nightly quality complete (published $published PR(s) in $attempted task(s)) $(date -Is) ==="
 }

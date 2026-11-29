@@ -415,6 +415,43 @@ def cmd_pr_body(args) -> int:
     return 0
 
 
+GATE_RESERVE_S = 2400
+MIN_AGENT_S = 900
+MAX_AGENT_S = 7200
+MIN_TASK_USD = 3.0
+MAX_TASK_USD = 50.0
+
+
+def next_step(*, published: int, attempted: int, max_prs: int, max_attempts: int,
+              elapsed_s: float, budget_s: float, spent_usd: float,
+              budget_usd: float) -> tuple[bool, str, int, float]:
+    """Whether to start another task tonight: (go, reason, agent seconds, agent dollars)."""
+    if published >= max_prs:
+        return False, f"published {published} of {max_prs} PRs", 0, 0.0
+    if attempted >= max_attempts:
+        return False, f"attempted {attempted} tasks, the most one night may", 0, 0.0
+    seconds = budget_s - elapsed_s - GATE_RESERVE_S
+    if seconds < MIN_AGENT_S:
+        return False, "not enough time left for another task and its gate", 0, 0.0
+    dollars = budget_usd - spent_usd
+    if dollars < MIN_TASK_USD:
+        return False, f"spent ${spent_usd:.2f} of the ${budget_usd:.0f} nightly budget", 0, 0.0
+    return True, "", int(min(MAX_AGENT_S, seconds)), round(min(MAX_TASK_USD, dollars), 2)
+
+
+def cmd_next(args) -> int:
+    spent = 0.0
+    for report in args.report or []:
+        data = _json_or_none(Path(report).read_text()) if Path(report).exists() else None
+        spent += float((data or {}).get("cost_usd") or 0)
+    go, reason, seconds, dollars = next_step(
+        published=args.published, attempted=args.attempted, max_prs=args.max_prs,
+        max_attempts=args.max_attempts, elapsed_s=args.elapsed, budget_s=args.budget_s,
+        spent_usd=spent, budget_usd=args.budget_usd)
+    print(f"go {seconds} {dollars}" if go else f"stop {reason} (spent ${spent:.2f})")
+    return 0
+
+
 def cmd_rules(args) -> int:
     sys.stdout.write("\n".join(f"- {rule}" for rule in gate.describe_rules(args.project)) + "\n")
     return 0
@@ -469,6 +506,17 @@ def main() -> int:
     b.add_argument("--trunk", required=True)
     b.add_argument("--report")
     b.set_defaults(fn=cmd_pr_body)
+
+    nx = sub.add_parser("next")
+    nx.add_argument("--published", type=int, required=True)
+    nx.add_argument("--attempted", type=int, required=True)
+    nx.add_argument("--max-prs", type=int, required=True)
+    nx.add_argument("--max-attempts", type=int, required=True)
+    nx.add_argument("--elapsed", type=float, required=True)
+    nx.add_argument("--budget-s", type=float, required=True)
+    nx.add_argument("--budget-usd", type=float, required=True)
+    nx.add_argument("--report", action="append", help="tonight's agent reports, to sum their cost")
+    nx.set_defaults(fn=cmd_next)
 
     ru = sub.add_parser("rules")
     ru.add_argument("--project", required=True)
