@@ -927,6 +927,9 @@ def _invokes_gh(command: str) -> bool:
 def check_tool(name: str, payload: dict, *, runner_publishes: bool = False) -> Decision:
     if name == "Bash":
         command = str(payload.get("command", ""))
+        if runner_publishes and payload.get("run_in_background"):
+            return Decision(False, "run commands in the foreground; waiting on a background "
+                                   "command has stalled runs until they timed out")
         if runner_publishes and _invokes_gh(command):
             return Decision(False, "the runner opens the PR after its gate; "
                                    "commit your change and stop")

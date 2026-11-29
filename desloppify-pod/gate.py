@@ -207,10 +207,20 @@ class TestVerdict:
     blamed: frozenset[str]
     excused: frozenset[str]
     unknown: frozenset[str]
+    preexisting: frozenset[str] = frozenset()
 
     @property
     def refuses(self) -> bool:
         return bool(self.blamed)
+
+    @property
+    def already_broken(self) -> bool:
+        return (not self.blamed and not self.unknown and bool(self.excused)
+                and self.excused == self.preexisting)
+
+    def describe_already_broken(self) -> str:
+        return (f"{len(self.excused)} related test(s) fail identically without the change "
+                f"(already broken at the base), e.g. {sorted(self.excused)[0]}; none newly fail")
 
     def describe(self) -> str:
         if self.blamed:
@@ -235,15 +245,19 @@ def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> T
     flaky = frozenset.union(*(r.failures for r in with_change)) - consistent if with_change else frozenset()
     if without_change is None:
         return TestVerdict(blamed=frozenset(), excused=frozenset(), unknown=consistent | flaky)
-    blamed, excused, unknown = set(), set(), set(flaky)
+    blamed, excused, unknown, preexisting = set(), set(), set(flaky), set()
     for test in consistent:
         if test == UNNAMED_FAILURE:
             (blamed if without_change.ok else excused).add(test)
         elif test in without_change.passed:
             blamed.add(test)
-        elif test in without_change.failures or any(
+        elif test in without_change.failures:
+            excused.add(test)
+            preexisting.add(test)
+        elif any(
                 f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
             excused.add(test)
         else:
             unknown.add(test)
-    return TestVerdict(blamed=frozenset(blamed), excused=frozenset(excused), unknown=frozenset(unknown))
+    return TestVerdict(blamed=frozenset(blamed), excused=frozenset(excused), unknown=frozenset(unknown),
+                       preexisting=frozenset(preexisting))

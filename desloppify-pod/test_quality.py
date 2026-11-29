@@ -335,6 +335,13 @@ assert v.blamed == {gate.UNNAMED_FAILURE}, \
     "an unhandled error on every run with the change and none without it is the change's"
 v = gate.judge_tests([tr(False), tr(False)], tr(False))
 assert not v.refuses and v.excused == {gate.UNNAMED_FAILURE}
+assert not v.already_broken, "an unnamed failure at both ends hides what broke"
+v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
+assert v.already_broken and not v.refuses, "a test failing identically at the base is not this change's"
+v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > renamed"}))
+assert not v.already_broken, "a same-file failure under another name stays inconclusive"
+v = gate.judge_tests([tr(False, {"t > a", "t > f"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
+assert not v.already_broken, "a flaky failure keeps the verdict inconclusive"
 assert not gate.judge_tests([tr(False, {"t > a"})], None).refuses, \
     "with nothing to compare against there is no verdict"
 assert "pass without it" in gate.judge_tests([tr(False, {"t"}), tr(False, {"t"})], tr(True, (), {"t"})).describe()
@@ -361,6 +368,8 @@ for command in ("gh stack submit", "gh pr create --draft", "git status && gh pr 
 assert policy.check_tool("Bash", {"command": "gh stack view"}).allow, \
     "the desloppify source still drives gh stack itself"
 assert policy.check_tool("Bash", {"command": "git commit -m x"}, runner_publishes=True).allow
+assert not policy.check_tool("Bash", {"command": "yarn vitest", "run_in_background": True},
+                         runner_publishes=True).allow, "background commands stall the run"
 assert policy.check_tool("Bash", {"command": "fallow dead-code --trace src/a.ts:x"},
                          runner_publishes=True).allow
 assert policy.check_tool("Bash", {"command": "rg ghost src"}, runner_publishes=True).allow, \

@@ -300,6 +300,9 @@ def _verify(repo: Path, project: str, changed: list[str], base: str,
     verdict = gate.judge_tests([first, again], base_run)
     if verdict.refuses:
         return [verdict.describe()], checks, None
+    if verdict.already_broken:
+        checks.append(verdict.describe_already_broken())
+        return [], checks, None
     return [], checks, f"{verdict.describe()}; logs in {raw_dir}"
 
 
