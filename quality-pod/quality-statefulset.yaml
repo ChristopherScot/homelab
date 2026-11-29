@@ -137,6 +137,12 @@ spec:
               value: "600000"
             - name: YARN_HTTP_RETRY
               value: "5"
+            - name: YARN_NPM_REGISTRY_SERVER
+              value: http://verdaccio.verdaccio.svc.cluster.local:4873
+            - name: YARN_UNSAFE_HTTP_WHITELIST
+              value: verdaccio.verdaccio.svc.cluster.local
+            - name: NPM_CONFIG_REGISTRY
+              value: http://verdaccio.verdaccio.svc.cluster.local:4873/
             - name: DESLOP_GIT_TOKEN_FILE
               value: /run/secrets/git/token
             - name: GIT_AUTHOR_NAME
