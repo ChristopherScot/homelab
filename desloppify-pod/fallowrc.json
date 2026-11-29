@@ -1,3 +1,5 @@
 {
-  "ignorePatterns": ["migrations/**", "thirdparty/**", "hasura/**"]
+  "ignorePatterns": ["migrations/**", "thirdparty/**", "hasura/**"],
+  "entry": ["src/server/utils/base-logger.ts", "src/client/utils/base-logger.ts"],
+  "ignoreDependencies": ["@@proxy-internal-logger", "@@proxy-internal-node-only"]
 }
