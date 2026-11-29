@@ -449,10 +449,8 @@ EOF
   # Deleted first so this JSON is the whole role: an OIDC role write
   # merges into the existing one, so a field removed here would
   # otherwise stay set in Vault. Unlike `admin` above, this role can be
-  # deleted safely: whoever runs this script does not depend on it, so a
-  # write that fails after the delete locks nobody out, and an approval
-  # landing in the moment between the two fails cleanly and can be
-  # retried.
+  # deleted: no login that runs this script goes through it, so a write
+  # that fails after the delete locks nobody out.
   vault delete auth/oidc/role/approvald >/dev/null
   cat <<'JSON' | vault write auth/oidc/role/approvald -
 {
@@ -474,9 +472,8 @@ EOF
 }
 JSON
 else
-  # Everything in this block needs the OIDC client secret to configure
-  # the mount. Without this, a failed read skipped it silently, and the
-  # missing approvald role surfaced only later, when an approval failed.
+  # The block above is skipped when the client secret cannot be read.
+  # Say so, and name what was not written.
   echo "WARNING: could not read kv/authelia/keys oidc_vault_client_secret;" \
        "the OIDC config, the approvald policy, and the admin and approvald" \
        "roles were NOT written" >&2
