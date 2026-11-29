@@ -8,6 +8,8 @@ the diff must be code rather than commentary.
 
 from __future__ import annotations
 
+import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -29,15 +31,15 @@ def describe_rules(project: str) -> list[str]:
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     return [
         "every targeted finding is gone when the detectors re-run",
-        "no new import cycle appears anywhere",
-        "a duplication or complexity finding is removed, not moved somewhere else",
+        "no import it adds closes a new import cycle",
+        "a duplication or complexity finding is removed, not moved into any file the change touches",
         f"no suppression comments are added ({markers})",
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
         f"nothing outside `{project}` changes",
         "lint passes, run one step at a time: "
         + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
-        + ", and tests related to the changed files pass",
+        + ", and no test related to the changed files fails because of the change",
     ]
 
 
@@ -96,9 +98,44 @@ def check_diff(diff: str, allowed_prefixes: tuple[str, ...]) -> list[str]:
     return problems
 
 
-def check_resolution(task: Task, before: list[Finding],
-                     after: list[Finding]) -> list[str]:
+def _touches(finding: Finding, changed: set[str]) -> bool:
+    return finding.path in changed or any(f in changed for f in finding.files)
+
+
+IMPORT_LINE = re.compile(r"\bimport\b|\bfrom\b|\brequire\(")
+
+
+def _module_stem(path: str) -> str:
+    name = posixpath.basename(path).split(".")[0]
+    return posixpath.basename(posixpath.dirname(path)) if name == "index" else name
+
+
+def added_imports(diff: DiffStats) -> dict[str, list[str]]:
+    imports: dict[str, list[str]] = {}
+    for path, text in diff.added:
+        if IMPORT_LINE.search(text):
+            imports.setdefault(path, []).append(text)
+    return imports
+
+
+def _adds_cycle_edge(cycle: Finding, imports: dict[str, list[str]]) -> bool:
+    members = list(cycle.files) or [cycle.path]
+    for source in members:
+        lines = imports.get(source, [])
+        for target in members:
+            if target != source and any(
+                    re.search(rf"[/'\"]{re.escape(_module_stem(target))}['\"/.]", line)
+                    for line in lines):
+                return True
+    return False
+
+
+def check_resolution(task: Task, before: list[Finding], after: list[Finding],
+                     diff: DiffStats) -> list[str]:
+    """A cycle is the change's only if the diff adds an import along it; other findings only in changed files."""
     problems: list[str] = []
+    changed = set(diff.files)
+    imports = added_imports(diff)
     after_ids = {f.id for f in after}
     before_ids = {f.id for f in before}
 
@@ -109,15 +146,104 @@ def check_resolution(task: Task, before: list[Finding],
                         f"{remaining[0].message}")
 
     new = [f for f in after if f.id not in before_ids]
-    new_cycles = [f for f in new if f.category == IMPORT_CYCLES]
+    new_cycles = [f for f in new if f.category == IMPORT_CYCLES and _adds_cycle_edge(f, imports)]
     if new_cycles:
-        problems.append(f"introduces {len(new_cycles)} import cycle(s), "
-                        f"e.g. through {new_cycles[0].path}")
+        problems.append(f"introduces {len(new_cycles)} import cycle(s) through an import it "
+                        f"adds, e.g. through {new_cycles[0].path}")
 
     if task.category in (COMPLEXITY, DUPLICATION):
-        same = [f for f in new if f.category == task.category]
+        same = [f for f in new if f.category == task.category and _touches(f, changed)]
         if same:
             problems.append(f"moves the problem rather than fixing it: "
                             f"{len(same)} new {task.category} finding(s), "
                             f"e.g. {same[0].path}: {same[0].message}")
     return problems
+
+
+UNNAMED_FAILURE = "(vitest failed without naming a test)"
+
+
+def _relative_to(path: str, root: str) -> str:
+    if not root:
+        return path
+    real, base = os.path.realpath(path), os.path.realpath(root)
+    return os.path.relpath(real, base) if real.startswith(base + os.sep) else path
+
+
+@dataclass(frozen=True)
+class TestRun:
+    ok: bool
+    failed: frozenset[str]
+    passed: frozenset[str]
+
+    @property
+    def failures(self) -> frozenset[str]:
+        if not self.ok and not self.failed:
+            return frozenset({UNNAMED_FAILURE})
+        return self.failed
+
+    @classmethod
+    def from_report(cls, exit_ok: bool, report: dict | None, root: str = "") -> "TestRun":
+        if report is None:
+            return cls(ok=False, failed=frozenset(), passed=frozenset())
+        failed, passed = set(), set()
+        for suite in report.get("testResults", []) or []:
+            name = _relative_to(suite.get("name", ""), root)
+            assertions = suite.get("assertionResults", []) or []
+            for a in assertions:
+                key = f"{name} > {a.get('fullName') or a.get('title')}"
+                if a.get("status") == "failed":
+                    failed.add(key)
+                elif a.get("status") == "passed":
+                    passed.add(key)
+            if suite.get("status") == "failed" and not any(
+                    a.get("status") == "failed" for a in assertions):
+                failed.add(f"{name} > (suite failed to run)")
+        return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
+
+
+@dataclass(frozen=True)
+class TestVerdict:
+    blamed: frozenset[str]
+    excused: frozenset[str]
+    unknown: frozenset[str]
+
+    @property
+    def refuses(self) -> bool:
+        return bool(self.blamed)
+
+    def describe(self) -> str:
+        if self.blamed:
+            return (f"{len(self.blamed)} related test(s) fail with the change on every run and "
+                    f"pass without it, e.g. {sorted(self.blamed)[0]}")
+        parts = []
+        if self.excused:
+            parts.append(f"{len(self.excused)} also fail without the change")
+        if self.unknown:
+            parts.append(f"{len(self.unknown)} could not be confirmed either way "
+                         f"(flaky, or not runnable without the change)")
+        return "related tests fail, but not provably because of the change: " + "; ".join(parts)
+
+
+def failing_test_files(failures: frozenset[str]) -> list[str]:
+    return sorted({f.split(" > ", 1)[0] for f in failures if f != UNNAMED_FAILURE})
+
+
+def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> TestVerdict:
+    """Blame a test only if it failed on every run with the change and passed in the base run."""
+    consistent = frozenset.intersection(*(r.failures for r in with_change)) if with_change else frozenset()
+    flaky = frozenset.union(*(r.failures for r in with_change)) - consistent if with_change else frozenset()
+    if without_change is None:
+        return TestVerdict(blamed=frozenset(), excused=frozenset(), unknown=consistent | flaky)
+    blamed, excused, unknown = set(), set(), set(flaky)
+    for test in consistent:
+        if test == UNNAMED_FAILURE:
+            (blamed if without_change.ok else excused).add(test)
+        elif test in without_change.passed:
+            blamed.add(test)
+        elif test in without_change.failures or any(
+                f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
+            excused.add(test)
+        else:
+            unknown.add(test)
+    return TestVerdict(blamed=frozenset(blamed), excused=frozenset(excused), unknown=frozenset(unknown))

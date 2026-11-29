@@ -50,8 +50,12 @@ quality_reset_resumed "$stack" >/dev/null || { echo "FAIL: reset returned non-ze
 
 outcome=$(jq -r '.history[-1].outcome' "$QUALITY_LEDGER" 2>/dev/null)
 [ "$outcome" = interrupted ] || { echo "FAIL: the lost night was recorded as [$outcome], not interrupted"; fail=1; }
-[ "$(jq -r '.findings | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
+[ "$(jq -r '[.findings[] | select(.status == "failed" or (.attempts // 0) > 0)] | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
   || { echo "FAIL: an interrupted night charged its findings an attempt"; fail=1; }
+[ "$(jq -r '.findings | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
+  || { echo "FAIL: a killed run counted toward parking its findings; only an inconclusive gate may"; fail=1; }
+[ "$(jq -r '.history[-1].outcome' "$QUALITY_LEDGER" 2>/dev/null)" = interrupted ] \
+  || { echo "FAIL: the killed night must still be in the history, so the category rotates"; fail=1; }
 
 git -C "$dir" checkout -q -B quality/webapp-3 origin/quality-eval
 echo ungated > "$dir/f"; git -C "$dir" commit -qam "only branch, killed before its gate"
