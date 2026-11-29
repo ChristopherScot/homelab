@@ -24,6 +24,7 @@ uplinks:
     max_fails: 5
     fail_timeout: 2m
     cache: true
+    maxage: 48h
 
 packages:
   "**":
