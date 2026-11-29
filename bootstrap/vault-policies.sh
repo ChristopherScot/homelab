@@ -410,6 +410,72 @@ if [ -n "$OIDC_CLIENT_SECRET" ]; then
   "ttl": "1h"
 }
 JSON
+
+  # approvald: a person approving one Vault request by logging in. The
+  # approvald service (ChristopherScot/approvald) holds no Vault
+  # credential; it sends the login here and acts with the token that
+  # comes back, for the single read or mint that was registered, then
+  # revokes it.
+  #
+  # The policy is the guarantee, not approvald's code:
+  #   - every kv/data request response-wrapped (max_wrapping_ttl) - reads
+  #     and creates alike, so approvald wraps its mint writes too. A read
+  #     never passes through approvald's memory, logs or pages in the
+  #     clear. Not a defence against a compromised approvald, which holds
+  #     the wrapping token. 5m matches approvald's readWrapTTL; a longer
+  #     request is refused, and an unwrapped write is refused as well.
+  #   - create without update, so a mint can never overwrite: KV v2
+  #     requires update to write a key that already exists.
+  #   - revoke-self granted explicitly, because the role drops the
+  #     default policy that normally provides it.
+  # Two uses (the operation, then the revoke) and two minutes, so a
+  # token whose revoke failed dies regardless.
+  #
+  # Identity policies are added to every login whatever this role says,
+  # and this role resolves to the same entity as `admin`. Do not attach
+  # policies to that entity or its groups: approvald checks each login
+  # token carries exactly `approvald` and refuses one that carries more,
+  # so doing so would stop every approval rather than widen it.
+  vault policy write approvald - <<'EOF'
+path "kv/data/*" {
+  capabilities     = ["read", "create"]
+  max_wrapping_ttl = "5m"
+}
+path "auth/token/revoke-self" {
+  capabilities = ["update"]
+}
+EOF
+
+  # Deleted first so this JSON is the whole role: an OIDC role write
+  # merges into the existing one, so a field removed here would
+  # otherwise stay set in Vault. Safe for this role - nobody logs in
+  # through it interactively - unlike `admin` above.
+  vault delete auth/oidc/role/approvald >/dev/null
+  cat <<'JSON' | vault write auth/oidc/role/approvald -
+{
+  "role_type": "oidc",
+  "user_claim": "preferred_username",
+  "groups_claim": "groups",
+  "oidc_scopes": ["profile", "groups", "email"],
+  "bound_audiences": ["vault"],
+  "bound_claims_type": "string",
+  "bound_claims": {"preferred_username": "chris"},
+  "allowed_redirect_uris": [
+    "https://approve.chrisscotmartin.com/vault/callback"
+  ],
+  "token_policies": ["approvald"],
+  "token_no_default_policy": true,
+  "token_ttl": "2m",
+  "token_explicit_max_ttl": "2m",
+  "token_num_uses": 2
+}
+JSON
+else
+  # The roles above need the OIDC client secret to configure the mount.
+  # Without this, a failed read skips them silently and approvald's
+  # approvals fail later with an opaque 400 from Vault.
+  echo "WARNING: could not read kv/authelia/keys oidc_vault_client_secret;" \
+       "OIDC config and the admin and approvald roles were NOT written" >&2
 fi
 
 # Separate entrypoint also permits reconciling just this role during rollout.
