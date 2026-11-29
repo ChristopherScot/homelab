@@ -87,8 +87,8 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: claude-task:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=claude-task
+          cache-to: type=gha,scope=claude-task,mode=max
 
       # No network, read-only root, empty home and workspace: the worker,
       # its entrypoints and every tool it or the agent may call must be

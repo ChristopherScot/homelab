@@ -14,9 +14,8 @@ metadata:
     argocd-image-updater.argoproj.io/claude-task.update-strategy: digest
     # A stable name= key avoids duplicate tag/digest override entries.
     argocd-image-updater.argoproj.io/claude-task.kustomize.image-name: ghcr.io/christopherscot/claude-task
-    # The StatefulSet is held at 0 replicas until the dispatcher targets
-    # it; without force-update the updater ignores an image with no
-    # running pod.
+    # Track the digest even before the cache pod has started. The task
+    # worker StatefulSet stays at zero during this stage of the rollout.
     argocd-image-updater.argoproj.io/claude-task.force-update: "true"
     # Private image; the pull secret lives in claude-pods and
     # claude-pods/rbac.yaml grants the updater get on it.
