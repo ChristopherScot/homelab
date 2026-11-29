@@ -237,6 +237,10 @@ data:
               - https://vault.home.chrisscotmartin.com/ui/vault/auth/oidc/oidc/callback
               - https://vault.home.chrisscotmartin.com/oidc/callback
               - http://localhost:8250/oidc/callback
+              # approvald's Vault approvals. Vault's `approvald` OIDC role
+              # lists the same URL; Authelia must allow it too, or the
+              # login fails at Authelia with an invalid redirect.
+              - https://approve.chrisscotmartin.com/vault/callback
             scopes:
               - openid
               - profile
