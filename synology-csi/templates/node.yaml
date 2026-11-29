@@ -99,7 +99,14 @@ spec:
             - name: registration-dir
               mountPath: /registration
         - name: csi-plugin
+          {{- if $.Values.node.waitForDsm.enabled }}
+          {{- include "synology-csi.pluginStartup" $ | nindent 10 }}
+          {{- end }}
           args:
+            {{- if $.Values.node.waitForDsm.enabled }}
+            - synology-csi-startup
+            - /synology-csi-driver
+            {{- end }}
             - --client-info=/etc/synology/client-info.yml
             - --endpoint=$(CSI_ENDPOINT)
             - --log-level=info
