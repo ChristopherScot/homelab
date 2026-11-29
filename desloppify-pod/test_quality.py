@@ -247,22 +247,69 @@ assert few == [], "a small diff with one comment is not judged by ratio"
 
 # --- gate: resolution ----------------------------------------------------
 
+touched = ["projects/webapp/src/a/x.ts"]
 cycle = finding("cyc", category=IMPORT_CYCLES)
 task = Task(category=COMPLEXITY, findings=[finding("cx1", category=COMPLEXITY)])
 before = [finding("cx1", category=COMPLEXITY), cycle]
 
-assert gate.check_resolution(task, before, [cycle]) == []
-still = gate.check_resolution(task, before, before)
+assert gate.check_resolution(task, before, [cycle], touched) == []
+still = gate.check_resolution(task, before, before, touched)
 assert len(still) == 1 and "still reported" in still[0]
-moved = gate.check_resolution(task, before, [cycle, finding("cx2", category=COMPLEXITY)])
+moved = gate.check_resolution(task, before, [cycle, finding("cx2", category=COMPLEXITY)], touched)
 assert any("moves the problem" in p for p in moved), \
     "splitting one complex function into another complex function is not a fix"
-new_cycle = gate.check_resolution(task, before, [cycle, finding("cyc2", category=IMPORT_CYCLES)])
+new_cycle = gate.check_resolution(task, before, [cycle, finding("cyc2", category=IMPORT_CYCLES)],
+                                  touched)
 assert any("import cycle" in p for p in new_cycle)
 
 dead = Task(category=DEAD_EXPORTS, findings=[finding("e1")])
-cascade = gate.check_resolution(dead, [finding("e1")], [finding("e9")])
+cascade = gate.check_resolution(dead, [finding("e1")], [finding("e9")], touched)
 assert cascade == [], "removing dead code can expose more dead code; that is progress"
+
+# The 2026-11-29 refusal: the agent broke ContentFlagQ <-> UserQ by touching
+# ContentFlagQ.ts, UserQ.ts and an Admin constants file. fallow then listed
+# FeedbackQ <-> SessionRegistrationQ, which had existed all along (each file
+# imported the other at the base) but had not been among the cycles it named.
+q = "projects/webapp/src/queries/"
+broken = finding("cyc-flag", category=IMPORT_CYCLES, path=q + "ContentFlagQ.ts",
+                 files=(q + "ContentFlagQ.ts", q + "UserQ.ts"))
+surfaced = finding("cyc-feedback", category=IMPORT_CYCLES, path=q + "FeedbackQ.ts",
+                   files=(q + "FeedbackQ.ts", q + "SessionRegistrationQ.ts"))
+fix = Task(category=IMPORT_CYCLES, findings=[broken])
+changed = [q + "ContentFlagQ.ts", q + "UserQ.ts",
+           "projects/webapp/src/components/Admin/internal/constants.ts"]
+assert gate.check_resolution(fix, [broken], [surfaced], changed) == [], \
+    "a cycle through files the change never touched cannot have been introduced by it"
+real = finding("cyc-new", category=IMPORT_CYCLES, path=q + "UserQ.ts",
+               files=(q + "UserQ.ts", q + "FeedbackQ.ts"))
+assert any("import cycle" in p for p in gate.check_resolution(fix, [broken], [real], changed)), \
+    "a cycle through a changed file is still the change's"
+elsewhere = finding("cx9", category=COMPLEXITY, path="projects/webapp/src/elsewhere.ts")
+assert gate.check_resolution(task, before, [cycle, elsewhere], touched) == [], \
+    "a complexity finding in an untouched file was not moved there by this change"
+
+# --- gate: which test failures are the change's ----------------------------
+
+report = {"testResults": [
+    {"name": "/w/src/a.test.ts", "status": "failed", "assertionResults": [
+        {"fullName": "a works", "status": "passed"},
+        {"fullName": "a waits", "status": "failed"}]},
+    {"name": "/w/src/b.test.ts", "status": "failed", "assertionResults": []},
+    {"name": "/w/src/c.test.ts", "status": "passed", "assertionResults": [
+        {"fullName": "c", "status": "passed"}]},
+]}
+assert gate.failed_tests(report) == {"/w/src/a.test.ts > a waits",
+                                     "/w/src/b.test.ts > (suite failed to run)"}, \
+    "a suite that fails to load is a failure too, or a syntax error would pass the gate"
+
+broke = {"t > broke"}
+flaky = {"t > flaky"}
+env = {"t > waitFor timeout"}
+assert gate.blame_test_failures([broke | flaky | env, broke | env], env) == broke, \
+    "only tests that fail on both runs with the change, and pass without it, are its fault"
+assert gate.blame_test_failures([env, env], env) == set(), \
+    "tests that fail without the change are the environment's, not the change's"
+assert gate.blame_test_failures([], set()) == set()
 
 print("test_quality: findings, ledger, planner and gate pinned")
 
@@ -311,3 +358,53 @@ for command in ("yarn lint:typecheck", "yarn lint:oxlint", "yarn lint:biome"):
 assert policy.check_tool("Bash", {"command": "yarn lint"}).allow, \
     "the desloppify source is left as it was"
 print("test_quality: parallel lint refused in quality mode")
+
+# --- gate: the base comparison really runs on the base, and comes back ------
+
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import quality  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    repo, fake_bin = tmp / "repo", tmp / "bin"
+    (repo / "projects/webapp/src").mkdir(parents=True)
+    fake_bin.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "quality/webapp-test")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    src = repo / "projects/webapp/src/a.ts"
+    src.write_text("export const a = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    src.write_text("export const a = 1 // BROKEN\n")
+    git("commit", "-qam", "change")
+    (fake_bin / "yarn").write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+out = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--outputFile.json="))
+broken = "BROKEN" in Path("src/a.ts").read_text()
+tests = [{"fullName": "env flake", "status": "failed"},
+         {"fullName": "a works", "status": "failed" if broken else "passed"}]
+Path(out).write_text(json.dumps({"testResults": [{"name": "a.test.ts", "status": "failed",
+                                                  "assertionResults": tests}]}))
+sys.exit(1)
+""")
+    (fake_bin / "yarn").chmod(0o755)
+    os.environ["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
+    changed = ["projects/webapp/src/a.ts"]
+    without = quality._failures_without_change(repo, "projects/webapp", changed, base,
+                                               tmp / "base.log")
+    assert without == {"a.test.ts > env flake"}, without
+    assert git("symbolic-ref", "--short", "HEAD") == "quality/webapp-test", \
+        "the clone must be back on the work branch after testing the base"
+    assert "BROKEN" in src.read_text(), "and the change must be back in the tree"
+    _, with_change = quality._run_related_tests(repo, "projects/webapp", ["src/a.ts"],
+                                                tmp / "change.log")
+    assert gate.blame_test_failures([with_change, with_change], without) == \
+        {"a.test.ts > a works"}, "the environmental failure is excused; the real one is not"
+
+print("test_quality: base comparison runs on the base and restores the branch")

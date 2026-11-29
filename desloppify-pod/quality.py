@@ -195,7 +195,46 @@ def cmd_plan(args) -> int:
     return 0
 
 
-def _verify(repo: Path, project: str, changed: list[str]) -> tuple[list[str], list[str]]:
+def _related_sources(repo: Path, project: str, changed: list[str]) -> list[str]:
+    return [p[len(project) + 1:] for p in changed
+            if p.startswith(project + "/") and (repo / p).exists()
+            and p.endswith((".ts", ".tsx", ".js", ".jsx"))]
+
+
+def _run_related_tests(repo: Path, project: str, sources: list[str],
+                       log: Path) -> tuple[subprocess.CompletedProcess, set[str] | None]:
+    report = log.with_suffix(".json")
+    report.unlink(missing_ok=True)
+    proc = _run(["yarn", "vitest", "related", "--run", "--passWithNoTests",
+                 "--reporter=default", "--reporter=json", f"--outputFile.json={report}",
+                 *sources], cwd=repo / project, timeout=3600)
+    log.write_text(proc.stdout + proc.stderr)
+    data = _json_or_none(report.read_text()) if report.exists() else None
+    return proc, (gate.failed_tests(data) if data is not None else None)
+
+
+def _failures_without_change(repo: Path, project: str, changed: list[str],
+                             base: str, log: Path) -> set[str]:
+    branch = _run(["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=repo).stdout.strip()
+    if not branch:
+        raise InfraError("cannot compare tests against the base: HEAD is detached")
+    if _run(["git", "checkout", "-q", "--detach", base], cwd=repo).returncode != 0:
+        raise InfraError(f"cannot check out the base {base} to compare tests")
+    try:
+        sources = _related_sources(repo, project, changed)
+        if not sources:
+            return set()
+        _, failed = _run_related_tests(repo, project, sources, log)
+        if failed is None:
+            raise InfraError(f"vitest produced no report on the base; see {log}")
+        return failed
+    finally:
+        if _run(["git", "checkout", "-q", branch], cwd=repo).returncode != 0:
+            raise InfraError(f"could not return to {branch} after the base test run")
+
+
+def _verify(repo: Path, project: str, changed: list[str], base: str,
+            raw_dir: Path) -> tuple[list[str], list[str]]:
     """Returns (problems with the change, checks that ran). Raises InfraError."""
     checks: list[str] = []
     for step in LINT_STEPS:
@@ -204,21 +243,32 @@ def _verify(repo: Path, project: str, changed: list[str]) -> tuple[list[str], li
             return [f"yarn {step} fails: {_tail(lint)}"], checks
     checks.append("lint passes (" + ", ".join(f"`yarn {s}`" for s in LINT_STEPS) + ")")
 
-    sources = [p[len(project) + 1:] for p in changed
-               if p.startswith(project + "/") and (repo / p).exists()
-               and p.endswith((".ts", ".tsx", ".js", ".jsx"))]
+    sources = _related_sources(repo, project, changed)
     if not sources:
         checks.append("tests not run: no remaining TS/JS file changed")
         return [], checks
     migrate = _run(["yarn", "test:db:migrate"], cwd=repo / project, timeout=1200)
     if migrate.returncode != 0:
         raise InfraError(f"test database migration failed: {_tail(migrate, 4)}")
-    tests = _run(["yarn", "vitest", "related", "--run", "--passWithNoTests", *sources],
-                 cwd=repo / project, timeout=3600)
-    if tests.returncode != 0:
-        return [f"related tests fail: {_tail(tests)}"], checks
-    checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")
-    return [], checks
+
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    first, failed_first = _run_related_tests(repo, project, sources, raw_dir / "tests-change.log")
+    if first.returncode == 0:
+        checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")
+        return [], checks
+    if failed_first is None:
+        return [f"related tests fail and vitest wrote no report: {_tail(first)}"], checks
+
+    _, failed_again = _run_related_tests(repo, project, sources, raw_dir / "tests-change-rerun.log")
+    without = _failures_without_change(repo, project, changed, base, raw_dir / "tests-base.log")
+    blamed = gate.blame_test_failures([failed_first, failed_again or set()], without)
+    if blamed:
+        example = sorted(blamed)[0]
+        return [f"{len(blamed)} related test(s) fail with the change on both runs and pass "
+                f"without it, e.g. {example}"], checks
+    raise InfraError(f"related tests fail, but none because of the change: "
+                     f"{len(failed_first & without)} also fail without it, the rest only "
+                     f"on one run; logs in {raw_dir}")
 
 
 def cmd_gate(args) -> int:
@@ -236,11 +286,13 @@ def cmd_gate(args) -> int:
                       "comment share within limit")
         try:
             after, _ = run_detectors(repo, args.project, Path(args.raw_dir))
-            problems += gate.check_resolution(task, before, after)
+            changed = gate.parse_diff(diff).files
+            problems += gate.check_resolution(task, before, after, changed)
             if not problems:
                 checks.append("detectors re-run: every targeted finding is gone, "
                               "no new import cycle")
-                more, ran = _verify(repo, args.project, gate.parse_diff(diff).files)
+                more, ran = _verify(repo, args.project, changed, args.base,
+                                    Path(args.raw_dir))
                 problems += more
                 checks += ran
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:

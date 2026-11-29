@@ -34,10 +34,15 @@ The runner, not the agent, decides what is worth fixing:
 4. **Fix.** The agent gets only that task and may not use `gh`. Its prompt
    lists the gate's rules, rendered from `gate.describe_rules`.
 5. **Gate** (`quality.py gate`). The detectors run again. The commit is
-   refused if a targeted finding remains, a new import cycle appears, a
-   complexity or duplication finding just moved, a suppression comment was
-   added, comments exceed a quarter of the added lines, anything outside
-   `projects/webapp` changed, or `yarn lint` or the related tests fail.
+   refused if a targeted finding remains, a new import cycle or a moved
+   complexity or duplication finding runs through a file the change touched
+   (fallow names only some of the cycles in a tangle, so a fix can surface an
+   old one elsewhere), a suppression comment was added, comments exceed a
+   quarter of the added lines, anything outside `projects/webapp` changed,
+   lint fails, or a related test fails because of the change. A failing test
+   is run again, and on the base; only tests that fail both times with the
+   change and pass without it count against it. Otherwise the night is
+   recorded as interrupted, with the full vitest logs in its directory.
 6. **Publish.** Only a passing commit is submitted, by the runner. The claim
    is written to the ledger first, keyed by branch, and reconciled against
    GitHub by branch name on every run, so a kill between submitting and

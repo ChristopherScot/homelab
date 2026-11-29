@@ -29,15 +29,15 @@ def describe_rules(project: str) -> list[str]:
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     return [
         "every targeted finding is gone when the detectors re-run",
-        "no new import cycle appears anywhere",
-        "a duplication or complexity finding is removed, not moved somewhere else",
+        "no new import cycle runs through a file it changes",
+        "a duplication or complexity finding is removed, not moved into another changed file",
         f"no suppression comments are added ({markers})",
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
         f"nothing outside `{project}` changes",
         "lint passes, run one step at a time: "
         + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
-        + ", and tests related to the changed files pass",
+        + ", and no test related to the changed files fails because of the change",
     ]
 
 
@@ -96,9 +96,15 @@ def check_diff(diff: str, allowed_prefixes: tuple[str, ...]) -> list[str]:
     return problems
 
 
-def check_resolution(task: Task, before: list[Finding],
-                     after: list[Finding]) -> list[str]:
+def _touches(finding: Finding, changed: set[str]) -> bool:
+    return finding.path in changed or any(f in changed for f in finding.files)
+
+
+def check_resolution(task: Task, before: list[Finding], after: list[Finding],
+                     changed_files: list[str]) -> list[str]:
+    """A finding only counts as introduced if it runs through a file the change touched."""
     problems: list[str] = []
+    changed = set(changed_files)
     after_ids = {f.id for f in after}
     before_ids = {f.id for f in before}
 
@@ -108,7 +114,7 @@ def check_resolution(task: Task, before: list[Finding],
                         f"findings are still reported, e.g. {remaining[0].path}: "
                         f"{remaining[0].message}")
 
-    new = [f for f in after if f.id not in before_ids]
+    new = [f for f in after if f.id not in before_ids and _touches(f, changed)]
     new_cycles = [f for f in new if f.category == IMPORT_CYCLES]
     if new_cycles:
         problems.append(f"introduces {len(new_cycles)} import cycle(s), "
@@ -121,3 +127,25 @@ def check_resolution(task: Task, before: list[Finding],
                             f"{len(same)} new {task.category} finding(s), "
                             f"e.g. {same[0].path}: {same[0].message}")
     return problems
+
+
+def failed_tests(report: dict) -> set[str]:
+    """Failing tests from a vitest JSON report, as 'file > test name'."""
+    failed = set()
+    for suite in report.get("testResults", []) or []:
+        name = suite.get("name", "")
+        assertions = suite.get("assertionResults", []) or []
+        bad = [a for a in assertions if a.get("status") == "failed"]
+        for a in bad:
+            failed.add(f"{name} > {a.get('fullName') or a.get('title')}")
+        if suite.get("status") == "failed" and not bad:
+            failed.add(f"{name} > (suite failed to run)")
+    return failed
+
+
+def blame_test_failures(with_change: list[set[str]], without_change: set[str]) -> set[str]:
+    """Tests that fail every time with the change and pass without it."""
+    if not with_change:
+        return set()
+    consistent = set.intersection(*with_change)
+    return consistent - without_change
