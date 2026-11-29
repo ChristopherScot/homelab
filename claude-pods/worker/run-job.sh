@@ -15,6 +15,13 @@
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ns=claude-pods
+render=false
+if [[ ${1:-} == --render ]]; then
+  [[ $# -eq 6 ]] || { echo "usage: $0 --render <digest-pinned image> <stage> <task> <owner/repo> <command>" >&2; exit 2; }
+  render=true
+  image=$2
+  shift 2
+fi
 
 usage() {
   echo "usage: $0 <author|test|merge> <task> <owner/repo> <command>" >&2
@@ -38,14 +45,17 @@ case "$stage" in author|test|merge) ;; *) usage ;; esac
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.[Gg][Ii][Tt]$ ]] || usage
 
-image=$(kubectl get statefulset claude-task -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
+if ! "$render"; then
+  image=$(kubectl get statefulset claude-task -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
+fi
 case "$image" in
   *@sha256:*) ;;
   *) echo "claude-task image is '$image', not digest-pinned; refusing to launch an attempt on a mutable tag" >&2; exit 1 ;;
 esac
 
 name="kaneo-$stage-$(tr '[:upper:]' '[:lower:]' <<<"$command")"
-NAME="$name" STAGE="$stage" TASK="$task" REPO="$repo" COMMAND="$command" IMAGE="$image" yq '
+render_job() {
+  NAME="$name" STAGE="$stage" TASK="$task" REPO="$repo" COMMAND="$command" IMAGE="$image" yq '
   .metadata.name = strenv(NAME) |
   .metadata.annotations["kaneo/repo"] = strenv(REPO) |
   (.metadata.labels, .spec.template.metadata.labels) |= . + {
@@ -53,5 +63,11 @@ NAME="$name" STAGE="$stage" TASK="$task" REPO="$repo" COMMAND="$command" IMAGE="
   } |
   .spec.template.spec.containers[0].image = strenv(IMAGE) |
   .spec.template.spec.containers[0].args = [strenv(STAGE), strenv(TASK), strenv(REPO), strenv(COMMAND)]
-' "$here/job.yaml" | kubectl create -f -
+' "$here/job.yaml"
+}
+if "$render"; then
+  render_job
+  exit
+fi
+render_job | kubectl create -f -
 echo "job/$name in $ns runs $stage for $task ($repo, command $command) on $image"
