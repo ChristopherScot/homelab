@@ -263,16 +263,19 @@ class APIAndReportTests(unittest.TestCase):
         script = Path(__file__).with_name("nightly-desloppify.sh").read_text()
         start = script.index('if [ "$SOURCE" = desloppify ]; then\n  scorecard_baseline=')
         capture = script[start:script.index("\n\nrun_once()", start)]
-        epilogue = script[script.index('echo "run rc=$rc report=$report"'):]
+        dispatch_at = script.index('if [ "$SOURCE" = quality ]; then\n  quality_night\n')
+        dispatch = script[dispatch_at:script.index("fi\n", dispatch_at) + 3]
+        self.assertLess(dispatch_at, script.index('echo "run rc=$rc report=$report"'),
+                        "a quality night must leave before the scorecard epilogue")
         with tempfile.TemporaryDirectory() as tmp:
             env = {**os.environ, "SOURCE": "quality", "report": tmp + "/report.json",
                    "DESLOPPIFY_VENV": "/missing-scorecard-runtime", "rc": "0"}
             for status in (0, 7):
-                prefix = f'quality_publish() {{ echo QUALITY_PUBLISHED; return {status}; }};\n'
-                out = subprocess.run(["bash", "-uc", prefix + capture + "\n" + epilogue],
+                prefix = f'quality_night() {{ echo QUALITY_NIGHT; return {status}; }};\n'
+                out = subprocess.run(["bash", "-uc", prefix + capture + "\n" + dispatch],
                                      env=env, capture_output=True, text=True, timeout=10)
                 self.assertEqual(out.returncode, status, out.stdout + out.stderr)
-                self.assertIn("QUALITY_PUBLISHED", out.stdout)
+                self.assertIn("QUALITY_NIGHT", out.stdout)
                 self.assertNotIn("scorecard", out.stderr)
 
     def test_api_uses_json_stdin_and_only_treats_404_as_absence(self):

@@ -216,6 +216,7 @@ quality_night() {
     task_args=(--task "$QUALITY_TASK")
     echo "quality_task n=$((attempted + 1)) category=$QUALITY_CATEGORY agent_timeout_s=$QUALITY_AGENT_TIMEOUT agent_max_usd=$QUALITY_AGENT_MAX_COST"
     run_agent
+    echo "task run rc=${rc:-unknown} report=$report"
     quality_publish "$report" || return 1
     attempted=$((attempted + 1))
     if [ "$QUALITY_PUBLISHED" = 1 ]; then

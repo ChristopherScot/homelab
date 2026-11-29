@@ -432,7 +432,6 @@ run_agent() {
       echo "work account is rate limited and no personal token is mounted" >&2
     fi
   fi
-  echo "run rc=$rc report=$report"
 }
 
 task_args=()
@@ -441,6 +440,7 @@ if [ "$SOURCE" = quality ]; then
   exit $?
 fi
 run_agent
+echo "run rc=$rc report=$report"
 
 
 if ! "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/pr_scorecard.py" publish \
