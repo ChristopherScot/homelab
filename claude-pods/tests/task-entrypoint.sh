@@ -163,7 +163,8 @@ check "touches nothing on a usage error" 0 "$(wc -l < "$tmp/calls.log" | tr -d '
 #     failure is a warning, since one bad step must not take every repo
 #     the pod serves down with it. A directory where the trust file goes
 #     makes the write fail; a file where the skills directory goes makes
-#     the seed fail.
+#     the seed fail. The runs leave the home without a trust file or
+#     skills; a scenario added after this one starts from that.
 rm -rf "$tmp/home/.claude.json" "$tmp/worker.args"
 mkdir "$tmp/home/.claude.json"
 out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
@@ -192,7 +193,7 @@ out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
 mv "$tmp/skills.away" "$tmp/skills"
 check "a Job with no skills source exits before the worker" 1 "$rc"
 [ -f "$tmp/worker.args" ] && { echo "FAIL: the worker ran with no skills source"; fail=1; }
-printf '%s' "$out" | grep -q 'ERROR: no skills to seed' || { echo "FAIL: a missing skills source is not reported as an error"; fail=1; }
+printf '%s' "$out" | grep -q 'ERROR: could not seed skills' || { echo "FAIL: a missing skills source is not reported as an error"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "PASS: task entrypoint clones its ordinal's missing repos with the mounted token, trusts them, seeds skills and idles; given a command it trusts its repo and becomes the worker"
 exit "$fail"

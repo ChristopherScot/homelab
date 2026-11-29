@@ -30,11 +30,11 @@ case "$#" in
      # step that fails is reported and the pod still comes up.
      setup_failed() { echo "WARN: $1" >&2; }
      ;;
-  4) # A Job has nobody to read a warning. A stage that boots without
-     # its skills, or with a trust prompt waiting for an answer, would
-     # run or stall for hours before failing; ending the attempt here
-     # fails the Job in seconds, with the reason in its log, and the
-     # dispatcher's unclaimed timer reissues the command.
+  4) # A Job has nobody to read a warning. A stage without its skills
+     # would run to completion and report as if it had them; one with a
+     # trust prompt waiting for an answer would stall for hours. Ending
+     # the attempt here fails the Job in seconds, with the reason in its
+     # log, and the dispatcher's unclaimed timer reissues the command.
      setup_failed() { echo "ERROR: $1" >&2; exit 1; }
      ;;
   *) echo "usage: entrypoint [<author|test|merge> <task> <owner/repo> <command>]" >&2; exit 2 ;;
@@ -46,14 +46,12 @@ skills_src="${TASK_SKILLS_DIR:?set by task/Dockerfile}"
 
 # Skills are image-managed: image files overwrite the home's copy every
 # boot, whether that home is a PVC or the reference material a Job's init
-# container pulled. A file only the home has is left alone.
-if [ -d "$skills_src" ]; then
-  mkdir -p "$HOME/.claude/skills" \
-    && cp -rf "$skills_src/." "$HOME/.claude/skills/" \
-    || setup_failed "could not seed skills into $HOME/.claude/skills"
-else
-  setup_failed "no skills to seed at $skills_src"
-fi
+# container pulled. A file only the home has is left alone. A source
+# that is missing fails the copy like any other cause, with cp's own
+# line above the report.
+mkdir -p "$HOME/.claude/skills" \
+  && cp -rf "$skills_src/." "$HOME/.claude/skills/" \
+  || setup_failed "could not seed skills from $skills_src into $HOME/.claude/skills"
 
 dirs=()
 if [ "$#" -eq 4 ]; then

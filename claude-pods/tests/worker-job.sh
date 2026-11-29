@@ -122,13 +122,13 @@ loop='for d in [a-z ]+; do'
 seed_list=$(grep -oE "$loop" "$here/worker/seed-reference-job.yaml")
 [ -n "$seed_list" ] || { echo "FAIL: cannot read the directory list from seed-reference-job.yaml"; exit 1; }
 check "the init list matches what the seed Job uploads" "$seed_list" "$(grep -oE "$loop" "$tmp/fetch.sh")"
-all=${seed_list#for d in }; all=${all%; do}
-out=$(fetch "$all"); rc=$?
+needed=${seed_list#for d in }; needed=${needed%; do}
+out=$(fetch "$needed"); rc=$?
 check "a complete pull succeeds" 0 "$rc"
 check "syncs the reference bucket into the home" 1 \
   "$(grep -c "^aws s3 sync s3://claude-reference/ $tmp/ref/ " "$tmp/calls.log")"
-for missing in $all; do
-  dirs=$(printf '%s\n' $all | grep -vx "$missing" | tr '\n' ' ')
+for missing in $needed; do
+  dirs=$(printf '%s\n' $needed | grep -vx "$missing" | tr '\n' ' ')
   out=$(fetch "$dirs"); rc=$?
   check "a pull without $missing fails the pod" 1 "$rc"
   printf '%s' "$out" | grep -q "reference pull left no $missing" || { echo "FAIL: missing $missing is not named"; fail=1; }
@@ -136,7 +136,7 @@ for missing in $all; do
 done
 # A denied key fails the sync, and the pod with it, before any directory
 # check could blame the bucket's contents.
-out=$(FAKE_AWS_DENY=1 fetch "$all"); rc=$?
+out=$(FAKE_AWS_DENY=1 fetch "$needed"); rc=$?
 check "a denied sync fails the pod" 1 "$rc"
 printf '%s' "$out" | grep -q AccessDenied || { echo "FAIL: a denied sync does not show aws's error"; fail=1; }
 check "a denied sync is not blamed on the bucket" 0 \
