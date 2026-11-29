@@ -119,7 +119,7 @@ fetch() {
 # so the loops below cannot pass against an empty list if either script
 # is rewritten in a shape the pattern does not see.
 loop='for d in [a-z ]+; do'
-seed_list=$(grep -oE "$loop" "$here/worker/seed-reference-job.yaml")
+seed_list=$(grep -m1 -oE "$loop" "$here/worker/seed-reference-job.yaml")
 [ -n "$seed_list" ] || { echo "FAIL: cannot read the directory list from seed-reference-job.yaml"; exit 1; }
 check "the init list matches what the seed Job uploads" "$seed_list" "$(grep -oE "$loop" "$tmp/fetch.sh")"
 needed=${seed_list#for d in }; needed=${needed%; do}

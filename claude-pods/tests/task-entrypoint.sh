@@ -179,7 +179,7 @@ check "still idles after a failed trust write" 1 "$(grep -c '^sleep infinity$' "
 printf '%s' "$out" | grep -q 'WARN: could not write' || { echo "FAIL: the pool pod's failed trust write is not a warning"; fail=1; }
 
 # A Job whose skills cannot be seeded.
-rm -rf "$tmp/home/.claude.json" "$tmp/home/.claude/skills"
+rm -rf "$tmp/home/.claude.json" "$tmp/home/.claude/skills" "$tmp/worker.args"
 : > "$tmp/home/.claude/skills"
 out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
 check "a Job whose skills seed fails exits before the worker" 1 "$rc"
@@ -187,7 +187,7 @@ check "a Job whose skills seed fails exits before the worker" 1 "$rc"
 printf '%s' "$out" | grep -q 'ERROR: could not seed skills' || { echo "FAIL: the failed skills seed is not reported as an error"; fail=1; }
 
 # A Job on an image with no skills directory at all.
-rm -f "$tmp/home/.claude/skills"
+rm -f "$tmp/home/.claude/skills" "$tmp/worker.args"
 mv "$tmp/skills" "$tmp/skills.away"
 out=$(run kaneo-author-xyz author 'task id' owner/commanded cmd1); rc=$?
 mv "$tmp/skills.away" "$tmp/skills"
