@@ -124,7 +124,7 @@ spec:
                   key: oauth-token
                   optional: true
             - name: NODE_OPTIONS
-              value: "--max_old_space_size=6144"
+              value: "--max_old_space_size=6144 --dns-result-order=ipv4first --no-network-family-autoselection"
             - name: DESLOP_STATE_DIR
               value: /workspace/.quality-state
             - name: DESLOP_WORK_ROOT
