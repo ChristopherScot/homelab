@@ -52,6 +52,8 @@ outcome=$(jq -r '.history[-1].outcome' "$QUALITY_LEDGER" 2>/dev/null)
 [ "$outcome" = interrupted ] || { echo "FAIL: the lost night was recorded as [$outcome], not interrupted"; fail=1; }
 [ "$(jq -r '[.findings[] | select(.status == "failed" or (.attempts // 0) > 0)] | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
   || { echo "FAIL: an interrupted night charged its findings an attempt"; fail=1; }
+[ "$(jq -r '[.findings[] | select(has("tried_in"))] | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
+  || { echo "FAIL: recovering a killed run marked its findings as tried tonight"; fail=1; }
 [ "$(jq -r '.findings | length' "$QUALITY_LEDGER" 2>/dev/null)" = 0 ] \
   || { echo "FAIL: a killed run counted toward parking its findings; only an inconclusive gate may"; fail=1; }
 [ "$(jq -r '.history[-1].outcome' "$QUALITY_LEDGER" 2>/dev/null)" = interrupted ] \

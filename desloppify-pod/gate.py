@@ -161,6 +161,7 @@ def check_resolution(task: Task, before: list[Finding], after: list[Finding],
 
 
 UNNAMED_FAILURE = "(vitest failed without naming a test)"
+SUITE_FAILED = "(suite failed to run)"
 
 
 def _relative_to(path: str, root: str) -> str:
@@ -198,7 +199,7 @@ class TestRun:
                     passed.add(key)
             if suite.get("status") == "failed" and not any(
                     a.get("status") == "failed" for a in assertions):
-                failed.add(f"{name} > (suite failed to run)")
+                failed.add(f"{name} > {SUITE_FAILED}")
         return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
 
 
@@ -219,8 +220,8 @@ class TestVerdict:
                 and self.excused == self.preexisting)
 
     def describe_already_broken(self) -> str:
-        return (f"{len(self.excused)} related test(s) fail identically without the change "
-                f"(already broken at the base), e.g. {sorted(self.excused)[0]}; none newly fail")
+        return (f"{len(self.excused)} related test(s) also fail at the base under the same name, "
+                f"so they give no evidence about this change, e.g. {sorted(self.excused)[0]}")
 
     def describe(self) -> str:
         if self.blamed:
@@ -253,7 +254,8 @@ def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> T
             blamed.add(test)
         elif test in without_change.failures:
             excused.add(test)
-            preexisting.add(test)
+            if not test.endswith(" > " + SUITE_FAILED):
+                preexisting.add(test)
         elif any(
                 f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
             excused.add(test)

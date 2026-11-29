@@ -25,8 +25,6 @@ MAX_FAILED_ATTEMPTS = 2
 MAX_INTERRUPTS = 3
 UNPUBLISHED_CLAIM_DAYS = 3
 REJECTED_LABEL = "quality-rejected"
-# Must match the night start quality_night passes: date -u +%Y-%m-%dT%H:%M:%S
-TRIED_AT_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
 @dataclass
@@ -66,13 +64,12 @@ class Ledger:
             or entry.get("interrupts", 0) >= MAX_INTERRUPTS
         }
 
-    def mark_tried(self, ids: list[str], at: str) -> None:
+    def mark_tried(self, ids: list[str], night: str) -> None:
         for fid in ids:
-            self.findings.setdefault(fid, {"status": "open"})["tried_at"] = at
+            self.findings.setdefault(fid, {"status": "open"})["tried_in"] = night
 
-    def tried_since(self, at: str) -> set[str]:
-        return {fid for fid, entry in self.findings.items()
-                if entry.get("tried_at", "") >= at}
+    def tried_in(self, night: str) -> set[str]:
+        return {fid for fid, entry in self.findings.items() if entry.get("tried_in") == night}
 
     def parked(self, ids: list[str]) -> list[str]:
         return [fid for fid in ids

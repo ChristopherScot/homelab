@@ -211,15 +211,15 @@ assert task.category == DEAD_EXPORTS, \
 assert Task.from_dict(json.loads(json.dumps(task.to_dict()))).ids == task.ids
 
 tonight = Ledger()
-tonight.mark_tried(["e1", "e2"], "2026-12-03T08:47:06")
-task = plan(pool, tonight, enabled, tried_since="2026-12-03T08:00:00")
+tonight.mark_tried(["e1", "e2"], "night-1")
+task = plan(pool, tonight, enabled, tried_in="night-1")
 assert "e1" not in task.ids and "e2" not in task.ids, \
     "findings already tried tonight are not retried the same night"
-task = plan(pool, tonight, enabled, tried_since="2026-12-04T08:00:00")
+task = plan(pool, tonight, enabled, tried_in="night-2")
 assert task.ids == ["e1", "e2"], "the next night they are planned again"
 tonight.fail(["e1"], branch="b", category=DEAD_EXPORTS, date="2026-12-03", reason="x")
-tonight.mark_tried(["e1"], "2026-12-03T09:00:00")
-assert tonight.findings["e1"]["attempts"] == 1 and "e1" in tonight.tried_since("2026-12-03T08:00:00")
+tonight.mark_tried(["e1"], "night-1")
+assert tonight.findings["e1"]["attempts"] == 1 and "e1" in tonight.tried_in("night-1")
 
 # --- gate: diff -----------------------------------------------------------
 
@@ -349,6 +349,9 @@ assert not v.refuses and v.excused == {gate.UNNAMED_FAILURE}
 assert not v.already_broken, "an unnamed failure at both ends hides what broke"
 v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
 assert v.already_broken and not v.refuses, "a test failing identically at the base is not this change's"
+crash = f"t.test.ts > {gate.SUITE_FAILED}"
+v = gate.judge_tests([tr(False, {crash}), tr(False, {crash})], tr(False, {crash}))
+assert not v.already_broken, "a suite that fails to load at both ends hides what broke"
 v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > renamed"}))
 assert not v.already_broken, "a same-file failure under another name stays inconclusive"
 v = gate.judge_tests([tr(False, {"t > a", "t > f"}), tr(False, {"t > a"})], tr(False, {"t > a"}))

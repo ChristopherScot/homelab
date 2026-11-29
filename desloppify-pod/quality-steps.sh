@@ -17,7 +17,7 @@ quality() { "$QUALITY_PY" "$QUALITY_CLI" "$@"; }
 quality_record() {
   local outcome=$1 reason=${2:-} task=${3:-$QUALITY_TASK} flag=${4:-}
   quality record --ledger "$QUALITY_LEDGER" --task "$task" --branch "$branch" \
-    --outcome "$outcome" ${reason:+--reason "$reason"} $flag ${QUALITY_NIGHT_START:+--mark-tried}
+    --outcome "$outcome" ${reason:+--reason "$reason"} $flag ${QUALITY_NIGHT_ID:+--tried-in "$QUALITY_NIGHT_ID"}
   [ "$outcome" = claimed ] || rm -f "$QUALITY_PENDING"
 }
 
@@ -81,7 +81,7 @@ quality_prepare() {
     --raw-dir "$QUALITY_NIGHT/before" --out "$QUALITY_NIGHT/findings.json" || return 1
 
   quality plan --findings "$QUALITY_NIGHT/findings.json" --ledger "$QUALITY_LEDGER" \
-    ${QUALITY_NIGHT_START:+--skip-tried-since "$QUALITY_NIGHT_START"} \
+    ${QUALITY_NIGHT_ID:+--skip-tried-in "$QUALITY_NIGHT_ID"} \
     --out "$QUALITY_NIGHT/task.json"
   case $? in
     0) ;;
@@ -194,7 +194,7 @@ quality_next_branch() {
 quality_night() {
   local published=0 attempted=0 started decision reports=() report_args
   started=$(date +%s)
-  QUALITY_NIGHT_START=$(date -u +%Y-%m-%dT%H:%M:%S)
+  QUALITY_NIGHT_ID="night-$started-$$"
   while :; do
     report_args=()
     for r in "${reports[@]}"; do report_args+=(--report "$r"); done
