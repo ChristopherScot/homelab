@@ -114,12 +114,21 @@ fetch() {
   rm -rf "$tmp/ref"; mkdir -p "$tmp/ref"
   FAKE_AWS_DIRS=$1 REFERENCE_DIR="$tmp/ref" PATH="$tmp/bin:$PATH" sh "$tmp/fetch.sh" 2>&1
 }
-out=$(fetch "books skills plugins agents"); rc=$?
+# The list a worker needs is written in the seed Job and copied into the
+# init gate; read it from the seed Job, and refuse to go on without it,
+# so the loops below cannot pass against an empty list if either script
+# is rewritten in a shape the pattern does not see.
+seed_list=$(grep -oE 'for d in [a-z ]+; do' "$here/worker/seed-reference-job.yaml")
+[ -n "$seed_list" ] || { echo "FAIL: cannot read the directory list from seed-reference-job.yaml"; exit 1; }
+check "the init list matches what the seed Job uploads" "$seed_list" \
+  "$(grep -oE 'for d in [a-z ]+; do' "$tmp/fetch.sh")"
+all=${seed_list#for d in }; all=${all%; do}
+out=$(fetch "$all"); rc=$?
 check "a complete pull succeeds" 0 "$rc"
 check "syncs the reference bucket into the home" 1 \
   "$(grep -c "^aws s3 sync s3://claude-reference/ $tmp/ref/ " "$tmp/calls.log")"
-for missing in books skills plugins agents; do
-  dirs=$(printf '%s\n' books skills plugins agents | grep -vx "$missing" | tr '\n' ' ')
+for missing in $all; do
+  dirs=$(printf '%s\n' $all | grep -vx "$missing" | tr '\n' ' ')
   out=$(fetch "$dirs"); rc=$?
   check "a pull without $missing fails the pod" 1 "$rc"
   printf '%s' "$out" | grep -q "reference pull left no $missing" || { echo "FAIL: missing $missing is not named"; fail=1; }
@@ -127,14 +136,11 @@ for missing in books skills plugins agents; do
 done
 # A denied key fails the sync, and the pod with it, before any directory
 # check could blame the bucket's contents.
-out=$(FAKE_AWS_DENY=1 fetch "books skills plugins agents"); rc=$?
+out=$(FAKE_AWS_DENY=1 fetch "$all"); rc=$?
 check "a denied sync fails the pod" 1 "$rc"
 printf '%s' "$out" | grep -q AccessDenied || { echo "FAIL: a denied sync does not show aws's error"; fail=1; }
 check "a denied sync is not blamed on the bucket" 0 \
   "$(printf '%s' "$out" | grep -c "reference pull left no")"
-check "the init list matches what the seed Job uploads" \
-  "$(grep -oE 'for d in [a-z ]+; do' "$here/worker/seed-reference-job.yaml")" \
-  "$(grep -oE 'for d in [a-z ]+; do' "$tmp/fetch.sh")"
 
 # 6. One attempt per Job; retries and recovery belong to the dispatcher.
 check "backoffLimit" "0" "$(job '.spec.backoffLimit')"
@@ -162,9 +168,12 @@ for path in '.spec.template.spec.containers[0].env' '.spec.template.spec.contain
     "$(yq -o=json -I=0 "$path" "$here/task/statefulset.yaml")" "$(yq -o=json -I=0 "$path" "$here/worker/job.yaml")"
 done
 
-# 7. Bad input is refused before the cluster is asked anything.
+# 7. Bad input is refused before the cluster is asked anything. Owner/Repo.git
+#    is a slug the worker would clone from a URL that does not exist
+#    (run-job.sh says how).
 for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "author abc123task Owner/Repo 'A;B'" \
-            "author abc123task not-a-slug ABC" "author abc123task Owner/Repo -ABC" "author 'a b' Owner/Repo ABC"; do
+            "author abc123task not-a-slug ABC" "author abc123task Owner/Repo -ABC" "author 'a b' Owner/Repo ABC" \
+            "author abc123task Owner/Repo.git ABC"; do
   eval "set -- $args"
   out=$(run "$@"); rc=$?
   check "refuses [$args]" 2 "$rc"

@@ -27,10 +27,13 @@ case "$stage" in author|test|merge) ;; *) usage ;; esac
 # the Job name, so they are held to what Kubernetes accepts: label
 # characters, and for the command DNS-label characters within a name of
 # at most 63 ("kaneo-author-" plus 50). Dispatcher command IDs are 26
-# base32 characters. The worker checks everything else.
+# base32 characters. The worker checks everything else, except one slip
+# that would pass it: the worker clones https://github.com/<repo>.git, so
+# a slug already ending in .git names a URL GitHub has no repository at
+# and the attempt fails at the clone, blocking the card, instead of here.
 [[ "$task" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] || usage
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
-[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.git$ ]] || usage
 
 image=$(kubectl get statefulset claude-task -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
 case "$image" in

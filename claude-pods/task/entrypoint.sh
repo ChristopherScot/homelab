@@ -26,7 +26,17 @@
 set -u
 
 case "$#" in
-  0|4) ;;
+  0) # A pool pod serves two dozen repos for as long as it lives; a boot
+     # step that fails is reported and the pod still comes up.
+     setup_failed() { echo "WARN: $1" >&2; }
+     ;;
+  4) # A Job has nobody to read a warning. A stage that boots without
+     # its skills, or with a trust prompt waiting for an answer, would
+     # run or stall for hours before failing; ending the attempt here
+     # fails the Job in seconds, with the reason in its log, and the
+     # dispatcher's unclaimed timer reissues the command.
+     setup_failed() { echo "ERROR: $1" >&2; exit 1; }
+     ;;
   *) echo "usage: entrypoint [<author|test|merge> <task> <owner/repo> <command>]" >&2; exit 2 ;;
 esac
 
@@ -40,7 +50,7 @@ skills_src="${TASK_SKILLS_DIR:?set by task/Dockerfile}"
 if [ -d "$skills_src" ]; then
   mkdir -p "$HOME/.claude/skills" \
     && cp -rf "$skills_src/." "$HOME/.claude/skills/" \
-    || echo "WARN: could not seed skills into $HOME/.claude/skills" >&2
+    || setup_failed "could not seed skills into $HOME/.claude/skills"
 fi
 
 dirs=()
@@ -101,6 +111,6 @@ for (const dir of process.argv.slice(1)) {
   p.hasCompletedProjectOnboarding = true;
 }
 fs.writeFileSync(f, JSON.stringify(d, null, 2));
-' "$workspace" "${dirs[@]}" || echo "WARN: could not write $HOME/.claude.json" >&2
+' "$workspace" "${dirs[@]}" || setup_failed "could not write $HOME/.claude.json"
 
 exec "${run[@]}"

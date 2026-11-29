@@ -89,8 +89,11 @@ What one attempt looks like:
   argv, the script trusts the one repository the worker will clone and
   then `exec`s `kaneo-worker`, so the container's PID 1 is the worker and
   SIGTERM lands on its checkpoint path with no preStop hook in between.
-  Applied unfilled, the template fails on usage in seconds rather than
-  idling as a pool pod.
+  A boot step that fails before that (the skills copy, the trust file)
+  ends the attempt with an error, where the pool shape only warns:
+  nobody is attached to a Job to answer a trust prompt or notice a
+  stage running without its skills. Applied unfilled, the template
+  fails on usage in seconds rather than idling as a pool pod.
 - **The home is pulled, not mounted.** An init container syncs the
   bucket into an emptyDir with the read-only key, as uid 1000, and fails
   the pod if `books`, `skills`, `plugins` or `agents` did not arrive.
