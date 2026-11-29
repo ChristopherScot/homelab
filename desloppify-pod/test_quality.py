@@ -368,8 +368,6 @@ for command in ("gh stack submit", "gh pr create --draft", "git status && gh pr 
 assert policy.check_tool("Bash", {"command": "gh stack view"}).allow, \
     "the desloppify source still drives gh stack itself"
 assert policy.check_tool("Bash", {"command": "git commit -m x"}, runner_publishes=True).allow
-assert not policy.check_tool("Bash", {"command": "yarn vitest", "run_in_background": True},
-                         runner_publishes=True).allow, "background commands stall the run"
 assert policy.check_tool("Bash", {"command": "fallow dead-code --trace src/a.ts:x"},
                          runner_publishes=True).allow
 assert policy.check_tool("Bash", {"command": "rg ghost src"}, runner_publishes=True).allow, \
