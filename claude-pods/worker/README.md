@@ -128,7 +128,8 @@ What one attempt looks like:
 The ServiceAccount is the session pods' `claude-session`
 (cluster-admin, ../rbac.yaml), for the same reason task/statefulset.yaml
 binds to it: the cards include cluster work, and narrowing it is its own
-decision.
+decision. Only the worker mounts the projected API token, cluster CA and
+namespace. The reference init container uses its read-only Garage key.
 
 tests/worker-job.sh drives the launcher against a fake kubectl and holds
 the invariants above; tests/task-entrypoint.sh covers the entrypoint's

@@ -80,8 +80,11 @@ check "a second command gets its own name" "kaneo-merge-zzzzzzzzzzzzzzzzzzzzzzzz
 
 # 4. Nothing durable, nothing shared, nothing the seed Job holds.
 check "no PersistentVolumeClaim" 0 "$(grep -c 'persistentVolumeClaim:' "$tmp/job.yaml")"
-check "every volume is an emptyDir or a secret" "" \
+check "only the API credential volume is projected" "kube-api-access" \
   "$(job '.spec.template.spec.volumes[] | select(.emptyDir == null and .secret == null) | .name')"
+check "pod-wide credential mounting is disabled" "false" "$(job '.spec.template.spec.automountServiceAccountToken')"
+check "only the worker mounts the projected token" "worker" \
+  "$(job '.spec.template.spec | (.initContainers + .containers)[] | select(.volumeMounts[] | .name == "kube-api-access") | .name')"
 check "the read-only reference key feeds the init container" "garage-s3-reference" \
   "$(job '.spec.template.spec.initContainers[0].envFrom[0].secretRef.name')"
 check "the seed key is never mounted" 0 "$(grep -c garage-s3-seed "$tmp/job.yaml")"

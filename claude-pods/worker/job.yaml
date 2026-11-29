@@ -75,6 +75,8 @@ spec:
       # the stages already run with it there, and the cards they work
       # include cluster changes. Narrowing it is its own decision.
       serviceAccountName: claude-session
+      # fetch-reference authenticates to Garage with its own read-only key.
+      automountServiceAccountToken: false
       imagePullSecrets:
         - name: ghcr-pull
       securityContext:
@@ -161,6 +163,9 @@ spec:
                   key: api_key
                   optional: true
           volumeMounts:
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             # The home the init container filled: reference material,
             # then whatever Claude and the build tools write.
             - name: home
@@ -205,6 +210,23 @@ spec:
         - name: workspace
           emptyDir:
             sizeLimit: 10Gi
+        # Standard in-cluster client files, mounted only by the worker.
+        - name: kube-api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
         - name: git-creds
           secret:
             secretName: claude-git-creds
