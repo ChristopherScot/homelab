@@ -78,7 +78,7 @@ RUN curl -fsSL -o /tmp/qlty.tar.xz \
 
 COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
-COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py \
+COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \
      desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/quality-steps.sh \
      desloppify-pod/fallowrc.json desloppify-pod/qlty.toml /usr/local/share/desloppify-pod/
 # Account selection is shared with the session pods. Only this file, not

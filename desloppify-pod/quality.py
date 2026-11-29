@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import gate  # noqa: E402
+import scorecard  # noqa: E402
 from findings import (  # noqa: E402
     COMPLEXITY,
     DEAD_EXPORTS,
@@ -373,7 +374,8 @@ def cmd_record(args) -> int:
     return 0
 
 
-def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str) -> str:
+def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
+                   card: str = "") -> str:
     rows = "\n".join(
         f"| `{f.path}{':' + str(f.line) if f.line else ''}` | {f.message} | "
         f"{f.detector} `{f.id}` |"
@@ -399,6 +401,8 @@ Automated quality run (`{task.category}`), stacked on the `{trunk}` trunk.
 
 {movement}
 
+{card}
+
 Draft for the month-end review. To reject it before then without breaking the
 stack, add the `quality-rejected` label; its findings will not be attempted again.
 """
@@ -411,7 +415,11 @@ def cmd_pr_body(args) -> int:
     if args.report and Path(args.report).exists():
         report = _json_or_none(Path(args.report).read_text()) or {}
         summary = (report.get("output") or {}).get("summary", "")
-    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk))
+    card = ""
+    if args.before_raw and args.after_raw:
+        card = scorecard.render(scorecard.load(Path(args.before_raw)),
+                                scorecard.load(Path(args.after_raw)))
+    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card))
     return 0
 
 
@@ -505,6 +513,8 @@ def main() -> int:
     b.add_argument("--gate", required=True)
     b.add_argument("--trunk", required=True)
     b.add_argument("--report")
+    b.add_argument("--before-raw", help="the night's detector output before the change")
+    b.add_argument("--after-raw", help="the gate's detector output after the change")
     b.set_defaults(fn=cmd_pr_body)
 
     nx = sub.add_parser("next")

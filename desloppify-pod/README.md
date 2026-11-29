@@ -57,6 +57,12 @@ verdict (rate limit, timeout, failed migration, kill) costs none. A resumed
 branch is reset to its stack parent first, so work an interrupted night
 committed can never reach a PR ungated.
 
+**Scorecard.** Every PR body carries a table of whole-webapp metrics from
+fallow (dead code, import cycles, duplication, complexity, maintainability)
+and qlty (smells), before and after the change (`scorecard.py`). It reuses the
+night's detection and the gate's re-run, so nothing extra is scanned and every
+difference is the PR's own.
+
 **A night** repeats plan, fix, gate and publish until it has published
 `DESLOP_QUALITY_MAX_PRS` PRs (3), or reaches 8 attempts, the time budget
 (no task starts that cannot finish with its gate before the deadline), or the
