@@ -362,8 +362,8 @@ def cmd_record(args) -> int:
         ledger.fail(task.ids, branch=args.branch, category=task.category,
                     date=today, reason=reason)
     else:
-        ledger.interrupt(task.ids, branch=args.branch, category=task.category, date=today,
-                         reason=reason)
+        ledger.interrupt(task.ids if args.inconclusive else [], branch=args.branch,
+                         category=task.category, date=today, reason=reason)
     ledger.save(ledger_path)
     print(f"quality_record outcome={args.outcome} findings={len(task.ids)}")
     parked = ledger.parked(task.ids) if args.outcome == "interrupted" else []
@@ -459,6 +459,8 @@ def main() -> int:
     rec.add_argument("--branch", required=True)
     rec.add_argument("--outcome", choices=("claimed", "failed", "interrupted"), required=True)
     rec.add_argument("--reason")
+    rec.add_argument("--inconclusive", action="store_true",
+                     help="the gate judged the change and could not decide; counts toward parking")
     rec.set_defaults(fn=cmd_record)
 
     b = sub.add_parser("pr-body")

@@ -15,9 +15,9 @@ QUALITY_PENDING="$SOURCE_STATE/pending-task.json"
 quality() { "$QUALITY_PY" "$QUALITY_CLI" "$@"; }
 
 quality_record() {
-  local outcome=$1 reason=${2:-} task=${3:-$QUALITY_TASK}
+  local outcome=$1 reason=${2:-} task=${3:-$QUALITY_TASK} flag=${4:-}
   quality record --ledger "$QUALITY_LEDGER" --task "$task" --branch "$branch" \
-    --outcome "$outcome" ${reason:+--reason "$reason"}
+    --outcome "$outcome" ${reason:+--reason "$reason"} $flag
   [ "$outcome" = claimed ] || rm -f "$QUALITY_PENDING"
 }
 
@@ -143,7 +143,7 @@ quality_publish() {
   if [ "$rc" -ne 0 ]; then
     reason=$(jq -r '.infra_error // .problems[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
     if [ "$rc" -eq 2 ]; then
-      quality_record interrupted "${reason:-gate could not run}"
+      quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive
     else
       quality_record failed "${reason:-gate failed}"
     fi
