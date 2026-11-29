@@ -125,11 +125,11 @@ ledger.fail(["c"], branch="quality/webapp-3", category=COMPLEXITY,
             date="2026-12-03", reason="lint")
 assert "c" in ledger.excluded(), "two failures and it stops costing a night"
 
-ledger.interrupt(branch="quality/webapp-x", category=COMPLEXITY, date="2026-12-03",
+ledger.interrupt(["cx-x"], branch="quality/webapp-x", category=COMPLEXITY, date="2026-12-03",
                  reason="rate limited")
 ledger.fail(["z"], branch="quality/webapp-y", category=DUPLICATION, date="2026-12-03",
             reason="lint")
-ledger.interrupt(branch="quality/webapp-y2", category=DUPLICATION, date="2026-12-04",
+ledger.interrupt(["z"], branch="quality/webapp-y2", category=DUPLICATION, date="2026-12-04",
                  reason="migration failed")
 assert ledger.findings["z"]["attempts"] == 1, \
     "an outage is not a verdict on the change; it must not use up an attempt"
@@ -247,7 +247,11 @@ assert few == [], "a small diff with one comment is not judged by ratio"
 
 # --- gate: resolution ----------------------------------------------------
 
-touched = ["projects/webapp/src/a/x.ts"]
+def stats(files, added=()):
+    return gate.DiffStats(files=list(files), added=list(added))
+
+
+touched = stats(["projects/webapp/src/a/x.ts"])
 cycle = finding("cyc", category=IMPORT_CYCLES)
 task = Task(category=COMPLEXITY, findings=[finding("cx1", category=COMPLEXITY)])
 before = [finding("cx1", category=COMPLEXITY), cycle]
@@ -258,32 +262,40 @@ assert len(still) == 1 and "still reported" in still[0]
 moved = gate.check_resolution(task, before, [cycle, finding("cx2", category=COMPLEXITY)], touched)
 assert any("moves the problem" in p for p in moved), \
     "splitting one complex function into another complex function is not a fix"
-new_cycle = gate.check_resolution(task, before, [cycle, finding("cyc2", category=IMPORT_CYCLES)],
-                                  touched)
-assert any("import cycle" in p for p in new_cycle)
 
 dead = Task(category=DEAD_EXPORTS, findings=[finding("e1")])
 cascade = gate.check_resolution(dead, [finding("e1")], [finding("e9")], touched)
 assert cascade == [], "removing dead code can expose more dead code; that is progress"
 
-# The 2026-11-29 refusal: the agent broke ContentFlagQ <-> UserQ by touching
+# The 2026-11-29 refusal: the agent broke ContentFlagQ <-> UserQ, editing
 # ContentFlagQ.ts, UserQ.ts and an Admin constants file. fallow then listed
 # FeedbackQ <-> SessionRegistrationQ, which had existed all along (each file
 # imported the other at the base) but had not been among the cycles it named.
 q = "projects/webapp/src/queries/"
 broken = finding("cyc-flag", category=IMPORT_CYCLES, path=q + "ContentFlagQ.ts",
                  files=(q + "ContentFlagQ.ts", q + "UserQ.ts"))
+fix = Task(category=IMPORT_CYCLES, findings=[broken])
+edit = stats([q + "ContentFlagQ.ts", q + "UserQ.ts",
+              "projects/webapp/src/components/Admin/internal/constants.ts"],
+             [(q + "ContentFlagQ.ts", "import SessionQ from './SessionQ'"),
+              ("projects/webapp/src/components/Admin/internal/constants.ts",
+               "import { CONTENT_FLAG_COUNT } from '@/queries/ContentFlagQ'")])
 surfaced = finding("cyc-feedback", category=IMPORT_CYCLES, path=q + "FeedbackQ.ts",
                    files=(q + "FeedbackQ.ts", q + "SessionRegistrationQ.ts"))
-fix = Task(category=IMPORT_CYCLES, findings=[broken])
-changed = [q + "ContentFlagQ.ts", q + "UserQ.ts",
-           "projects/webapp/src/components/Admin/internal/constants.ts"]
-assert gate.check_resolution(fix, [broken], [surfaced], changed) == [], \
-    "a cycle through files the change never touched cannot have been introduced by it"
-real = finding("cyc-new", category=IMPORT_CYCLES, path=q + "UserQ.ts",
-               files=(q + "UserQ.ts", q + "FeedbackQ.ts"))
-assert any("import cycle" in p for p in gate.check_resolution(fix, [broken], [real], changed)), \
-    "a cycle through a changed file is still the change's"
+assert gate.check_resolution(fix, [broken], [surfaced], edit) == [], \
+    "a cycle the change adds no import to was there before"
+resurfaced = finding("cyc-user", category=IMPORT_CYCLES, path=q + "UserQ.ts",
+                     files=(q + "UserQ.ts", q + "FeedbackQ.ts"))
+assert gate.check_resolution(fix, [broken], [resurfaced], edit) == [], \
+    "running through a changed file is not enough; the change must add an edge of the cycle"
+closing = stats(edit.files, edit.added + [(q + "UserQ.ts", "import FeedbackQ from './FeedbackQ'")])
+assert any("import cycle" in p for p in gate.check_resolution(fix, [broken], [resurfaced], closing)), \
+    "an import the change adds along a cycle closes it"
+index_cycle = finding("cyc-idx", category=IMPORT_CYCLES, path=q + "UserQ.ts",
+                      files=(q + "UserQ.ts", "projects/webapp/src/client/services/feedback/index.ts"))
+via_barrel = stats([q + "UserQ.ts"], [(q + "UserQ.ts", "import { x } from '@/client/services/feedback'")])
+assert any("import cycle" in p for p in gate.check_resolution(fix, [broken], [index_cycle], via_barrel)), \
+    "an import of a directory's barrel is an edge to its index file"
 elsewhere = finding("cx9", category=COMPLEXITY, path="projects/webapp/src/elsewhere.ts")
 assert gate.check_resolution(task, before, [cycle, elsewhere], touched) == [], \
     "a complexity finding in an untouched file was not moved there by this change"
@@ -295,21 +307,46 @@ report = {"testResults": [
         {"fullName": "a works", "status": "passed"},
         {"fullName": "a waits", "status": "failed"}]},
     {"name": "/w/src/b.test.ts", "status": "failed", "assertionResults": []},
-    {"name": "/w/src/c.test.ts", "status": "passed", "assertionResults": [
-        {"fullName": "c", "status": "passed"}]},
 ]}
-assert gate.failed_tests(report) == {"/w/src/a.test.ts > a waits",
-                                     "/w/src/b.test.ts > (suite failed to run)"}, \
-    "a suite that fails to load is a failure too, or a syntax error would pass the gate"
+run = gate.TestRun.from_report(False, report)
+assert run.failed == {"/w/src/a.test.ts > a waits", "/w/src/b.test.ts > (suite failed to run)"}
+assert run.passed == {"/w/src/a.test.ts > a works"}
+assert gate.TestRun.from_report(False, None).failures == {gate.UNNAMED_FAILURE}, \
+    "no report at all is a failure with no name, not a pass"
+assert gate.TestRun.from_report(False, {"testResults": []}).failures == {gate.UNNAMED_FAILURE}, \
+    "a non-zero exit with every named test passing is an unhandled error"
 
-broke = {"t > broke"}
-flaky = {"t > flaky"}
-env = {"t > waitFor timeout"}
-assert gate.blame_test_failures([broke | flaky | env, broke | env], env) == broke, \
-    "only tests that fail on both runs with the change, and pass without it, are its fault"
-assert gate.blame_test_failures([env, env], env) == set(), \
-    "tests that fail without the change are the environment's, not the change's"
-assert gate.blame_test_failures([], set()) == set()
+
+def tr(ok, failed=(), passed=()):
+    return gate.TestRun(ok=ok, failed=frozenset(failed), passed=frozenset(passed))
+
+
+v = gate.judge_tests([tr(False, {"t > broke", "t > flaky", "t > env"}), tr(False, {"t > broke", "t > env"})],
+                     tr(False, {"t > env"}, {"t > broke"}))
+assert v.blamed == {"t > broke"} and v.excused == {"t > env"} and v.unknown == {"t > flaky"} and v.refuses
+v = gate.judge_tests([tr(False, {"t > gone"}), tr(False, {"t > gone"})], tr(True, (), {"t > other"}))
+assert not v.refuses and v.unknown == {"t > gone"}, \
+    "a test the base run never ran is unknown, not passed"
+v = gate.judge_tests([tr(False, {"/w/x.test.ts > a"}), tr(False, {"/w/x.test.ts > a"})],
+                     tr(False, {"/w/x.test.ts > (suite failed to run)"}))
+assert v.excused == {"/w/x.test.ts > a"}, "a suite that cannot load on the base excuses its tests"
+v = gate.judge_tests([tr(False), tr(False)], tr(True))
+assert v.blamed == {gate.UNNAMED_FAILURE}, \
+    "an unhandled error on every run with the change and none without it is the change's"
+v = gate.judge_tests([tr(False), tr(False)], tr(False))
+assert not v.refuses and v.excused == {gate.UNNAMED_FAILURE}
+assert not gate.judge_tests([tr(False, {"t > a"})], None).refuses, \
+    "with nothing to compare against there is no verdict"
+assert "pass without it" in gate.judge_tests([tr(False, {"t"}), tr(False, {"t"})], tr(True, (), {"t"})).describe()
+
+parked = Ledger()
+for night in range(3):
+    parked.interrupt(["p1"], branch=f"quality/webapp-{night}", category=COMPLEXITY,
+                     date=f"2026-12-1{night}", reason="tests also fail without the change")
+assert "p1" in parked.excluded() and parked.parked(["p1"]) == ["p1"], \
+    "a finding that never reaches a verdict is parked, not planned forever"
+assert parked.last_attempted(COMPLEXITY) == "2026-12-12", \
+    "an interrupted night still counts for rotation, so one category cannot hold every night"
 
 print("test_quality: findings, ledger, planner and gate pinned")
 
@@ -359,7 +396,7 @@ assert policy.check_tool("Bash", {"command": "yarn lint"}).allow, \
     "the desloppify source is left as it was"
 print("test_quality: parallel lint refused in quality mode")
 
-# --- gate: the base comparison really runs on the base, and comes back ------
+# --- gate: the base runs beside the clone; the clone's HEAD never moves -----
 
 import os  # noqa: E402
 import subprocess  # noqa: E402
@@ -367,44 +404,58 @@ import quality  # noqa: E402
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
-    repo, fake_bin = tmp / "repo", tmp / "bin"
+    repo, fake = tmp / "repo", tmp / "fake-vitest"
     (repo / "projects/webapp/src").mkdir(parents=True)
-    fake_bin.mkdir()
+    (repo / "node_modules").mkdir()
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
                                     capture_output=True, text=True).stdout.strip()
     git("init", "-q", "-b", "quality/webapp-test")
     git("config", "user.email", "t@example.com")
     git("config", "user.name", "t")
+    (repo / ".gitignore").write_text("node_modules\n")
     src = repo / "projects/webapp/src/a.ts"
+    test = repo / "projects/webapp/src/a.test.ts"
     src.write_text("export const a = 1\n")
+    test.write_text("// test\n")
     git("add", ".")
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     src.write_text("export const a = 1 // BROKEN\n")
     git("commit", "-qam", "change")
-    (fake_bin / "yarn").write_text("""#!/usr/bin/env python3
-import json, sys
+    fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
 from pathlib import Path
 out = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--outputFile.json="))
+assert Path("../../node_modules").is_dir(), "the base checkout must see the clone's node_modules"
 broken = "BROKEN" in Path("src/a.ts").read_text()
+name = str(Path("src/a.test.ts").resolve())
 tests = [{"fullName": "env flake", "status": "failed"},
          {"fullName": "a works", "status": "failed" if broken else "passed"}]
-Path(out).write_text(json.dumps({"testResults": [{"name": "a.test.ts", "status": "failed",
+Path(out).write_text(json.dumps({"testResults": [{"name": name, "status": "failed",
                                                   "assertionResults": tests}]}))
 sys.exit(1)
 """)
-    (fake_bin / "yarn").chmod(0o755)
-    os.environ["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
-    changed = ["projects/webapp/src/a.ts"]
-    without = quality._failures_without_change(repo, "projects/webapp", changed, base,
-                                               tmp / "base.log")
-    assert without == {"a.test.ts > env flake"}, without
-    assert git("symbolic-ref", "--short", "HEAD") == "quality/webapp-test", \
-        "the clone must be back on the work branch after testing the base"
-    assert "BROKEN" in src.read_text(), "and the change must be back in the tree"
-    _, with_change = quality._run_related_tests(repo, "projects/webapp", ["src/a.ts"],
-                                                tmp / "change.log")
-    assert gate.blame_test_failures([with_change, with_change], without) == \
-        {"a.test.ts > a works"}, "the environmental failure is excused; the real one is not"
+    fake.chmod(0o755)
+    head_before = git("rev-parse", "HEAD")
+    change = quality._run_tests(str(fake), repo / "projects/webapp", ["related", "--run", "src/a.ts"],
+                                tmp / "change.log")
+    without = quality._test_without_change(repo, "projects/webapp", base, str(fake), change.failures,
+                                           ["projects/webapp/src/a.ts"], tmp / "base.log")
+    assert git("rev-parse", "HEAD") == head_before and \
+        git("symbolic-ref", "--short", "HEAD") == "quality/webapp-test", \
+        "the work clone's HEAD must never move: a kill mid-comparison would strand it"
+    assert "BROKEN" in src.read_text()
+    assert not (repo.parent / ".repo-gate-base").exists(), "the base checkout is removed afterwards"
+    verdict = gate.judge_tests([change, change], without)
+    assert verdict.blamed == {"src/a.test.ts > a works"}, \
+        "a test is the same test in the clone and the base checkout: keyed relative to the project"
+    assert verdict.excused == {"src/a.test.ts > env flake"}, verdict
 
-print("test_quality: base comparison runs on the base and restores the branch")
+    stale = repo.parent / ".repo-gate-base"
+    stale.mkdir()
+    (stale / "left-by-a-killed-run").write_text("x")
+    again = quality._test_without_change(repo, "projects/webapp", base, str(fake), change.failures,
+                                         ["projects/webapp/src/a.ts"], tmp / "base2.log")
+    assert again is not None and not stale.exists(), "a killed run's base checkout is cleared, not tripped over"
+
+print("test_quality: base comparison runs beside the clone and never moves its HEAD")

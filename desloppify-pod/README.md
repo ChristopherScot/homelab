@@ -33,16 +33,19 @@ The runner, not the agent, decides what is worth fixing:
    skipped, per `ledger.json`.
 4. **Fix.** The agent gets only that task and may not use `gh`. Its prompt
    lists the gate's rules, rendered from `gate.describe_rules`.
-5. **Gate** (`quality.py gate`). The detectors run again. The commit is
-   refused if a targeted finding remains, a new import cycle or a moved
-   complexity or duplication finding runs through a file the change touched
-   (fallow names only some of the cycles in a tangle, so a fix can surface an
-   old one elsewhere), a suppression comment was added, comments exceed a
-   quarter of the added lines, anything outside `projects/webapp` changed,
-   lint fails, or a related test fails because of the change. A failing test
-   is run again, and on the base; only tests that fail both times with the
-   change and pass without it count against it. Otherwise the night is
-   recorded as interrupted, with the full vitest logs in its directory.
+5. **Gate** (`quality.py gate`). Uncommitted leftovers are discarded so the
+   committed change is what gets tested, and the detectors run again. The
+   commit is refused if a targeted finding remains, an import it adds closes a
+   new cycle (fallow names only some of the cycles in a tangle, so a fix can
+   surface an old one), a complexity or duplication finding reappears in a file
+   it touches, a suppression comment was added, comments exceed a quarter of
+   the added lines, anything outside `projects/webapp` changed, lint fails, or
+   a related test fails because of the change. A failing test is run again,
+   and the failing test files are run on the base in a separate worktree (the
+   clone's HEAD never moves, so a kill cannot strand it); only tests that fail
+   both times with the change and pass on the base count against it.
+   Otherwise the night is interrupted, with the vitest logs kept in its
+   directory. A finding interrupted three times is parked.
 6. **Publish.** Only a passing commit is submitted, by the runner. The claim
    is written to the ledger first, keyed by branch, and reconciled against
    GitHub by branch name on every run, so a kill between submitting and

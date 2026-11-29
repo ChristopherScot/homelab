@@ -22,6 +22,7 @@ MERGED = "merged"
 FAILED = "failed"
 
 MAX_FAILED_ATTEMPTS = 2
+MAX_INTERRUPTS = 3
 UNPUBLISHED_CLAIM_DAYS = 3
 REJECTED_LABEL = "quality-rejected"
 
@@ -60,7 +61,12 @@ class Ledger:
             if entry["status"] in (CLAIMED, REJECTED, MERGED)
             or (entry["status"] == FAILED
                 and entry.get("attempts", 0) >= MAX_FAILED_ATTEMPTS)
+            or entry.get("interrupts", 0) >= MAX_INTERRUPTS
         }
+
+    def parked(self, ids: list[str]) -> list[str]:
+        return [fid for fid in ids
+                if self.findings.get(fid, {}).get("interrupts", 0) >= MAX_INTERRUPTS]
 
     def claim(self, ids: list[str], *, branch: str, category: str, date: str) -> None:
         for fid in ids:
@@ -80,8 +86,13 @@ class Ledger:
                              "outcome": "gate_failed", "reason": reason,
                              "findings": len(ids)})
 
-    def interrupt(self, *, branch: str, category: str, date: str, reason: str) -> None:
-        """The night never reached a verdict on the change: costs no attempt."""
+    def interrupt(self, ids: list[str], *, branch: str, category: str, date: str,
+                  reason: str) -> None:
+        """The night never reached a verdict on the change: costs no attempt, but is counted."""
+        for fid in ids:
+            entry = self.findings.setdefault(fid, {"status": "open"})
+            entry["interrupts"] = entry.get("interrupts", 0) + 1
+            entry["last_interrupt"] = reason
         self.history.append({"date": date, "category": category, "branch": branch,
                              "outcome": "interrupted", "reason": reason})
 
@@ -108,5 +119,5 @@ class Ledger:
 
     def last_attempted(self, category: str) -> str:
         dates = [h["date"] for h in self.history
-                 if h["category"] == category and h["outcome"] in ("submitted", "gate_failed")]
+                 if h["category"] == category]
         return max(dates) if dates else ""

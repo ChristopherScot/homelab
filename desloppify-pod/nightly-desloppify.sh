@@ -172,6 +172,12 @@ fi
 # --base keeps the trunk at the integration branch. main is never the
 # trunk and never a base; the guard above refuses the run if this token
 # can even see main's protection settings.
+if [ "$SOURCE" = quality ] && ! git -C "$dir" symbolic-ref -q HEAD >/dev/null; then
+  echo "FATAL: the clone's HEAD is detached; refusing to guess which branch the last run left"
+  echo "       inspect $dir and check out the work branch (or the trunk) by hand"
+  exit 1
+fi
+
 if [ "$SOURCE" = quality ]; then
   # shellcheck source=quality-steps.sh
   . "$HERE/quality-steps.sh" || exit 1
