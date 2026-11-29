@@ -1,6 +1,8 @@
 {
   "permissions": {
     "allow": [
+      "Read(~/.claude/agents/*.md)",
+      "Read(~/.claude/books/**)",
       "Bash(gh:*)",
       "Bash(git:*)",
       "Bash(go:*)",
