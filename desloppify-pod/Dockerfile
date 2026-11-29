@@ -76,11 +76,39 @@ RUN curl -fsSL -o /tmp/qlty.tar.xz \
     && rm -rf /tmp/qlty.tar.xz /tmp/qlty-x86_64-unknown-linux-gnu \
     && qlty --version
 
-COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/verify-token-scope.sh /usr/local/bin/
+# Go for the quality source's Go repos: the toolchain to build and test
+# them, and the detectors. golangci-lint ships a release tarball checked
+# against the checksum pinned here; deadcode and govulncheck build from
+# pinned module versions, which the Go checksum database verifies.
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG GOLANGCI_LINT_SHA256=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+ARG X_TOOLS_VERSION=v0.53.0
+ARG X_VULN_VERSION=v1.10.0
+RUN curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+    && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/go.tar.gz -C /usr/local \
+    && rm /tmp/go.tar.gz \
+    && curl -fsSL -o /tmp/golangci.tar.gz \
+      "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz" \
+    && echo "${GOLANGCI_LINT_SHA256}  /tmp/golangci.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/golangci.tar.gz -C /tmp \
+    && install -m 755 "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" /usr/local/bin/ \
+    && rm -rf /tmp/golangci.tar.gz "/tmp/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64" \
+    && export GOBIN=/usr/local/bin GOPATH=/tmp/gopath GOCACHE=/tmp/gocache \
+    && /usr/local/go/bin/go install "golang.org/x/tools/cmd/deadcode@${X_TOOLS_VERSION}" \
+    && /usr/local/go/bin/go install "golang.org/x/vuln/cmd/govulncheck@${X_VULN_VERSION}" \
+    && rm -rf /tmp/gopath /tmp/gocache \
+    && golangci-lint --version && deadcode -h 2>&1 | head -1 && govulncheck -version
+ENV PATH="${PATH}:/usr/local/go/bin"
+
+COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/quality-repos.sh desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
 COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \
      desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/quality-steps.sh \
-     desloppify-pod/fallowrc.json desloppify-pod/qlty.toml /usr/local/share/desloppify-pod/
+     desloppify-pod/fallowrc.json desloppify-pod/qlty.toml desloppify-pod/golangci.toml \
+     /usr/local/share/desloppify-pod/
 # Account selection is shared with the session pods. Only this file, not
 # the rest of claude-pods/lib - the kubectl and Kaneo helpers there have
 # no use here.

@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2154,SC2034
 # The quality work source's steps, sourced by nightly-desloppify.sh when
 # DESLOP_SOURCE=quality. Each function reads the runner's variables
-# ($dir, $branch, $REPO, $PROJECT_PATH, $BRANCH_PREFIX, $INTEGRATION_BRANCH,
+# ($dir, $branch, $REPO, $PROJECT_PATH, $QUALITY_LANG, $BRANCH_SLUG, $BRANCH_PREFIX, $INTEGRATION_BRANCH,
 # $SOURCE_STATE, $HERE) and returns non-zero to stop the run.
 #
 # A night is one unit: its task is gated and recorded, or it is thrown
@@ -61,26 +61,38 @@ quality_reset_resumed() {
   echo "quality_resume_reset base=$base discarded_commits=$own"
 }
 
+quality_install_deps() {
+  local out
+  if [ "$QUALITY_LANG" = go ]; then
+    if ! out=$( (cd "$dir/$PROJECT_PATH" && go mod download) 2>&1 ); then
+      echo "FATAL: go mod download failed on $branch"
+      printf '%s\n' "$out" | tail -10
+      return 1
+    fi
+    return 0
+  fi
+  if ! out=$( (cd "$dir" && yarn install --immutable) 2>&1 ); then
+    echo "FATAL: yarn install --immutable failed on $branch"
+    printf '%s\n' "$out" | grep -E 'YN0001|YN0009|YN0028|Error|error' | tail -10
+    printf '%s\n' "$out" | tail -5
+    return 1
+  fi
+}
+
 quality_prepare() {
   QUALITY_IDLE=""
   QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$QUALITY_NIGHT" || return 1
 
-  local install_out
-  if ! install_out=$( (cd "$dir" && yarn install --immutable) 2>&1 ); then
-    echo "FATAL: yarn install --immutable failed on $branch"
-    printf '%s\n' "$install_out" | grep -E 'YN0001|YN0009|YN0028|Error|error' | tail -10
-    printf '%s\n' "$install_out" | tail -5
-    return 1
-  fi
+  quality_install_deps || return 1
 
   quality refresh --repo "$REPO" --branch-prefix "$BRANCH_PREFIX/" --ledger "$QUALITY_LEDGER" \
     || echo "WARNING: could not refresh PR states; rejections since the last run are not yet applied"
 
-  quality detect --repo-dir "$dir" --project "$PROJECT_PATH" \
+  quality detect --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" \
     --raw-dir "$QUALITY_NIGHT/before" --out "$QUALITY_NIGHT/findings.json" || return 1
 
-  quality plan --findings "$QUALITY_NIGHT/findings.json" --ledger "$QUALITY_LEDGER" \
+  quality plan --findings "$QUALITY_NIGHT/findings.json" --ledger "$QUALITY_LEDGER" --lang "$QUALITY_LANG" \
     ${QUALITY_NIGHT_ID:+--skip-tried-in "$QUALITY_NIGHT_ID"} \
     --out "$QUALITY_NIGHT/task.json"
   case $? in
@@ -138,7 +150,7 @@ quality_publish() {
     return 0
   fi
 
-  quality gate --repo-dir "$dir" --project "$PROJECT_PATH" --task "$QUALITY_TASK" \
+  quality gate --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" --task "$QUALITY_TASK" \
     --before "$QUALITY_NIGHT/findings.json" --base "$QUALITY_BASE" \
     --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json"
   rc=$?
@@ -181,7 +193,7 @@ quality_publish() {
 
 quality_next_branch() {
   local next add_err
-  next="$BRANCH_PREFIX/webapp-$(date +%Y%m%d-%H%M%S)"
+  next="$BRANCH_PREFIX/$BRANCH_SLUG-$(date +%Y%m%d-%H%M%S)"
   if ! add_err=$( (cd "$dir" && gh stack add "$next") 2>&1 ); then
     echo "FATAL: gh stack add $next failed"
     echo "$add_err" | head -5

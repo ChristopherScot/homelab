@@ -45,6 +45,7 @@ apps=(
   "desloppify-pod desloppify-pod app-of-apps/apps/desloppify-pod.yaml"
   "verdaccio verdaccio app-of-apps/apps/verdaccio.yaml"
   "quality-pod desloppify-pod app-of-apps/apps/quality-pod.yaml"
+  "quality-go-pod desloppify-pod app-of-apps/apps/quality-go-pod.yaml"
 )
 
 for entry in "${apps[@]}"; do

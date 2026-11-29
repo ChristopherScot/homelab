@@ -13,21 +13,29 @@ from dataclasses import dataclass
 
 from findings import (
     COMPLEXITY,
+    DEAD_CODE,
     DEAD_EXPORTS,
     DEAD_FILES,
+    ERROR_HANDLING,
+    MODERNIZE,
     DUPLICATION,
     IMPORT_CYCLES,
+    STATIC_ANALYSIS,
     WORKFLOW_HARDENING,
     Finding,
 )
 from ledger import Ledger
 
-PRIORITY = (DEAD_EXPORTS, IMPORT_CYCLES, DEAD_FILES, DUPLICATION, COMPLEXITY,
-            WORKFLOW_HARDENING)
+PRIORITY = (ERROR_HANDLING, DEAD_EXPORTS, DEAD_CODE, IMPORT_CYCLES, DEAD_FILES, STATIC_ANALYSIS,
+            MODERNIZE, DUPLICATION, COMPLEXITY, WORKFLOW_HARDENING)
 
 BATCH_LIMIT = {
     DEAD_EXPORTS: 30,
     DEAD_FILES: 10,
+    DEAD_CODE: 15,
+    STATIC_ANALYSIS: 20,
+    ERROR_HANDLING: 10,
+    MODERNIZE: 20,
     WORKFLOW_HARDENING: 40,
 }
 
@@ -81,7 +89,7 @@ def _heaviest(findings: list[Finding]) -> list[Finding]:
 
 
 def batch(category: str, findings: list[Finding]) -> list[Finding]:
-    if category in (DEAD_EXPORTS, DEAD_FILES):
+    if category in (DEAD_EXPORTS, DEAD_FILES, DEAD_CODE, STATIC_ANALYSIS, ERROR_HANDLING, MODERNIZE):
         return _by_directory(findings, BATCH_LIMIT[category])
     if category == WORKFLOW_HARDENING:
         return _by_rule(findings, BATCH_LIMIT[category])

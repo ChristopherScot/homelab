@@ -7,6 +7,7 @@ here runs a detector or reads a file; quality.py does that.
 from __future__ import annotations
 
 import fnmatch
+import re
 import hashlib
 from dataclasses import asdict, dataclass, field
 
@@ -214,3 +215,101 @@ def from_zizmor(sarif: dict) -> list[Finding]:
                 rule=rule,
             ))
     return out
+
+
+DEAD_CODE = "dead-code"
+STATIC_ANALYSIS = "static-analysis"
+ERROR_HANDLING = "error-handling"
+MODERNIZE = "modernize"
+LINE_REFERENCE = re.compile(r"\(?line \d+\)?")
+
+GO_UNUSED = re.compile(r"^(?:func|type|const|var|field|method) `?([\w.]+)`? is unused")
+GO_COGNITIVE = re.compile(r"cognitive complexity (\d+) of func `([^`]+)`")
+
+
+def _go_relative(path: str, root: str) -> str:
+    if root and path.startswith(root.rstrip("/") + "/"):
+        return path[len(root.rstrip("/")) + 1:]
+    return path
+
+
+def _go_importable(path: str, package_name: str) -> bool:
+    """Code in an importable package may be reached from other modules, which deadcode cannot see."""
+    return package_name != "main" and "/internal/" not in f"/{path}"
+
+
+def from_golangci(report: dict, root: str = "") -> list[Finding]:
+    out: list[Finding] = []
+    for issue in report.get("Issues", []) or []:
+        pos = issue.get("Pos") or {}
+        path = _go_relative(pos.get("Filename", ""), root)
+        if not path.endswith(".go") or path.endswith("_test.go"):
+            continue
+        linter, text, line = issue.get("FromLinter", ""), issue.get("Text", ""), pos.get("Line")
+        if linter == "unused":
+            match = GO_UNUSED.match(text)
+            symbol = match.group(1) if match else text
+            out.append(Finding(id=_stable_id("go-dead", path, symbol), detector="golangci:unused",
+                               category=DEAD_CODE, path=path, line=line,
+                               message=f"`{symbol}` is never used", rule="unused"))
+        elif linter == "gocognit":
+            match = GO_COGNITIVE.search(text)
+            score, func = (int(match.group(1)), match.group(2)) if match else (0, text)
+            out.append(Finding(id=_stable_id("go-cx", path, func), detector="golangci:gocognit",
+                               category=COMPLEXITY, path=path, line=line,
+                               message=f"`{func}`: cognitive complexity {score}",
+                               weight=float(score), rule="gocognit"))
+        elif linter == "nestif":
+            depth = re.search(r"complexity: (\d+)", text)
+            score = int(depth.group(1)) if depth else 0
+            out.append(Finding(id=_stable_id("go-nest", path, LINE_REFERENCE.sub("", text), str(line)),
+                               detector="golangci:nestif", category=COMPLEXITY, path=path,
+                               line=line, message=text, weight=float(score) * 4, rule="nestif"))
+        elif linter == "dupl":
+            other = re.search(r"`([^`:]+\.go):\d+-\d+`", text)
+            files = tuple(sorted({path, _go_relative(other.group(1), root) if other else path}))
+            out.append(Finding(id=_stable_id("go-dup", *files), detector="golangci:dupl",
+                               category=DUPLICATION, path=path, line=line,
+                               message=text, weight=float(len(issue.get("SourceLines") or [])),
+                               files=files, rule="dupl"))
+        elif linter in ("nilerr", "errorlint"):
+            out.append(Finding(id=_stable_id("go-err", path, linter, LINE_REFERENCE.sub("", text)),
+                               detector=f"golangci:{linter}", category=ERROR_HANDLING,
+                               path=path, line=line, message=text, rule=linter))
+        elif linter == "modernize":
+            out.append(Finding(id=_stable_id("go-mod", path, LINE_REFERENCE.sub("", text), str(line)),
+                               detector="golangci:modernize", category=MODERNIZE, path=path,
+                               line=line, message=text, rule=text.split(":", 1)[0].strip()))
+        elif linter == "staticcheck":
+            check = text.split(":", 1)[0].strip()
+            out.append(Finding(id=_stable_id("go-sa", path, text), detector="golangci:staticcheck",
+                               category=STATIC_ANALYSIS, path=path, line=line,
+                               message=text, rule=check))
+    return out
+
+
+def from_deadcode(report: list | None, root: str = "") -> list[Finding]:
+    out: list[Finding] = []
+    for package in report or []:
+        name = package.get("Name", "")
+        for func in package.get("Funcs", []) or []:
+            if func.get("Generated"):
+                continue
+            pos = func.get("Position") or {}
+            path = _go_relative(pos.get("File", ""), root)
+            symbol = func.get("Name", "")
+            if path.endswith("_test.go") or _go_importable(path, name):
+                continue
+            out.append(Finding(id=_stable_id("go-dead", path, symbol), detector="deadcode",
+                               category=DEAD_CODE, path=path, line=pos.get("Line"),
+                               message=f"`{symbol}` is unreachable from any main or test",
+                               rule="deadcode"))
+    return out
+
+
+def merge(findings: list[Finding]) -> list[Finding]:
+    """Two detectors reporting the same symbol make one finding."""
+    seen: dict[str, Finding] = {}
+    for f in findings:
+        seen.setdefault(f.id, f)
+    return list(seen.values())

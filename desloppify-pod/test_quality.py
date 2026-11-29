@@ -352,6 +352,9 @@ assert v.already_broken and not v.refuses, "a test failing identically at the ba
 crash = f"t.test.ts > {gate.SUITE_FAILED}"
 v = gate.judge_tests([tr(False, {crash}), tr(False, {crash})], tr(False, {crash}))
 assert not v.already_broken, "a suite that fails to load at both ends hides what broke"
+pkg = f"example.com/x/internal/a > {gate.PACKAGE_FAILED}"
+v = gate.judge_tests([tr(False, {pkg}), tr(False, {pkg})], tr(False, {pkg}))
+assert not v.already_broken, "a Go package that fails to build or run at both ends hides what broke"
 v = gate.judge_tests([tr(False, {"t > a"}), tr(False, {"t > a"})], tr(False, {"t > renamed"}))
 assert not v.already_broken, "a same-file failure under another name stays inconclusive"
 v = gate.judge_tests([tr(False, {"t > a", "t > f"}), tr(False, {"t > a"})], tr(False, {"t > a"}))
@@ -382,6 +385,8 @@ for command in ("gh stack submit", "gh pr create --draft", "git status && gh pr 
 assert policy.check_tool("Bash", {"command": "gh stack view"}).allow, \
     "the desloppify source still drives gh stack itself"
 assert policy.check_tool("Bash", {"command": "git commit -m x"}, runner_publishes=True).allow
+for command in ("golangci-lint run -c /x/golangci.yml ./...", "go test -race ./internal/x", "deadcode -test ./..."):
+    assert policy.check_tool("Bash", {"command": command}, runner_publishes=True).allow, command
 assert policy.check_tool("Bash", {"command": "fallow dead-code --trace src/a.ts:x"},
                          runner_publishes=True).allow
 assert policy.check_tool("Bash", {"command": "rg ghost src"}, runner_publishes=True).allow, \
