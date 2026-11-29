@@ -82,6 +82,9 @@ jobs:
       - name: Resume a quality run without its ungated work
         run: desloppify-pod/test-quality-resume.sh
 
+      - name: A quality night stops at its PR cap and budgets
+        run: desloppify-pod/test-quality-night.sh
+
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
 

@@ -397,8 +397,8 @@ run_once() {
     --source "$SOURCE" "${task_args[@]}" \
     --state-dir "$SOURCE_STATE" \
     --audit "$STATE_DIR/audit-$(date +%Y%m%d).jsonl" \
-    --max-cost "${DESLOP_MAX_COST_USD:-50}" \
-    --timeout "${DESLOP_TIMEOUT_S:-7200}" \
+    --max-cost "${QUALITY_AGENT_MAX_COST:-${DESLOP_MAX_COST_USD:-50}}" \
+    --timeout "${QUALITY_AGENT_TIMEOUT:-${DESLOP_TIMEOUT_S:-7200}}" \
     > "$report"
 }
 
@@ -411,42 +411,37 @@ run_once() {
 #
 # One retry, because there are two accounts - a loop would be designing
 # for a third that does not exist.
+run_agent() {
+  run_once
+  rc=$?
+  # Any exhaustion reason, not just api_error_429. run.py writes
+  # stop_reason from result.terminal_reason when the run is not is_error,
+  # so an account that runs out mid-run reports "limit_reached" or
+  # "quota_exceeded" - neither of which equals "api_error_429", so the
+  # equality test above silently skipped the retry and the night ended on
+  # one account with the other untouched. claude_rate_limited knows the
+  # full set and is the one place that list lives.
+  if [ "$rc" -ne 0 ] \
+     && claude_rate_limited "$(jq -r '.stop_reason // ""' "$report" 2>/dev/null)"; then
+    if use_claude_account personal; then
+      echo "work account is rate limited; retrying on personal"
+      cp "$report" "${report%.json}-work-attempt.json" 2>/dev/null || true
+      run_once
+      rc=$?
+    else
+      echo "work account is rate limited and no personal token is mounted" >&2
+    fi
+  fi
+}
+
 task_args=()
 if [ "$SOURCE" = quality ]; then
-  quality_prepare || exit 1
-  if [ -n "$QUALITY_IDLE" ]; then
-    echo "=== nightly quality complete (nothing left to plan) $(date -Is) ==="
-    exit 0
-  fi
-  task_args=(--task "$QUALITY_TASK")
-fi
-
-run_once
-rc=$?
-# Any exhaustion reason, not just api_error_429. run.py writes
-# stop_reason from result.terminal_reason when the run is not is_error,
-# so an account that runs out mid-run reports "limit_reached" or
-# "quota_exceeded" - neither of which equals "api_error_429", so the
-# equality test above silently skipped the retry and the night ended on
-# one account with the other untouched. claude_rate_limited knows the
-# full set and is the one place that list lives.
-if [ "$rc" -ne 0 ] \
-   && claude_rate_limited "$(jq -r '.stop_reason // ""' "$report" 2>/dev/null)"; then
-  if use_claude_account personal; then
-    echo "work account is rate limited; retrying on personal"
-    cp "$report" "${report%.json}-work-attempt.json" 2>/dev/null || true
-    run_once
-    rc=$?
-  else
-    echo "work account is rate limited and no personal token is mounted" >&2
-  fi
-fi
-echo "run rc=$rc report=$report"
-
-if [ "$SOURCE" = quality ]; then
-  quality_publish "$report"
+  quality_night
   exit $?
 fi
+run_agent
+echo "run rc=$rc report=$report"
+
 
 if ! "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/pr_scorecard.py" publish \
     --repo "$REPO" --run-branch "$branch" --dir "$dir" \

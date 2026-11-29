@@ -57,6 +57,13 @@ verdict (rate limit, timeout, failed migration, kill) costs none. A resumed
 branch is reset to its stack parent first, so work an interrupted night
 committed can never reach a PR ungated.
 
+**A night** repeats plan, fix, gate and publish until it has published
+`DESLOP_QUALITY_MAX_PRS` PRs (3), or reaches 8 attempts, the time budget
+(no task starts that cannot finish with its gate before the deadline), or the
+`DESLOP_QUALITY_BUDGET_USD` spend budget ($100; each task may spend what is
+left, up to $50). Each task re-detects on top of the stack, so it sees the
+night's earlier PRs as merged.
+
 **Rejecting work:** add the `quality-rejected` label. That leaves the stack
 intact, which closing a mid-stack PR does not. Closing still counts as a
 rejection, for the month-end review. Either way the findings are never

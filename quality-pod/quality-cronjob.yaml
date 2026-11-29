@@ -82,5 +82,7 @@ spec:
                 - --
                 - env
                 - DESLOP_SOURCE=quality
+                - DESLOP_QUALITY_MAX_PRS=3
+                - DESLOP_QUALITY_BUDGET_USD=100
                 - DESLOP_MAX_COST_USD=50
                 - /usr/local/bin/nightly-desloppify.sh
