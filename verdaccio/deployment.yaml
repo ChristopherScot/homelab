@@ -18,6 +18,7 @@ spec:
       labels:
         app: verdaccio
     spec:
+      enableServiceLinks: false
       securityContext:
         runAsUser: 10001
         runAsGroup: 65533
