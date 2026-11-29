@@ -81,6 +81,9 @@ jobs:
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
 
+      - name: verdaccio manifests
+        run: verdaccio/tests/manifests.sh
+
       - name: quality-pod manifests
         env:
           POD: quality
