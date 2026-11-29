@@ -418,11 +418,12 @@ JSON
   # revokes it.
   #
   # The policy is the guarantee, not approvald's code:
-  #   - kv reads only response-wrapped (max_wrapping_ttl), so a secret
+  #   - every kv/data request response-wrapped (max_wrapping_ttl) - reads
+  #     and creates alike, so approvald wraps its mint writes too. A read
   #     never passes through approvald's memory, logs or pages in the
   #     clear. Not a defence against a compromised approvald, which holds
   #     the wrapping token. 5m matches approvald's readWrapTTL; a longer
-  #     request is refused.
+  #     request is refused, and an unwrapped write is refused as well.
   #   - create without update, so a mint can never overwrite: KV v2
   #     requires update to write a key that already exists.
   #   - revoke-self granted explicitly, because the role drops the
@@ -445,6 +446,11 @@ path "auth/token/revoke-self" {
 }
 EOF
 
+  # Deleted first so this JSON is the whole role: an OIDC role write
+  # merges into the existing one, so a field removed here would
+  # otherwise stay set in Vault. Safe for this role - nobody logs in
+  # through it interactively - unlike `admin` above.
+  vault delete auth/oidc/role/approvald >/dev/null
   cat <<'JSON' | vault write auth/oidc/role/approvald -
 {
   "role_type": "oidc",
@@ -464,6 +470,12 @@ EOF
   "token_num_uses": 2
 }
 JSON
+else
+  # The roles above need the OIDC client secret to configure the mount.
+  # Without this, a failed read skips them silently and approvald's
+  # approvals fail later with an opaque 400 from Vault.
+  echo "WARNING: could not read kv/authelia/keys oidc_vault_client_secret;" \
+       "OIDC config and the admin and approvald roles were NOT written" >&2
 fi
 
 # Separate entrypoint also permits reconciling just this role during rollout.
