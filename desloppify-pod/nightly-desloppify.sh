@@ -101,12 +101,13 @@ trap publish_log EXIT
 
 echo "=== nightly-desloppify source=$SOURCE $(date -Is) ==="
 
-# A GitHub App token lives an hour, so with DESLOP_GIT_TOKEN_CMD the token is
-# minted again before each stretch of GitHub work, and the clone's remote is
+# A GitHub App token lives an hour, so with DESLOP_GITHUB_BROKER a fresh one
+# is fetched before each stretch of GitHub work, and the clone's remote is
 # pointed at it. A token file (a PAT) is simply read again.
 refresh_github_token() {
-  if [ -n "${DESLOP_GIT_TOKEN_CMD:-}" ]; then
-    GH_TOKEN=$(bash -c "$DESLOP_GIT_TOKEN_CMD") || GH_TOKEN=""
+  if [ -n "${DESLOP_GITHUB_BROKER:-}" ]; then
+    GH_TOKEN=$(curl -fsS --max-time 300 --unix-socket "$DESLOP_GITHUB_BROKER" \
+      --get --data-urlencode "repo=$REPO" http://broker/token) || GH_TOKEN=""
   else
     GH_TOKEN="$(cat "${DESLOP_GIT_TOKEN_FILE:-/run/secrets/desloppify/token}" 2>/dev/null)"
   fi

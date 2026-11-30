@@ -1,0 +1,86 @@
+"""The GitHub token broker hands out tokens only for eligible repos, and never logs them."""
+
+import contextlib
+import http.client
+import http.server
+import importlib.util
+import io
+import json
+import os
+import socket
+import tempfile
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).parent
+PROTECTED = {"o/protected", "o/another"}
+
+
+class FakeGitHub(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002
+        pass
+
+    def do_GET(self):
+        repo = self.path.removeprefix("/repos/").removesuffix("/rules/branches/main")
+        rules = [{"type": "pull_request"}] if repo in PROTECTED else [{"type": "deletion"}]
+        body = json.dumps(rules).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+api = http.server.HTTPServer(("127.0.0.1", 0), FakeGitHub)
+threading.Thread(target=api.serve_forever, daemon=True).start()
+
+tmp = Path(tempfile.mkdtemp())
+tool = tmp / "github-app-token"
+tool.write_text("#!/usr/bin/env bash\n"
+                'case $2 in token) echo "secret-token-for-$3" ;;'
+                ' repos) printf "o/protected\\no/open\\no/excluded\\no/another\\n" ;; esac\n')
+tool.chmod(0o755)
+os.environ.update(GITHUB_API=f"http://127.0.0.1:{api.server_address[1]}", GITHUB_APP_TOKEN_TOOL=str(tool))
+
+spec = importlib.util.spec_from_file_location("broker", HERE / "github-token-broker.py")
+assert spec and spec.loader
+broker_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(broker_mod)
+broker = broker_mod.Broker(str(tmp / "app"), {"o/excluded"})
+
+assert broker.token("o/protected") == "secret-token-for-o/protected"
+for repo, why in (("o/open", "no ruleset"), ("o/excluded", "excluded"), ("O/Excluded", "excluded"),
+                  ("../etc", "not a repository"), ("o/..", "not a repository"),
+                  ("o/x?y", "not a repository"), ("o/x/../y", "not a repository")):
+    try:
+        broker.token(repo)
+        raise AssertionError(f"{repo} got a token")
+    except broker_mod.Refused as refused:
+        assert why in str(refused), (repo, refused)
+
+logs = io.StringIO()
+with contextlib.redirect_stderr(logs):
+    assert broker.repos("Go") == ["o/another", "o/protected"], \
+        "only repos that are not excluded and whose main requires a PR, sorted"
+
+sock = str(tmp / "broker.sock")
+server = broker_mod.UnixServer(sock, broker_mod.handler_for(broker))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def get(path):
+    conn = http.client.HTTPConnection("broker")
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.connect(sock)
+    conn.request("GET", path)
+    response = conn.getresponse()
+    return response.status, response.read().decode()
+
+
+with contextlib.redirect_stderr(logs):
+    assert get("/token?repo=o%2Fprotected") == (200, "secret-token-for-o/protected")
+    status, body = get("/token?repo=o%2Fopen")
+    assert status == 403 and "ruleset" in body
+    assert get("/repos?language=Go") == (200, "o/another\no/protected\n")
+    assert get("/nope")[0] == 404
+assert "secret-token" not in logs.getvalue(), "tokens never reach the broker's log"
+print("test_broker: tokens only for eligible repos, never logged")

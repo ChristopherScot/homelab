@@ -169,6 +169,7 @@ quality_publish() {
   fi
 
   quality_record claimed
+  refresh_github_token || return 1
   if ! submit_err=$( (cd "$dir" && gh stack submit) 2>&1 ); then
     echo "FATAL: gh stack submit failed after the gate passed"
     echo "$submit_err" | head -5

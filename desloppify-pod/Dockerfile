@@ -104,6 +104,7 @@ RUN curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.
 ENV PATH="${PATH}:/usr/local/go/bin"
 
 COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/quality-repos.sh desloppify-pod/github-app-token \
+     desloppify-pod/github-token-broker.py \
      desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
 COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \

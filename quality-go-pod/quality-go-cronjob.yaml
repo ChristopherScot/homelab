@@ -82,7 +82,6 @@ spec:
                 - quality-go-0
                 - --
                 - env
-                - DESLOP_QUALITY_EXCLUDE=ChristopherScot/homelab
                 - DESLOP_LANG=go
                 - DESLOP_QUALITY_BUDGET_S=12600
                 - DESLOP_QUALITY_BUDGET_USD=100

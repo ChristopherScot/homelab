@@ -70,7 +70,8 @@ def main() -> int:
     vault = shutil.which("vault") or "/opt/homebrew/bin/vault"
     probe = subprocess.run([vault, "token", "lookup"], capture_output=True)
     if probe.returncode != 0:
-        print("Vault is not logged in. Run `vault login -method=userpass` first.", file=sys.stderr)
+        print("Vault is unreachable or not logged in: check `vault status`, then "
+              "`vault login -method=userpass`.", file=sys.stderr)
         return 1
 
     state = secrets.token_urlsafe(24)
@@ -99,10 +100,18 @@ def main() -> int:
                 return self.reply(400, result["error"])
             try:
                 app = convert(query["code"][0])
-                store(vault, args.vault_path, app)
             except Exception as exc:  # noqa: BLE001 - reported to the person running this
                 result["error"] = f"{type(exc).__name__}: {exc}"
                 return self.reply(500, "Setup failed; see the terminal.")
+            try:
+                store(vault, args.vault_path, app)
+            except Exception as exc:  # noqa: BLE001
+                result["error"] = (
+                    f"created app {app['slug']} (id {app['id']}) but could not store its key: "
+                    f"{type(exc).__name__}. GitHub shows a key only once, so generate a new private "
+                    f"key in the app's settings and store it with `vault kv put kv/{args.vault_path} "
+                    f"app_id={app['id']} slug={app['slug']} private_key=@<file>`, then delete the file.")
+                return self.reply(500, "The app was created but its key was not stored; see the terminal.")
             result.update(id=app["id"], slug=app["slug"])
             self.reply(200, f"<p>Created <b>{html.escape(app['slug'])}</b> and stored its key in Vault. "
                             f'<a href="https://github.com/apps/{html.escape(app["slug"])}/installations/new">'

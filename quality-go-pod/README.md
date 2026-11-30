@@ -14,9 +14,9 @@ from the schoolhouse `quality` pod.
 |---|---|
 | Status | the CronJob ships `suspend: true` until a GitHub credential exists; unsuspend it in `quality-go-cronjob.yaml` |
 | Schedule | 07:00 America/New_York (KEDA wakes the pod at 06:55, releases it at 11:15) |
-| Repos | every non-archived, non-fork Go repo the `ChristopherScot Quality` GitHub App is installed on (install it on ChristopherScot → All repositories), minus `DESLOP_QUALITY_EXCLUDE`; the starting repo rotates daily and the 3.5 h night is shared among the repos still to run |
-| Guard | a repo whose `main` has no ruleset requiring a pull request is skipped |
-| Credentials | the GitHub App's id and private key, `kv/claude-pods/quality-go-app` (`app_id`, `private_key`), mounted from `quality-go-app`; each repo's run mints its own one-hour installation token scoped to that repo, and mints again before each stretch of GitHub work. Created with `bootstrap/github-app-setup.py`. Plus `quality-go-claude` |
+| Repos | every non-archived, non-fork Go repo the `christopherscot-quality` GitHub App is installed on (ChristopherScot → All repositories) whose `main` has a ruleset requiring a PR, except `ChristopherScot/homelab`, which runs the cluster through GitOps and must never be changed by this pod. A night takes as many repos as fit 20 minutes each in its 3.5 h, and the window moves on daily |
+| Guard | the broker lists and serves only repos whose `main` requires a PR; the runner checks again before starting |
+| Credentials | the App's key (`kv/claude-pods/quality-go-app`, created by `bootstrap/github-app-setup.py`) is mounted only in the `github-token-broker` sidecar. The agent's container asks it, over `/run/github-broker/broker.sock`, for a one-hour token scoped to the repo being worked on; it refuses excluded repos and repos without a PR ruleset. Plus `quality-go-claude` |
 | Modules | `GOPROXY` is the cluster's Athens cache |
 | State | `/workspace/.quality-state/<repo>/` holds that repo's logs and reports; its ledger is in `quality-<repo>/` inside it |
 | Reject a PR | add the `quality-rejected` label |
