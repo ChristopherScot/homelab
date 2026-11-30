@@ -83,12 +83,13 @@ def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str
 def _profile_setup(repo: Path, profile: repo_profile.Profile) -> None:
     """Check the environment, then prepare for the tests, from the project directory.
     A failure in either means no verdict can be reached."""
+    where = repo / profile.project_dir
     for command in profile.preflight:
-        step = _shell(command, repo / profile.project_dir if profile.project_dir else repo, timeout=300)
+        step = _shell(command, where, timeout=300)
         if step.returncode != 0:
             raise InfraError(f"preflight `{command}` failed: {_tail(step, 4)}")
     for command in profile.setup:
-        step = _shell(command, repo / profile.project_dir if profile.project_dir else repo, timeout=1200)
+        step = _shell(command, where, timeout=1200)
         if step.returncode != 0:
             raise InfraError(f"test setup `{command}` failed: {_tail(step, 4)}")
 
