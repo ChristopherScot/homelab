@@ -570,22 +570,26 @@ def cmd_pr_body(args) -> int:
     return 0
 
 
-GATE_RESERVE_S = 2400
+GATE_RESERVE_S = {"ts": 2400, "go": 600}
 MIN_AGENT_S = 900
 MAX_AGENT_S = 7200
 MIN_TASK_USD = 3.0
 MAX_TASK_USD = 50.0
 
 
+def min_task_seconds(lang: str) -> int:
+    return GATE_RESERVE_S[lang] + MIN_AGENT_S
+
+
 def next_step(*, published: int, attempted: int, max_prs: int, max_attempts: int,
               elapsed_s: float, budget_s: float, spent_usd: float,
-              budget_usd: float) -> tuple[bool, str, int, float]:
+              budget_usd: float, lang: str = "ts") -> tuple[bool, str, int, float]:
     """Whether to start another task tonight: (go, reason, agent seconds, agent dollars)."""
     if published >= max_prs:
         return False, f"published {published} of {max_prs} PRs", 0, 0.0
     if attempted >= max_attempts:
         return False, f"attempted {attempted} tasks, the most one night may", 0, 0.0
-    seconds = budget_s - elapsed_s - GATE_RESERVE_S
+    seconds = budget_s - elapsed_s - GATE_RESERVE_S[lang]
     if seconds < MIN_AGENT_S:
         return False, "not enough time left for another task and its gate", 0, 0.0
     dollars = budget_usd - spent_usd
@@ -602,7 +606,7 @@ def cmd_next(args) -> int:
     go, reason, seconds, dollars = next_step(
         published=args.published, attempted=args.attempted, max_prs=args.max_prs,
         max_attempts=args.max_attempts, elapsed_s=args.elapsed, budget_s=args.budget_s,
-        spent_usd=spent, budget_usd=args.budget_usd)
+        spent_usd=spent, budget_usd=args.budget_usd, lang=args.lang)
     print(f"go {seconds} {dollars}" if go else f"stop {reason} (spent ${spent:.2f})")
     return 0
 
@@ -682,7 +686,12 @@ def main() -> int:
     nx.add_argument("--budget-s", type=float, required=True)
     nx.add_argument("--budget-usd", type=float, required=True)
     nx.add_argument("--report", action="append", help="tonight's agent reports, to sum their cost")
+    nx.add_argument("--lang", choices=("ts", "go"), default="ts")
     nx.set_defaults(fn=cmd_next)
+
+    mt = sub.add_parser("min-task-seconds", help="the least time one task and its gate need")
+    mt.add_argument("--lang", choices=("ts", "go"), default="ts")
+    mt.set_defaults(fn=lambda a: print(min_task_seconds(a.lang)) or 0)
 
     ru = sub.add_parser("rules")
     ru.add_argument("--project", required=True)
