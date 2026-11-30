@@ -434,9 +434,9 @@ JSON
   # Identity policies are added to every login whatever this role says,
   # and this role resolves to the same entity as `admin`. Do not attach
   # policies to that entity or its groups: approvald checks each login
-  # token carries exactly `approvald` and refuses one that carries more,
-  # so doing so would stop every approval rather than widen it.
-  vault policy write approvald - <<'EOF'
+  # token carries only approvald-request. homelabctl owns the separate
+  # approvald policy used by Kubernetes to read the service configuration.
+  vault policy write approvald-request - <<'EOF'
 path "kv/data/*" {
   capabilities     = ["read", "create"]
   max_wrapping_ttl = "5m"
@@ -464,7 +464,7 @@ EOF
   "allowed_redirect_uris": [
     "https://approve.chrisscotmartin.com/vault/callback"
   ],
-  "token_policies": ["approvald"],
+  "token_policies": ["approvald-request"],
   "token_no_default_policy": true,
   "token_ttl": "2m",
   "token_explicit_max_ttl": "2m",
@@ -475,7 +475,7 @@ else
   # The block above is skipped when the client secret cannot be read.
   # Say so, and name what was not written.
   echo "WARNING: could not read kv/authelia/keys oidc_vault_client_secret;" \
-       "the OIDC config, the approvald policy, and the admin and approvald" \
+       "the OIDC config, the approvald-request policy, and the admin and approvald" \
        "roles were NOT written" >&2
 fi
 
