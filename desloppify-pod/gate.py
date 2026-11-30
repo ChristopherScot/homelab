@@ -8,6 +8,7 @@ the diff must be code rather than commentary.
 
 from __future__ import annotations
 
+import collections
 import json
 import os
 import posixpath
@@ -38,6 +39,80 @@ NEVER_INTRODUCE = (STATIC_ANALYSIS, ERROR_HANDLING)
 GOLANGCI_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golangci.toml")
 
 
+GO_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s:]+\.go):(?P<line>\d+)(?::(?P<col>\d+))?: (?P<message>.+)$")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
+
+
+@dataclass(frozen=True)
+class GoDiagnostic:
+    file: str | None
+    line: int
+    col: int
+    message: str
+
+    def show(self) -> str:
+        return f"{self.file}: {self.message}" if self.file else self.message
+
+
+def parse_go_diagnostics(output: str) -> list[GoDiagnostic]:
+    """Compiler and vet diagnostics, continuation lines folded in; other lines kept as they are."""
+    found: list[GoDiagnostic] = []
+    for raw in output.splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        if raw.startswith(("\t", "    ")) and found:
+            last = found[-1]
+            found[-1] = GoDiagnostic(last.file, last.line, last.col, f"{last.message} {raw.strip()}")
+            continue
+        line = raw.strip().removeprefix("vet: ")
+        match = GO_DIAGNOSTIC.match(line)
+        if match:
+            found.append(GoDiagnostic(match["file"].removeprefix("./"), int(match["line"]),
+                                      int(match["col"] or 0), match["message"]))
+        else:
+            found.append(GoDiagnostic(None, 0, 0, line))
+    return found
+
+
+def changed_lines(diff: str, prefix: str = "") -> dict[str, set[int]]:
+    """Lines each file has after the change that the change added or sits next to, from a -U0 diff."""
+    lines: dict[str, set[int]] = {}
+    current = None
+    for raw in diff.splitlines():
+        if raw.startswith("+++ "):
+            path = raw[4:].removeprefix("b/")
+            current = path[len(prefix):] if prefix and path.startswith(prefix) else path
+            lines.setdefault(current, set())
+        elif current and (hunk := HUNK.match(raw)):
+            start, count = int(hunk["start"]), int(hunk["count"] or 1)
+            lines[current].update(range(start, start + count + 1) if count else (start, start + 1))
+    return lines
+
+
+def new_go_diagnostics(after: str, before: str, changed: dict[str, set[int]]) -> list[str]:
+    """What the change adds. A diagnostic on a line the change touched is always new; one in a
+    changed file is excused only if that file had as many with that message before; one in an
+    untouched file must match exactly, position included; anything unrecognised must match exactly;
+    a "too many errors" cut-off is never excused, since what it hides is unknown."""
+    base = parse_go_diagnostics(before)
+    exact = collections.Counter(base)
+    by_message = collections.Counter((d.file, d.message) for d in base if d.file in changed)
+    added = []
+    for d in parse_go_diagnostics(after):
+        if "too many errors" in d.message:
+            added.append(d.show())
+        elif d.file in changed:
+            if d.line in changed[d.file] or by_message[(d.file, d.message)] == 0:
+                added.append(d.show())
+            else:
+                by_message[(d.file, d.message)] -= 1
+        elif exact[d] > 0:
+            exact[d] -= 1
+        else:
+            added.append(d.show())
+    return added
+
+
 def describe_resolution(lang: str) -> str:
     if lang == "go":
         return ("detectors re-run: every targeted finding is gone, no new staticcheck or "
@@ -50,9 +125,10 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
     """The gate's rules in words, rendered from the constants that enforce them."""
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     if lang == "go":
-        checks = (", ".join(f"`{' '.join(c)}`" for c in GO_CHECKS)
-                  + " pass, changed files are gofmt-formatted, and no test in the module "
-                  "(`go test -race ./...`) fails because of the change")
+        checks = ("`go build ./...` passes, `go vet ./...` reports nothing it does not already "
+                  "report without the change and nothing on a line the change touches, changed "
+                  "files are gofmt-formatted, and no test in the module "
+                  "(`go test -vet=off -race ./...`) fails because of the change")
     else:
         checks = ("lint passes, run one step at a time: "
                   + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
@@ -252,9 +328,11 @@ class TestRun:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(event, dict) or event.get("Action") not in ("pass", "fail"):
+            if not isinstance(event, dict) or event.get("Action") not in ("pass", "fail", "skip"):
                 continue
             any_event = True
+            if event["Action"] == "skip":
+                continue
             package, test = event.get("Package", ""), event.get("Test")
             key = f"{package} > {test}" if test else f"{package} > {PACKAGE_FAILED}"
             if event["Action"] == "fail":

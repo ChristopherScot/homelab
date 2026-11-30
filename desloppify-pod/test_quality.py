@@ -586,6 +586,9 @@ assert go_run.failed == {"example.com/m/ok > TestFail", "example.com/m/bad > (pa
     "a failing test is named; a package that fails outside any test (TestMain, build) fails as a package"
 assert go_run.passed == {"example.com/m/ok > TestPass"}
 assert not gate.TestRun.from_go_test(True, "").ok, "no events at all is not a pass"
+skipped = json.dumps({"Action": "skip", "Package": "m/x"})
+assert gate.TestRun.from_go_test(True, skipped).ok, "a module with no test files passes, with nothing passed"
+assert not gate.TestRun.from_go_test(True, skipped).passed
 
 assert scorecard._govulncheck_reachable((GO_FIX / "govulncheck.json").read_text()) == 1, \
     "only a finding whose trace reaches a function counts, once per advisory"
@@ -646,4 +649,35 @@ for tool, payload in (("Read", {"file_path": "/run/./secrets/claude/token"}),
 assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_string": "x",
                                   "new_string": 'const tokenPath = "/run/secrets/token"'},
                          runner_publishes=True).allow, "code that mentions a secrets path is not reading it"
+known = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
+untouched = {"main.go": {102, 103}}
+assert gate.new_go_diagnostics(known, known, untouched) == [], \
+    "a diagnostic in a file the change does not touch, exactly as it was, is not the change's"
+moved = known.replace(":66:50:", ":67:50:")
+assert gate.new_go_diagnostics(moved, known, untouched), \
+    "in a file the change does not touch, a diagnostic at another position is a different diagnostic"
+touched = {"internal/capture/nvim.go": {10}}
+assert gate.new_go_diagnostics(known.replace(":66:", ":70:"), known, touched) == [], \
+    "in a changed file, a known diagnostic pushed down by an edit above it is still the known one"
+assert gate.new_go_diagnostics(known, known, {"internal/capture/nvim.go": {66}}), \
+    "a diagnostic on a line the change touched is the change's, whatever was there before"
+swap = known.replace(":66:50:", ":90:2:")
+assert gate.new_go_diagnostics(known + swap, known, touched), "a second copy in a changed file is new"
+assert gate.new_go_diagnostics(known, "", untouched), "base passes, change fails: everything is new"
+cycle = "package m/d\n\timports m/e\n\timports m/d: import cycle not allowed in test\n"
+assert gate.new_go_diagnostics(known + cycle, known, untouched), \
+    "an error with no position is new unless the same line was there before, whatever else is known"
+assert gate.new_go_diagnostics(known + "internal/capture/nvim.go:99:1: too many errors\n", known, touched), \
+    "a cut-off hides what it cuts off, so it is never excused"
+args = ("x.go:5:9: not enough arguments in call to f\n\thave (int)\n\twant (int, string)\n",
+        "x.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n")
+assert gate.new_go_diagnostics(args[0], args[1], {}), "continuation lines are part of the diagnostic"
+diff = "+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n+++ b/projects/x/b.go\n@@ -9 +9,0 @@\n-z\n"
+assert gate.changed_lines(diff, "projects/x/") == {"a.go": {4, 5, 6}, "b.go": {9, 10}}, \
+    "the line after an addition counts too: vet reports unreachable code there"
+swap_base = "p/p.go:7:2: unreachable code\n"
+swap_after = "p/p.go:12:2: unreachable code\n"
+swap_diff = "+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n"
+assert gate.new_go_diagnostics(swap_after, swap_base, gate.changed_lines(swap_diff)), \
+    "fixing one unreachable block and adding another in the same file is not a wash"
 print("test_quality: Go gate pinned")
