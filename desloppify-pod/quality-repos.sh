@@ -79,7 +79,11 @@ failed=0 skipped=0 attempted=0
 for ((i = 0; i < tonight; i++)); do
   repo=${repos[$(( (start + i) % count ))]}
   name=${repo##*/}
-  left=$(( budget_s - ($(date +%s) - began) ))
+  if [ "$i" -eq 0 ]; then
+    left=$left_after_discovery
+  else
+    left=$(( budget_s - ($(date +%s) - began) ))
+  fi
   share=$(( left / (tonight - i) ))
   if [ "$share" -lt "$min_share_s" ]; then
     echo "quality_repos_stop repo=$repo reason=\"${share}s left for it, under ${min_share_s}s\""

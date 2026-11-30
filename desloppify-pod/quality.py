@@ -337,23 +337,28 @@ def _unformatted(repo: Path, files: list[str], base: str) -> tuple[list[str], li
     if not present:
         return [], []
     out = _run(["gofmt", "-l", *present], cwd=repo)
-    if out.returncode and not out.stdout.strip():
-        return [f"gofmt failed: {_tail(out, 2)}"], []
+    if out.returncode:
+        return [f"gofmt cannot read the changed files: {_tail(out, 2)}"], []
     hunks = gate.diff_hunks(_run(["git", "diff", "-U0", f"{base}..HEAD", "--", *present], cwd=repo).stdout)
     changed, inherited = [], []
     for path in out.stdout.split():
         after = (repo / path).read_text()
+        after_formatted = _gofmt(after)
         shown = _run(["git", "show", f"{base}:{path}"], cwd=repo)
-        before = (shown.stdout, _gofmt(shown.stdout)) if shown.returncode == 0 else None
-        if gate.formatting_is_the_changes((after, _gofmt(after)), before, hunks.get(path, [])):
+        base_formatted = _gofmt(shown.stdout) if shown.returncode == 0 else None
+        before = (shown.stdout, base_formatted) if base_formatted is not None else None
+        if after_formatted is None or gate.formatting_is_the_changes(
+                (after, after_formatted), before, hunks.get(path, [])):
             changed.append(path)
         else:
             inherited.append(path)
     return changed, inherited
 
 
-def _gofmt(source: str) -> str:
-    return subprocess.run(["gofmt"], input=source, capture_output=True, text=True, timeout=120).stdout
+def _gofmt(source: str) -> str | None:
+    """gofmt's output for the source, or None if gofmt cannot parse it."""
+    proc = subprocess.run(["gofmt"], input=source, capture_output=True, text=True, timeout=120)
+    return proc.stdout if proc.returncode == 0 else None
 
 
 def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:

@@ -654,6 +654,10 @@ for tool, payload in (("Grep", {"path": "../../run", "pattern": "."}),
                       ("Glob", {"pattern": "/run/./secrets/**"}), ("Glob", {"pattern": "/run/secrets/*/token"}),
                       ("Glob", {"pattern": "/**/oauth*"})):
     assert not policy.check_tool(tool, payload, runner_publishes=True).allow, payload
+for payload in ({"pattern": "/run/{secrets,x}/**"}, {"pattern": "/run/@(secrets)/**"},
+                {"pattern": "/run/!(x)/**"}, {"path": "src", "pattern": "../../../run/secrets/**"}):
+    assert not policy.check_tool("Glob", payload, runner_publishes=True).allow, payload
+assert policy.check_tool("Glob", {"path": "src", "pattern": "**/*.go"}, runner_publishes=True).allow
 assert policy.check_tool("Grep", {"path": "/workspace/repo", "pattern": "/run/secrets/"},
                          runner_publishes=True).allow, "searching code for a secrets path is not reading one"
 assert policy.check_tool("Glob", {"path": "/workspace/repo", "pattern": "**/*.go"}, runner_publishes=True).allow
@@ -726,4 +730,8 @@ assert not gate.formatting_is_the_changes((doc_dirty + "func G() {}\n", doc_fmt 
     "the same complaint gofmt made before, at the same place, is inherited"
 mapped = gate.diff_hunks("diff --git a b\n+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n", "projects/x/")
 assert [gate.base_line(mapped["a.go"], n) for n in (3, 4, 5, 6)] == [3, None, None, 4]
+import shutil  # noqa: E402
+if shutil.which("gofmt"):
+    assert quality._gofmt("package a\n\nfunc (\n") is None, "a file gofmt cannot parse has no formatted form"
+    assert quality._gofmt("package a\n") == "package a\n"
 print("test_quality: Go gate pinned")
