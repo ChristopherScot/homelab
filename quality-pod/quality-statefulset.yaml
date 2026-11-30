@@ -99,6 +99,8 @@ spec:
               value: "false"
             - name: HASURA_GRAPHQL_ADMIN_SECRET
               value: myadminsecretkey
+            - name: HASURA_GRAPHQL_JWT_SECRET
+              value: '{"type":"HS256","key":"573249883b6f028c524704ef061a37887777cadabee29223955d3f5bf2a2af0a"}'
           readinessProbe:
             httpGet:
               path: /healthz
@@ -153,9 +155,14 @@ spec:
               value: 16506996+ChristopherScot@users.noreply.github.com
             - name: GIT_COMMITTER_EMAIL
               value: 16506996+ChristopherScot@users.noreply.github.com
+            - name: DESLOP_PROFILE
+              value: /etc/quality/profile.json
           volumeMounts:
             - name: home
               mountPath: /home/node
+            - name: quality-profile
+              mountPath: /etc/quality
+              readOnly: true
             - name: workspace
               mountPath: /workspace
             - name: quality-git
@@ -174,6 +181,9 @@ spec:
       volumes:
         - name: test-pgdata
           emptyDir: {}
+        - name: quality-profile
+          configMap:
+            name: quality-profile
         - name: quality-git
           secret:
             secretName: quality-git

@@ -28,7 +28,6 @@ SUPPRESSION = re.compile("|".join(re.escape(m).replace(r"\ ", r"\s*")
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
-LINT_STEPS = ("lint:typecheck", "lint:oxlint", "lint:biome")
 GO_CHECKS = (("go", "build", "./..."), ("go", "vet", "./..."))
 GO_BUILD_CONSTRAINT = re.compile(r"^//go:build |^//go:linkname |^//export ", re.M)
 GO_PLATFORM_FILE = re.compile(
@@ -197,7 +196,7 @@ def describe_resolution(lang: str) -> str:
             "an import the change adds")
 
 
-def describe_rules(project: str, lang: str = "ts") -> list[str]:
+def describe_rules(project: str, lang: str = "ts", checks: tuple[str, ...] = ()) -> list[str]:
     """The gate's rules in words, rendered from the constants that enforce them."""
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     if lang == "go":
@@ -206,9 +205,8 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
                   "the change wrote is gofmt-formatted, and no test in the module "
                   "(`go test -vet=off -race ./...`) fails because of the change")
     else:
-        checks = ("lint passes, run one step at a time: "
-                  + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
-                  + ", and no test related to the changed files fails because of the change")
+        tests = "no test related to the changed files fails because of the change"
+        checks = (", ".join(f"`{c}`" for c in checks) + f" pass, and {tests}") if checks else tests
     where = "the repository" if project in ("", ".") else f"`{project}`"
     return [
         "every targeted finding is gone when the detectors re-run",

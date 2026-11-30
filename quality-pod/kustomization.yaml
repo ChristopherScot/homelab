@@ -5,6 +5,11 @@ resources:
   - quality-scaledobject.yaml
   - quality-secrets.yaml
   - quality-statefulset.yaml
+configMapGenerator:
+  - name: quality-profile
+    namespace: claude-pods
+    files:
+      - profile.json
 images:
   - name: ghcr.io/christopherscot/desloppify-pod
     newTag: latest

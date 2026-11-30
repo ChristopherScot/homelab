@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import gate  # noqa: E402
+import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
 from findings import (  # noqa: E402
     COMPLEXITY,
@@ -55,7 +56,6 @@ ENABLED_BY_LANG = {
 }
 ENABLED = ENABLED_BY_LANG["ts"]
 NOTHING_TO_PLAN = 3
-LINT_STEPS = gate.LINT_STEPS
 
 
 class InfraError(RuntimeError):
@@ -64,6 +64,22 @@ class InfraError(RuntimeError):
 
 def _scope(project: str) -> Scope:
     return Scope(project=project, excluded=EXCLUDED)
+
+
+def _shell(command: str, repo: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
+    """A profile command, run with bash from the repository root."""
+    return _run(["bash", "-c", command], cwd=repo, timeout=timeout)
+
+
+def cmd_install(args) -> int:
+    repo = Path(args.repo_dir)
+    for command in repo_profile.load().install:
+        step = _shell(command, repo, timeout=3600)
+        if step.returncode != 0:
+            print(f"FATAL: `{command}` failed")
+            print(_tail(step, 15))
+            return 1
+    return 0
 
 
 def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
@@ -473,19 +489,22 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
                raw_dir: Path) -> tuple[list[str], list[str], str | None]:
     """Returns (problems with the change, checks that ran, why no verdict was reached)."""
     checks: list[str] = []
-    for step in LINT_STEPS:
-        lint = _run(["yarn", step], cwd=repo, timeout=2400)
-        if lint.returncode != 0:
-            return [f"yarn {step} fails: {_tail(lint)}"], checks, None
-    checks.append("lint passes (" + ", ".join(f"`yarn {s}`" for s in LINT_STEPS) + ")")
+    profile = repo_profile.load()
+    for command in profile.checks:
+        step = _shell(command, repo, timeout=2400)
+        if step.returncode != 0:
+            return [f"`{command}` fails: {_tail(step)}"], checks, None
+    if profile.checks:
+        checks.append(", ".join(f"`{c}`" for c in profile.checks) + " pass")
 
     sources = _related_sources(repo, project, changed)
     if not sources:
         checks.append("tests not run: no remaining TS/JS file changed")
         return [], checks, None
-    migrate = _run(["yarn", "test:db:migrate"], cwd=repo / project, timeout=1200)
-    if migrate.returncode != 0:
-        raise InfraError(f"test database migration failed: {_tail(migrate, 4)}")
+    for command in profile.setup:
+        step = _shell(command, repo, timeout=1200)
+        if step.returncode != 0:
+            raise InfraError(f"test setup `{command}` failed: {_tail(step, 4)}")
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     vitest = _vitest(repo / project)
@@ -670,7 +689,8 @@ def cmd_next(args) -> int:
 
 
 def cmd_rules(args) -> int:
-    sys.stdout.write("\n".join(f"- {rule}" for rule in gate.describe_rules(args.project, args.lang))
+    sys.stdout.write("\n".join(f"- {rule}" for rule in gate.describe_rules(args.project, args.lang,
+                                                                      repo_profile.load().checks))
                      + "\n")
     return 0
 
@@ -746,6 +766,10 @@ def main() -> int:
     nx.add_argument("--report", action="append", help="tonight's agent reports, to sum their cost")
     nx.add_argument("--lang", choices=("ts", "go"), default="ts")
     nx.set_defaults(fn=cmd_next)
+
+    ins = sub.add_parser("install", help="install the project's dependencies, as its profile says")
+    ins.add_argument("--repo-dir", required=True)
+    ins.set_defaults(fn=cmd_install)
 
     mt = sub.add_parser("min-task-seconds", help="the least time one task and its gate need")
     mt.add_argument("--lang", choices=("ts", "go"), default="ts")

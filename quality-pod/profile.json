@@ -1,0 +1,11 @@
+{
+  "project": "projects/webapp",
+  "lang": "ts",
+  "install": ["yarn install --immutable"],
+  "checks": ["yarn lint:typecheck", "yarn lint:oxlint", "yarn lint:biome"],
+  "setup": [
+    "cd projects/webapp && yarn test:db:migrate",
+    "cd projects/webapp && HASURA_ENDPOINT=http://localhost:8078 yarn hasura:metadata:apply"
+  ],
+  "agent_notes": "Run the lint checks one at a time, never `yarn lint`: it runs all three in parallel, and two type-checkers over the whole webapp exceed this pod's memory. Postgres, Redis and Hasura run beside you, on the ports `src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts with `docker compose`, and there is no Docker here."
+}

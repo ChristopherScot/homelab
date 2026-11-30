@@ -76,21 +76,7 @@ quality_check_project() {
 }
 
 quality_install_deps() {
-  local out
-  if [ "$QUALITY_LANG" = go ]; then
-    if ! out=$( (cd "$dir/$PROJECT_PATH" && go mod download) 2>&1 ); then
-      echo "FATAL: go mod download failed on $branch"
-      printf '%s\n' "$out" | tail -10
-      return 1
-    fi
-    return 0
-  fi
-  if ! out=$( (cd "$dir" && yarn install --immutable) 2>&1 ); then
-    echo "FATAL: yarn install --immutable failed on $branch"
-    printf '%s\n' "$out" | grep -E 'YN0001|YN0009|YN0028|Error|error' | tail -10
-    printf '%s\n' "$out" | tail -5
-    return 1
-  fi
+  quality install --repo-dir "$dir" || { echo "FATAL: installing dependencies failed on $branch"; return 1; }
 }
 
 quality_prepare() {

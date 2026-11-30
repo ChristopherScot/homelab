@@ -735,3 +735,44 @@ if shutil.which("gofmt"):
     assert quality._gofmt("package a\n\nfunc (\n") is None, "a file gofmt cannot parse has no formatted form"
     assert quality._gofmt("package a\n") == "package a\n"
 print("test_quality: Go gate pinned")
+
+# --- repository profiles -------------------------------------------------------
+
+import os  # noqa: E402
+import repo_profile  # noqa: E402
+
+app = repo_profile.load(str(Path(__file__).parent.parent / "quality-pod" / "profile.json"))
+assert app.lang == "ts" and app.project_dir == "projects/webapp"
+assert any("hasura:metadata:apply" in c for c in app.setup), \
+    "the app's tests run against Hasura with its metadata applied, as its CI does"
+for command in app.checks + app.setup:
+    assert policy.check_tool("Bash", {"command": command}, runner_publishes=True).allow, \
+        f"the agent is told to run {command!r}, so its policy must allow it"
+rules = gate.describe_rules(app.project, app.lang, app.checks)
+assert all(f"`{c}`" in " ".join(rules) for c in app.checks), "the rules name the checks the gate runs"
+
+saved = {k: os.environ.pop(k, None) for k in ("DESLOP_PROFILE", "DESLOP_LANG", "DESLOP_PROJECT_PATH")}
+try:
+    bare = repo_profile.load("")
+    assert bare.lang == "ts" and bare.checks == () and bare.setup == () and bare.install
+    os.environ.update(DESLOP_LANG="go", DESLOP_PROJECT_PATH=".")
+    go = repo_profile.load("")
+    assert go.lang == "go" and go.install == ("cd . && go mod download",), \
+        "a Go repo needs no profile; its defaults come from the language"
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp) / "p.json"
+        for content, why in (('{"lang": "rust"}', "unknown language"), ('{"checkz": []}', "unknown profile fields"),
+                             ('{"setup": "yarn x"}', "must be a list")):
+            bad.write_text(content)
+            try:
+                repo_profile.load(str(bad))
+                raise AssertionError(f"{content} was accepted")
+            except ValueError as err:
+                assert why in str(err), (content, err)
+finally:
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+print("test_quality: repository profiles pinned")
