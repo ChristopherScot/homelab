@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
 # Runs the quality source over several repos in one night, one PR at most
-# per repo. The night's time is shared between the repos still to run, so a
-# repo that finishes early or is skipped hands its time to the rest, and the
-# starting repo rotates daily so the same one is not always squeezed.
+# per repo. A night takes as many repos as its budget gives each at least
+# DESLOP_QUALITY_MIN_REPO_S, and the window moves on by that many repos each
+# day, so a long list is covered over several nights. The night's time is
+# shared between the repos still to run, so a repo that finishes early or is
+# skipped hands its time to the rest.
 #
-#   DESLOP_QUALITY_REPOS     space-separated owner/name list (required)
+#   DESLOP_QUALITY_REPOS     space-separated owner/name list; without one, the
+#                            GitHub token broker's eligible repos in DESLOP_LANG
+#   DESLOP_GITHUB_BROKER     the broker's unix socket
 #   DESLOP_LANG              language of every repo in the list (default go)
 #   DESLOP_QUALITY_BUDGET_S  the whole night's time (default 12600)
 #   DESLOP_QUALITY_BUDGET_USD the whole night's spend (default 100)
 #   DESLOP_QUALITY_STATE_ROOT one state directory per repo is made under it
 set -uo pipefail
 
-read -r -a repos <<<"${DESLOP_QUALITY_REPOS:-}"
+broker="${DESLOP_GITHUB_BROKER:-}"
+declare -A LANGUAGE_NAMES=([go]=Go [ts]=TypeScript)
+language="${DESLOP_LANG:-go}"
+
+repo_list="${DESLOP_QUALITY_REPOS:-}"
+if [ -z "$repo_list" ] && [ -n "$broker" ]; then
+  if ! repo_list=$(curl -fsS --max-time 900 --unix-socket "$broker" --get \
+         --data-urlencode "language=${LANGUAGE_NAMES[$language]}" http://broker/repos); then
+    echo "FATAL: could not list repositories from the GitHub token broker" >&2
+    exit 1
+  fi
+fi
+read -r -a repos <<<"$(tr '\n' ' ' <<<"$repo_list" | xargs -n1 2>/dev/null | sort -u | tr '\n' ' ')"
 if [ "${#repos[@]}" -eq 0 ]; then
-  echo "FATAL: DESLOP_QUALITY_REPOS is empty" >&2
+  echo "FATAL: no repositories to work on" >&2
   exit 1
 fi
 
@@ -23,24 +39,37 @@ budget_s="${DESLOP_QUALITY_BUDGET_S:-12600}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
 min_share_s="${DESLOP_QUALITY_MIN_REPO_S:-1200}"
 count=${#repos[@]}
-start=$(( 10#$(date +%j) % count ))
+tonight=$(( budget_s / min_share_s ))
+[ "$tonight" -gt "$count" ] && tonight=$count
+if [ "$tonight" -lt 1 ]; then
+  echo "FATAL: a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
+  exit 1
+fi
+day=$(( 10#$(date +%j) ))
+if [ "$tonight" -lt "$count" ]; then
+  start=$(( (day * tonight) % count ))
+else
+  start=$(( day % count ))
+fi
 began=$(date +%s)
-usd_share=$(awk -v t="$budget_usd" -v n="$count" 'BEGIN { printf "%.2f", t / n }')
+usd_share=$(awk -v t="$budget_usd" -v n="$tonight" 'BEGIN { printf "%.2f", t / n }')
+echo "quality_repos_night eligible=$count tonight=$tonight language=$language"
 
-failed=0 skipped=0
-for ((i = 0; i < count; i++)); do
+failed=0 skipped=0 attempted=0
+for ((i = 0; i < tonight; i++)); do
   repo=${repos[$(( (start + i) % count ))]}
   name=${repo##*/}
   left=$(( budget_s - ($(date +%s) - began) ))
-  share=$(( left / (count - i) ))
+  share=$(( left / (tonight - i) ))
   if [ "$share" -lt "$min_share_s" ]; then
     echo "quality_repos_stop repo=$repo reason=\"${share}s left for it, under ${min_share_s}s\""
     break
   fi
   echo "quality_repo_start repo=$repo budget_s=$share budget_usd=$usd_share $(date -Is)"
+  attempted=$((attempted + 1))
   DESLOP_SOURCE=quality \
   DESLOP_REPO="$repo" \
-  DESLOP_LANG="${DESLOP_LANG:-go}" \
+  DESLOP_LANG="$language" \
   DESLOP_PROJECT_PATH=. \
   DESLOP_BRANCH_SLUG="$name" \
   DESLOP_STATE_DIR="$state_root/$name" \
@@ -57,5 +86,5 @@ for ((i = 0; i < count; i++)); do
   esac
   echo "quality_repo_done repo=$repo rc=$rc log=$state_root/$name/quality-$(date +%Y%m%d).log"
 done
-echo "=== quality repos complete ($failed failed, $skipped skipped, of $count) $(date -Is) ==="
-[ "$failed" -eq 0 ]
+echo "=== quality repos complete ($attempted attempted, $failed failed, $skipped skipped, of $count eligible) $(date -Is) ==="
+[ "$failed" -eq 0 ] && [ "$attempted" -gt 0 ]

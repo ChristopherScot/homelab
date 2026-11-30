@@ -430,6 +430,7 @@ FORBIDDEN: list[tuple[re.Pattern[str], str]] = [
     # so it holds for `cat`, `grep`, `sed` or anything else permitted.
     (re.compile(r"\.claude/\.credentials\.json"), "credentials are not readable"),
     (re.compile(r"/run/secrets/"), "secrets are not readable"),
+    (re.compile(r"/run/github-broker"), "the GitHub token broker is the runner's, not the agent's"),
     (re.compile(r"\.git/config\b"), "git config is not read or written directly"),
     (re.compile(r"^rm\s+.*(-[a-zA-Z]*[rR][a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*[rR])"),
      "recursive force-delete"),
@@ -449,6 +450,9 @@ FORBIDDEN: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bhttps?://[^@\s/]+@"),
      "a URL with inline credentials"),
 ]
+
+PRIVATE_PATHS = re.compile(r"^/run/secrets(/|$)|^/run/github-broker|(^|/)\.git/config$|^/run/secret\*|^/run/\*")
+PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
 
 ALLOWED_TOOLS = {
     "Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -939,5 +943,8 @@ def check_tool(name: str, payload: dict, *, runner_publishes: bool = False) -> D
                                    "lint:oxlint and lint:biome one at a time")
         return check_bash(command)
     if name in ALLOWED_TOOLS:
+        if any(isinstance(payload.get(k), str) and payload[k].startswith("/")
+               and PRIVATE_PATHS.search(os.path.normpath(payload[k])) for k in PATH_FIELDS):
+            return Decision(False, "secrets and the GitHub token broker are not the agent's to read")
         return Decision(True, f"{name} allowed")
     return Decision(False, f"{name} is not available to this pod")

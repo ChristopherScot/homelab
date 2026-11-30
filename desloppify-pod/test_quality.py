@@ -628,4 +628,18 @@ with tempfile.TemporaryDirectory() as tmp:
 
 assert quality._go_files(".", ["a/gone.go", "README.md", "b/x_test.go"]) == ["a/gone.go", "b/x_test.go"], \
     "deleted Go files still count as changed, so their package is still tested"
+for tool, payload in (("Read", {"file_path": "/run/secrets/github-app/private_key"}),
+                      ("Grep", {"pattern": "BEGIN", "path": "/run/secrets"}),
+                      ("Glob", {"pattern": "*", "path": "/run/github-broker"}),
+                      ("Read", {"file_path": "/workspace/repo/.git/config"})):
+    assert not policy.check_tool(tool, payload, runner_publishes=True).allow, (tool, payload)
+assert not policy.check_tool("Bash", {"command": "curl --unix-socket /run/github-broker/broker.sock http://x/token"},
+                             runner_publishes=True).allow
+assert policy.check_tool("Read", {"file_path": "/workspace/repo/main.go"}, runner_publishes=True).allow
+for tool, payload in (("Read", {"file_path": "/run/./secrets/claude/token"}),
+                      ("Glob", {"pattern": "/run/secret*/**"})):
+    assert not policy.check_tool(tool, payload, runner_publishes=True).allow, payload
+assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_string": "x",
+                                  "new_string": 'const tokenPath = "/run/secrets/token"'},
+                         runner_publishes=True).allow, "code that mentions a secrets path is not reading it"
 print("test_quality: Go gate pinned")

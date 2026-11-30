@@ -39,5 +39,65 @@ check "a failed repo fails the night but the rest still run" '[ "$rc" -ne 0 ] &&
 DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
 check "an empty repo list refuses to run" '[ $? -ne 0 ]'
 
+# Without a list, repos come from the GitHub token broker, sorted.
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/curl" <<'R'
+#!/usr/bin/env bash
+case "$*" in
+  *--unix-socket*language=Go*http://broker/repos*) printf '%s\n' $FAKE_REPOS ;;
+  *) exit 22 ;;
+esac
+R
+chmod +x "$tmp/bin/curl"
+cat > "$tmp/runner2" <<'R'
+#!/usr/bin/env bash
+echo "$DESLOP_REPO" >> "$CALLS"
+R
+chmod +x "$tmp/runner2"
+night() { # <repos the broker lists> [budget_s]
+  : > "$tmp/calls"
+  PATH="$tmp/bin:$PATH" FAKE_REPOS="$1" CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" \
+    DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_GITHUB_BROKER="$tmp/sock" DESLOP_QUALITY_REPOS="" \
+    DESLOP_QUALITY_BUDGET_S="${2:-3600}" DESLOP_QUALITY_MIN_REPO_S=1200 \
+    bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
+}
+night "o/y o/x"; rc=$?
+check "the broker's repos are worked on" '[ "$rc" -eq 0 ] && grep -qx o/x "$tmp/calls" && grep -qx o/y "$tmp/calls"'
+
+eleven="o/a o/b o/c o/d o/e o/f o/g o/h o/i o/j o/k"
+night "$eleven" 12600; rc=$?
+check "more repos than the night fits: it takes as many as fit, not none" \
+  '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 10 ] && grep -q "eligible=11 tonight=10" "$tmp/out"'
+night "$eleven" 1200
+first=$(cat "$tmp/calls")
+check "a night that fits one repo works on one" '[ "$(wc -l < "$tmp/calls")" -eq 1 ]'
+want=$(echo $eleven | tr ' ' '\n' | sed -n "$(( (10#$(date +%j) % 11) + 1 ))p")
+check "the window moves on daily, through the sorted list" '[ "$first" = "$want" ]'
+night "$eleven" 300; rc=$?
+check "a night too short for any repo fails rather than reporting success" \
+  '[ "$rc" -ne 0 ] && [ ! -s "$tmp/calls" ]'
+
+PATH="$tmp/bin:$PATH" FAKE_REPOS="" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" \
+  DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
+check "an empty discovery fails the night" '[ $? -ne 0 ]'
+PATH="$tmp/bin:$PATH" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" DESLOP_LANG=ts \
+  DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
+check "a broker that refuses fails the night rather than running nothing quietly" '[ $? -ne 0 ]'
+
+# The JWT the token tool signs verifies against the app's public key.
+if command -v openssl >/dev/null; then
+  mkdir -p "$tmp/app"
+  openssl genrsa -out "$tmp/app/private_key" 2048 2>/dev/null
+  echo 12345 > "$tmp/app/app_id"
+  jwt=$(bash "$HERE/github-app-token" "$tmp/app" jwt)
+  IFS=. read -r h p s <<<"$jwt"
+  unb64() { local v=$(tr '_-' '/+' <<<"$1"); while [ $(( ${#v} % 4 )) -ne 0 ]; do v="$v="; done; openssl base64 -d -A <<<"$v"; }
+  openssl rsa -in "$tmp/app/private_key" -pubout -out "$tmp/pub" 2>/dev/null
+  unb64 "$s" > "$tmp/sig"
+  check "the JWT is RS256-signed by the app's key" 'printf "%s.%s" "$h" "$p" | openssl dgst -sha256 -verify "$tmp/pub" -signature "$tmp/sig" >/dev/null'
+  check "the JWT names the app and expires within ten minutes" \
+    'unb64 "$p" | jq -e ".iss == \"12345\" and (.exp - .iat) <= 600" >/dev/null'
+fi
+
 [ "$fail" -eq 0 ] && echo "test-quality-repos: ok"
 exit "$fail"

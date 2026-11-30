@@ -101,9 +101,23 @@ trap publish_log EXIT
 
 echo "=== nightly-desloppify source=$SOURCE $(date -Is) ==="
 
-GH_TOKEN="$(cat "${DESLOP_GIT_TOKEN_FILE:-/run/secrets/desloppify/token}" 2>/dev/null)"
-export GH_TOKEN
-if [ -z "$GH_TOKEN" ]; then echo "FATAL: no GitHub token"; exit 1; fi
+# A GitHub App token lives an hour, so with DESLOP_GITHUB_BROKER a fresh one
+# is fetched before each stretch of GitHub work, and the clone's remote is
+# pointed at it. A token file (a PAT) is simply read again.
+refresh_github_token() {
+  if [ -n "${DESLOP_GITHUB_BROKER:-}" ]; then
+    GH_TOKEN=$(curl -fsS --max-time 300 --unix-socket "$DESLOP_GITHUB_BROKER" \
+      --get --data-urlencode "repo=$REPO" http://broker/token) || GH_TOKEN=""
+  else
+    GH_TOKEN="$(cat "${DESLOP_GIT_TOKEN_FILE:-/run/secrets/desloppify/token}" 2>/dev/null)"
+  fi
+  export GH_TOKEN
+  if [ -z "$GH_TOKEN" ]; then echo "FATAL: no GitHub token"; return 1; fi
+  if [ -n "${dir:-}" ] && [ -d "$dir/.git" ]; then
+    git -C "$dir" remote set-url origin "https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
+  fi
+}
+refresh_github_token || exit 1
 
 # Work account first, personal held in reserve. A rate limit is per
 # account and ends a run in under two seconds with no tool calls and no
@@ -148,6 +162,7 @@ if [ ! -d "$dir/.git" ]; then
   echo "cloning $REPO"
   git clone --quiet "https://x-access-token:$GH_TOKEN@github.com/$REPO.git" "$dir" || exit 1
 fi
+refresh_github_token || exit 1
 
 # git's own refusal to push to a protected branch, independent of the
 # agent's tool policy. A push the policy never sees - issued by the

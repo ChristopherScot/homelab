@@ -92,6 +92,13 @@ jobs:
       - name: The multi-repo quality night shares its time and skips unprotected repos
         run: desloppify-pod/test-quality-repos.sh
 
+      - name: The runner refreshes its GitHub token from the broker, or a PAT file
+        run: desloppify-pod/test-token-refresh.sh
+
+      - name: The GitHub token broker serves only eligible repos and never logs tokens
+        working-directory: desloppify-pod
+        run: python3 test_broker.py
+
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
 
@@ -115,6 +122,11 @@ jobs:
         env:
           POD: quality-go
           POD_DIR: ${{ github.workspace }}/quality-go-pod
+          EXPECTED_PROPERTIES: |-
+            app_id
+            claude_oauth_token
+            claude_oauth_token_personal
+            private_key
         run: |
           set -e
           desloppify-pod/test-cronjob.sh
