@@ -40,11 +40,11 @@ from claude_agent_sdk import (  # noqa: E402
 )
 
 import gate  # noqa: E402
+import repo_profile  # noqa: E402
 import policy  # noqa: E402
 import report as report_mod  # noqa: E402
 
 PROJECT_PATH = os.environ.get("DESLOP_PROJECT_PATH", "projects/webapp")
-LANG = os.environ.get("DESLOP_LANG", "ts")
 
 REPORT_SCHEMA = {
     "type": "json_schema",
@@ -242,34 +242,35 @@ GO_GUIDANCE = {
 }
 
 
-def _ts_verification() -> str:
-    lint_steps = "\n".join(f"    yarn {step:<38} # from the repo root" for step in gate.LINT_STEPS)
+def _ts_verification(profile: repo_profile.Profile) -> str:
+    where = profile.project_dir or "the repo root"
+    checks = "\n".join(f"    {c}" for c in profile.checks) or "    (no checks configured)"
+    setup = "".join(f"    {c:<44} # from {where}, once\n" for c in profile.setup)
     return _commit_first(
-        f"the lint steps pass:\n\n{lint_steps}",
+        f"these checks pass, run one at a time from the repo root:\n\n{checks}",
         f"""\
-    yarn test:db:migrate                       # from {PROJECT_PATH}, once
-    yarn vitest related --run <changed files>  # from {PROJECT_PATH}""",
-        """\
-Run the lint steps one at a time, never `yarn lint`: it runs all three in
-parallel, and two type-checkers over the whole webapp exceed this pod's
-memory. Postgres, Redis and Hasura run beside you, on the ports
-`src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts
-with `docker compose`, and there is no Docker here.""")
+{setup}    yarn vitest related --run <changed files>    # from {where}""",
+        profile.agent_notes)
 
 
-def _go_verification() -> str:
-    where = "the repo root" if PROJECT_PATH in ("", ".") else f"`{PROJECT_PATH}`"
+def _go_verification(profile: repo_profile.Profile) -> str:
+    where = f"`{profile.project_dir}`" if profile.project_dir else "the repo root"
+    checks = "".join(f"    {c:<44} # from the repo root\n" for c in profile.checks)
+    setup = "".join(f"    {c:<44} # once, before the tests\n" for c in profile.setup)
+    notes = f"""\
+The Go commands run from {where}. golangci-lint is the detector that reported
+the findings, so it also tells you whether they are gone."""
+    if profile.agent_notes:
+        notes += "\n\n" + profile.agent_notes
     return _commit_first(
         f"""\
 these pass:
 
-    gofmt -d <changed files>             # must change nothing you wrote
+{checks}    gofmt -d <changed files>             # must change nothing you wrote
     go build ./... && go vet ./...
     golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
-        "    go test -vet=off -race ./...",
-        f"""\
-All of these run from {where}. golangci-lint is the detector that reported
-the findings, so it also tells you whether they are gone.""")
+        f"{setup}    go test -vet=off -race ./...",
+        notes)
 
 
 def _commit_first(before_commit: str, tests: str, notes: str) -> str:
@@ -298,8 +299,10 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
     listing = "\n".join(
         f"- `{f['path']}{':' + str(f['line']) if f.get('line') else ''}` - {f['message']}"
         for f in task["findings"])
-    guidance = GUIDANCE[LANG].get(task["category"], "").format(project=PROJECT_PATH)
-    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH, LANG))
+    profile = repo_profile.load()
+    guidance = GUIDANCE[profile.lang].get(task["category"], "").format(project=profile.project)
+    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(profile.project, profile.lang,
+                                                                    profile.checks))
     return f"""\
 You are fixing a specific set of findings in {args.repo}, checked out at
 {args.dir} on branch `{args.branch}`.
@@ -328,7 +331,7 @@ Follow the repository's own CLAUDE.md conventions.
 
 ## Commit first, then verify
 
-{VERIFICATION[LANG]()}
+{VERIFICATION[profile.lang](profile)}
 
 ## Shell calls
 
