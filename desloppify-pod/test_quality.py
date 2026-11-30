@@ -643,6 +643,16 @@ for tool, payload in (("Read", {"file_path": "/run/secrets/github-app/private_ke
 assert not policy.check_tool("Bash", {"command": "curl --unix-socket /run/github-broker/broker.sock http://x/token"},
                              runner_publishes=True).allow
 assert policy.check_tool("Read", {"file_path": "/workspace/repo/main.go"}, runner_publishes=True).allow
+for tool, payload in (("Grep", {"path": "/run", "pattern": "."}), ("Grep", {"path": "/", "pattern": "."}),
+                      ("Glob", {"path": "/run", "pattern": "secrets/**"}), ("Glob", {"pattern": "/run/?ecrets/**"}),
+                      ("Grep", {"path": "/workspace/repo/.git", "pattern": "token"})):
+    assert not policy.check_tool(tool, payload, runner_publishes=True).allow, \
+        f"{tool} may not search a directory that holds something private: {payload}"
+assert policy.check_tool("Grep", {"path": "/workspace/repo", "pattern": "/run/secrets/"},
+                         runner_publishes=True).allow, "searching code for a secrets path is not reading one"
+assert policy.check_tool("Glob", {"path": "/workspace/repo", "pattern": "**/*.go"}, runner_publishes=True).allow
+assert policy.check_tool("Glob", {"path": "/workspace/repo", "pattern": "**/*"}, runner_publishes=True).allow, \
+    "listing the repo is fine; reading .git/config is what is refused"
 for tool, payload in (("Read", {"file_path": "/run/./secrets/claude/token"}),
                       ("Glob", {"pattern": "/run/secret*/**"})):
     assert not policy.check_tool(tool, payload, runner_publishes=True).allow, payload
@@ -650,34 +660,40 @@ assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_st
                                   "new_string": 'const tokenPath = "/run/secrets/token"'},
                          runner_publishes=True).allow, "code that mentions a secrets path is not reading it"
 known = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
-untouched = {"main.go": {102, 103}}
+def hunks(text):
+    return gate.diff_hunks(text)
+untouched = hunks("+++ b/main.go\n@@ -102,5 +101,0 @@\n")
 assert gate.new_go_diagnostics(known, known, untouched) == [], \
     "a diagnostic in a file the change does not touch, exactly as it was, is not the change's"
-moved = known.replace(":66:50:", ":67:50:")
-assert gate.new_go_diagnostics(moved, known, untouched), \
+assert gate.new_go_diagnostics(known.replace(":66:50:", ":67:50:"), known, untouched), \
     "in a file the change does not touch, a diagnostic at another position is a different diagnostic"
-touched = {"internal/capture/nvim.go": {10}}
-assert gate.new_go_diagnostics(known.replace(":66:", ":70:"), known, touched) == [], \
-    "in a changed file, a known diagnostic pushed down by an edit above it is still the known one"
-assert gate.new_go_diagnostics(known, known, {"internal/capture/nvim.go": {66}}), \
-    "a diagnostic on a line the change touched is the change's, whatever was there before"
-swap = known.replace(":66:50:", ":90:2:")
-assert gate.new_go_diagnostics(known + swap, known, touched), "a second copy in a changed file is new"
+above = hunks("+++ b/internal/capture/nvim.go\n@@ -65,0 +66,2 @@\n+a\n+b\n")
+assert gate.new_go_diagnostics(known.replace(":66:", ":68:"), known, above) == [], \
+    "lines inserted above a known diagnostic push it down; it is still the known one"
+next_to = hunks("+++ b/internal/capture/nvim.go\n@@ -65 +65 @@\n-a\n+b\n")
+assert gate.new_go_diagnostics(known, known, next_to) == [], \
+    "editing the line above a known diagnostic does not make it the change's"
+on_it = hunks("+++ b/internal/capture/nvim.go\n@@ -66 +66 @@\n-a\n+b\n")
+assert gate.new_go_diagnostics(known, known, on_it), "a diagnostic on a line the change wrote is the change's"
+assert gate.new_go_diagnostics(known + known.replace(":66:50:", ":90:2:"), known, above), \
+    "a second instance of a known message elsewhere is new"
+swap = hunks("+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n")
+assert gate.new_go_diagnostics("p/p.go:12:2: unreachable code\n", "p/p.go:7:2: unreachable code\n", swap), \
+    "fixing one unreachable block and adding another in the same file is not a wash"
 assert gate.new_go_diagnostics(known, "", untouched), "base passes, change fails: everything is new"
 cycle = "package m/d\n\timports m/e\n\timports m/d: import cycle not allowed in test\n"
 assert gate.new_go_diagnostics(known + cycle, known, untouched), \
     "an error with no position is new unless the same line was there before, whatever else is known"
-assert gate.new_go_diagnostics(known + "internal/capture/nvim.go:99:1: too many errors\n", known, touched), \
+assert gate.new_go_diagnostics(known + "internal/capture/nvim.go:99:1: too many errors\n", known, above), \
     "a cut-off hides what it cuts off, so it is never excused"
 args = ("x.go:5:9: not enough arguments in call to f\n\thave (int)\n\twant (int, string)\n",
         "x.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n")
 assert gate.new_go_diagnostics(args[0], args[1], {}), "continuation lines are part of the diagnostic"
-diff = "+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n+++ b/projects/x/b.go\n@@ -9 +9,0 @@\n-z\n"
-assert gate.changed_lines(diff, "projects/x/") == {"a.go": {4, 5, 6}, "b.go": {9, 10}}, \
-    "the line after an addition counts too: vet reports unreachable code there"
-swap_base = "p/p.go:7:2: unreachable code\n"
-swap_after = "p/p.go:12:2: unreachable code\n"
-swap_diff = "+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n"
-assert gate.new_go_diagnostics(swap_after, swap_base, gate.changed_lines(swap_diff)), \
-    "fixing one unreachable block and adding another in the same file is not a wash"
+assert gate.looks_like_toolchain_failure("go: example.com/x@v1.0.0: dial tcp: lookup proxy: no such host")
+assert not gate.looks_like_toolchain_failure(cycle), "an import cycle is the code's, not the toolchain's"
+src = "package a\n\n//   1. item\nfunc  F() {}\n"
+fmt = "package a\n\n//  1. item\nfunc F() {}\n"
+assert gate.reformatted_lines(src, fmt) == {3, 4}
+mapped = gate.diff_hunks("+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n", "projects/x/")
+assert [gate.base_line(mapped["a.go"], n) for n in (3, 4, 5, 6)] == [3, None, None, 4]
 print("test_quality: Go gate pinned")

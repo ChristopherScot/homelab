@@ -30,6 +30,8 @@ import urllib.request
 API = os.environ.get("GITHUB_API", "https://api.github.com")
 TOOL = os.environ.get("GITHUB_APP_TOKEN_TOOL", "/usr/local/bin/github-app-token")
 RETRY_DELAY_S = float(os.environ.get("BROKER_RETRY_DELAY_S", "5"))
+TOOL_TIMEOUT_S = 120
+REPOS_DEADLINE_S = float(os.environ.get("BROKER_REPOS_DEADLINE_S", "1200"))
 REPO_NAME = re.compile(r"^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9_.-]+$")
 
 
@@ -43,19 +45,20 @@ class Broker:
         self.exclude = {e.lower() for e in exclude}
 
     def _tool(self, *args: str) -> str:
-        proc = subprocess.run([TOOL, self.app_dir, *args], capture_output=True, text=True, timeout=180)
+        proc = subprocess.run([TOOL, self.app_dir, *args], capture_output=True, text=True,
+                              timeout=TOOL_TIMEOUT_S)
         if proc.returncode != 0:
             raise RuntimeError(f"github-app-token {args[0]} failed: {proc.stderr.strip()[-300:]}")
         return proc.stdout.strip()
 
     @staticmethod
-    def _requires_pr(repo: str, token: str, attempts: int = 4) -> bool:
+    def _requires_pr(repo: str, token: str, attempts: int = 3) -> bool:
         request = urllib.request.Request(
             f"{API}/repos/{repo}/rules/branches/main",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
         for attempt in range(attempts):
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
+                with urllib.request.urlopen(request, timeout=20) as response:
                     return any(rule.get("type") == "pull_request" for rule in json.load(response))
             except urllib.error.HTTPError as exc:
                 if exc.code < 500 and exc.code not in (408, 429) or attempt == attempts - 1:
@@ -76,23 +79,30 @@ class Broker:
             raise Refused(f"main in {repo} has no ruleset requiring a pull request")
         return token
 
-    def repos(self, language: str) -> list[str]:
+    def repos(self, language: str) -> tuple[list[str], list[tuple[str, str]]]:
+        """(eligible repos, (repo, why) for each one skipped)."""
         listed = sorted(self._tool("repos", language).split())
-        eligible, errors = [], 0
+        deadline = time.monotonic() + REPOS_DEADLINE_S
+        eligible, skipped, errors = [], [], 0
         for repo in listed:
+            if time.monotonic() > deadline:
+                skipped.append((repo, "discovery ran out of time"))
+                continue
             try:
                 self.token(repo)
             except Refused as why:
-                print(f"broker: skipping {repo}: {why}", file=sys.stderr)
+                skipped.append((repo, str(why)))
                 continue
             except Exception as exc:  # noqa: BLE001 - one repo's error does not end the night
                 errors += 1
-                print(f"broker: skipping {repo}: {type(exc).__name__}: {exc}", file=sys.stderr)
+                skipped.append((repo, f"{type(exc).__name__}: {exc}"))
                 continue
             eligible.append(repo)
+        for repo, why in skipped:
+            print(f"broker: skipping {repo}: {why}", file=sys.stderr)
         if listed and errors == len(listed):
             raise RuntimeError(f"every one of {len(listed)} repositories failed")
-        return eligible
+        return eligible, skipped
 
 
 def handler_for(broker: Broker):
@@ -118,7 +128,9 @@ def handler_for(broker: Broker):
                 if url.path == "/token":
                     return self.reply(200, broker.token(query.get("repo", [""])[0]))
                 if url.path == "/repos":
-                    return self.reply(200, "".join(f"{r}\n" for r in broker.repos(query.get("language", ["Go"])[0])))
+                    eligible, skipped = broker.repos(query.get("language", ["Go"])[0])
+                    return self.reply(200, "".join(f"{r}\n" for r in eligible)
+                                      + "".join(f"# skipped {r}: {why}\n" for r, why in skipped))
                 return self.reply(404, "unknown path\n")
             except Refused as why:
                 print(f"broker: refused: {why}", file=sys.stderr)

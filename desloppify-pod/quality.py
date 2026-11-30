@@ -331,12 +331,24 @@ def _go_files(project: str, changed: list[str]) -> list[str]:
     return [p for p in changed if p.startswith(prefix) and p.endswith(".go")]
 
 
-def _unformatted(repo: Path, files: list[str]) -> list[str]:
+def _unformatted(repo: Path, files: list[str], base: str) -> tuple[list[str], list[str]]:
+    """(files where gofmt would rewrite a line the change wrote, files already unformatted before it)."""
     present = [p for p in files if (repo / p).exists()]
     if not present:
-        return []
+        return [], []
     out = _run(["gofmt", "-l", *present], cwd=repo)
-    return out.stdout.split() or ([f"gofmt failed: {_tail(out, 2)}"] if out.returncode else [])
+    if out.returncode and not out.stdout.strip():
+        return [f"gofmt failed: {_tail(out, 2)}"], []
+    hunks = gate.diff_hunks(_run(["git", "diff", "-U0", f"{base}..HEAD", "--", *present], cwd=repo).stdout)
+    changed, inherited = [], []
+    for path in out.stdout.split():
+        formatted = _run(["gofmt", path], cwd=repo).stdout
+        lines = gate.reformatted_lines((repo / path).read_text(), formatted)
+        if any(gate.base_line(hunks.get(path, []), n) is None for n in lines):
+            changed.append(path)
+        else:
+            inherited.append(path)
+    return changed, inherited
 
 
 def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:
@@ -394,22 +406,25 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         base_vetted = _at_base(repo, project, base, vet)
         before = base_vetted.stdout + base_vetted.stderr if base_vetted.returncode != 0 else ""
         if base_vetted.returncode != 0 and not any(d.file for d in gate.parse_go_diagnostics(before)):
-            raise InfraError(f"`go vet ./...` failed without the change and reported no diagnostic: "
-                             f"{_tail(base_vetted, 3)}")
+            if gate.looks_like_toolchain_failure(before):
+                raise InfraError(f"`go vet ./...` could not run without the change: {_tail(base_vetted, 3)}")
+            return [], checks, ("`go vet ./...` fails without the change, with nothing a change "
+                                f"could be compared against: {_tail(base_vetted, 3)}")
         diff = _run(["git", "diff", "-U0", f"{base}..HEAD", "--", "*.go"], cwd=repo).stdout
         prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
         added = gate.new_go_diagnostics(vetted.stdout + vetted.stderr, before,
-                                        gate.changed_lines(diff, prefix))
+                                        gate.diff_hunks(diff, prefix))
         if added:
             return [f"`go vet ./...` fails: {'; '.join(added[:3])}"], checks, None
         checks.append(f"`go vet ./...` reports only what it already reports without the change "
-                      f"({len(gate.parse_go_diagnostics(before))}), none on a line the change touches")
+                      f"({len(gate.parse_go_diagnostics(before))}), none on a line the change wrote")
 
     files = _go_files(project, changed)
-    unformatted = _unformatted(repo, files)
+    unformatted, inherited = _unformatted(repo, files, base)
     if unformatted:
-        return [f"not gofmt-formatted: {', '.join(unformatted[:5])}"], checks, None
-    checks.append("changed files are gofmt-formatted")
+        return [f"not gofmt-formatted where the change wrote: {', '.join(unformatted[:5])}"], checks, None
+    checks.append("every line the change wrote is gofmt-formatted"
+                  + (f" ({', '.join(inherited[:3])} already unformatted elsewhere before it)" if inherited else ""))
 
     if not files:
         checks.append("tests not run: no Go file changed")

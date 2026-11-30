@@ -68,8 +68,10 @@ for repo, why in (("o/open", "no ruleset"), ("o/excluded", "excluded"), ("O/Excl
 
 logs = io.StringIO()
 with contextlib.redirect_stderr(logs):
-    assert broker.repos("Go") == ["o/another", "o/protected"], \
+    eligible, skipped = broker.repos("Go")
+    assert eligible == ["o/another", "o/protected"], \
         "only repos that are not excluded and whose main requires a PR, sorted; one repo's error skips only it"
+    assert {r for r, _ in skipped} == {"o/open", "o/excluded", "o/broken"}
 
 sock = str(tmp / "broker.sock")
 server = broker_mod.UnixServer(sock, broker_mod.handler_for(broker))
@@ -89,7 +91,10 @@ with contextlib.redirect_stderr(logs):
     assert get("/token?repo=o%2Fprotected") == (200, "secret-token-for-o/protected")
     status, body = get("/token?repo=o%2Fopen")
     assert status == 403 and "ruleset" in body
-    assert get("/repos?language=Go") == (200, "o/another\no/protected\n")
+    status, body = get("/repos?language=Go")
+    assert status == 200 and body.startswith("o/another\no/protected\n#"), body
+    assert "# skipped o/open: main in o/open has no ruleset" in body and "# skipped o/broken: HTTPError" in body, \
+        "every skipped repo comes back with its reason, so the night's log can show it"
     assert get("/nope")[0] == 404
 assert "secret-token" not in logs.getvalue(), "tokens never reach the broker's log"
 print("test_broker: tokens only for eligible repos, never logged")

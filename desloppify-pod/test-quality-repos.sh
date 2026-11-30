@@ -27,8 +27,8 @@ check "each repo is a go quality run at the root, one PR, ruleset required" \
   '! grep -v " quality go \. " "$tmp/calls" | grep -q . && awk "{ if (\$7 != 1 || \$8 != 1) bad=1 } END { exit bad }" "$tmp/calls"'
 check "state and branch slug are per repo" 'grep -q "^o/b quality go \. b $tmp/state/b " "$tmp/calls"'
 check "spend is split evenly" 'awk "{ if (\$10 != \"30.00\") bad=1 } END { exit bad }" "$tmp/calls"'
-check "the first repo gets its share of the night" 'head -1 "$tmp/calls" | awk "{ exit !(\$9 == 1200) }"'
-check "a repo that finishes early hands its time on" 'tail -1 "$tmp/calls" | awk "{ exit !(\$9 >= 1799) }"'
+check "the first repo gets its share of the night, less what its setup needs" 'head -1 "$tmp/calls" | awk "{ exit !(\$9 == 1140) }"'
+check "a repo that finishes early hands its time on" 'tail -1 "$tmp/calls" | awk "{ exit !(\$9 >= 1739) }"'
 start=$(( 10#$(date +%j) % 3 )); want=$(echo a b c | cut -d" " -f$((start + 1)))
 check "the starting repo rotates by day" 'head -1 "$tmp/calls" | grep -q "^o/$want "'
 
@@ -44,7 +44,7 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/curl" <<'R'
 #!/usr/bin/env bash
 case "$*" in
-  *--unix-socket*language=Go*http://broker/repos*) printf '%s\n' $FAKE_REPOS ;;
+  *--unix-socket*language=Go*http://broker/repos*) printf '%s\n' $FAKE_REPOS; [ -z "${FAKE_SKIPPED:-}" ] || printf '%s\n' "$FAKE_SKIPPED" ;;
   *) exit 22 ;;
 esac
 R
@@ -61,6 +61,9 @@ night() { # <repos the broker lists> [budget_s]
     DESLOP_QUALITY_BUDGET_S="${2:-3600}" DESLOP_QUALITY_MIN_REPO_S=1200 \
     bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
 }
+FAKE_SKIPPED="# skipped o/z: main in o/z has no ruleset requiring a pull request" night "o/y o/x"
+check "a repo the broker skipped is logged with its reason, not worked on" \
+  'grep -q "quality_repos_skipped o/z: main in o/z has no ruleset" "$tmp/out" && ! grep -q "o/z" "$tmp/calls"'
 night "o/y o/x"; rc=$?
 check "the broker's repos are worked on" '[ "$rc" -eq 0 ] && grep -qx o/x "$tmp/calls" && grep -qx o/y "$tmp/calls"'
 

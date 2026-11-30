@@ -21,13 +21,16 @@ language="${DESLOP_LANG:-go}"
 
 repo_list="${DESLOP_QUALITY_REPOS:-}"
 if [ -z "$repo_list" ] && [ -n "$broker" ]; then
-  if ! repo_list=$(curl -fsS --max-time 900 --unix-socket "$broker" --get \
+  if ! repo_list=$(curl -fsS --max-time 1800 --unix-socket "$broker" --get \
          --data-urlencode "language=${LANGUAGE_NAMES[$language]}" http://broker/repos); then
     echo "FATAL: could not list repositories from the GitHub token broker" >&2
     exit 1
   fi
 fi
-read -r -a repos <<<"$(tr '\n' ' ' <<<"$repo_list" | xargs -n1 2>/dev/null | sort -u | tr '\n' ' ')"
+while IFS= read -r skipped; do
+  echo "quality_repos_skipped ${skipped#\# skipped }"
+done < <(grep '^# skipped ' <<<"$repo_list")
+read -r -a repos <<<"$(grep -v '^#' <<<"$repo_list" | tr '\n' ' ' | xargs -n1 2>/dev/null | sort -u | tr '\n' ' ')"
 if [ "${#repos[@]}" -eq 0 ]; then
   echo "FATAL: no repositories to work on" >&2
   exit 1
@@ -37,6 +40,7 @@ runner="${DESLOP_RUNNER:-/usr/local/bin/nightly-desloppify.sh}"
 state_root="${DESLOP_QUALITY_STATE_ROOT:-/workspace/.quality-state}"
 budget_s="${DESLOP_QUALITY_BUDGET_S:-12600}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
+setup_s="${DESLOP_QUALITY_SETUP_S:-60}"
 if [ -n "${DESLOP_QUALITY_MIN_REPO_S:-}" ]; then
   min_share_s=$DESLOP_QUALITY_MIN_REPO_S
 else
@@ -46,7 +50,7 @@ else
     echo "FATAL: could not work out the least time a repo needs" >&2
     exit 1
   fi
-  min_share_s=$(( min_task_s + ${DESLOP_QUALITY_SETUP_S:-60} ))
+  min_share_s=$(( min_task_s + setup_s ))
 fi
 count=${#repos[@]}
 tonight=$(( budget_s / min_share_s ))
@@ -85,7 +89,7 @@ for ((i = 0; i < tonight; i++)); do
   DESLOP_STATE_DIR="$state_root/$name" \
   DESLOP_REQUIRE_MAIN_RULESET=1 \
   DESLOP_QUALITY_MAX_PRS=1 \
-  DESLOP_QUALITY_BUDGET_S="$share" \
+  DESLOP_QUALITY_BUDGET_S="$(( share > setup_s ? share - setup_s : share ))" \
   DESLOP_QUALITY_BUDGET_USD="$usd_share" \
     "$runner"
   rc=$?
