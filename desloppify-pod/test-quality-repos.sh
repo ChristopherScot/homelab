@@ -93,6 +93,25 @@ min=$(( $(python3 "$HERE/quality.py" min-task-seconds --lang go) + 60 ))
 check "without an override, a night sizes itself by what one Go task, its gate and its setup need" \
   '[ "$(wc -l < "$tmp/calls")" -eq $(( 12600 / min )) ]'
 
+cat > "$tmp/bin/slowcurl" <<'R'
+#!/usr/bin/env bash
+sleep 2; printf '%s\n' o/a o/b o/c o/d
+R
+chmod +x "$tmp/bin/slowcurl"
+mkdir -p "$tmp/slowbin" && ln -sf "$tmp/bin/slowcurl" "$tmp/slowbin/curl"
+: > "$tmp/calls"
+PATH="$tmp/slowbin:$PATH" CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
+  DESLOP_GITHUB_BROKER="$tmp/sock" DESLOP_QUALITY_REPOS="" DESLOP_QUALITY_BUDGET_S=3001 DESLOP_QUALITY_MIN_REPO_S=1000 \
+  bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1; rc=$?
+check "a slow discovery leaves a smaller night, not an empty one" \
+  '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 2 ]'
+: > "$tmp/calls"
+CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
+  DESLOP_QUALITY_REPOS="o/a o/b, o/c" DESLOP_QUALITY_BUDGET_S=3600 DESLOP_QUALITY_MIN_REPO_S=600 \
+  bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
+check "a malformed entry in a given list is reported, not silently dropped" \
+  'grep -q "quality_repos_dropped token=o/b," "$tmp/out" && ! grep -qx "o/b," "$tmp/calls"'
+
 PATH="$tmp/bin:$PATH" FAKE_REPOS="" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" \
   DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
 check "an empty discovery fails the night" '[ $? -ne 0 ]'

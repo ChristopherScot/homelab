@@ -31,8 +31,12 @@ fi
 while IFS= read -r skipped; do
   echo "quality_repos_skipped ${skipped#\# skipped }"
 done < <(grep '^# skipped ' <<<"$repo_list")
-read -r -a repos <<<"$(grep -v '^#' <<<"$repo_list" | tr -s ' \t' '\n' \
-  | grep -E '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' | sort -u | tr '\n' ' ')"
+REPO_NAME='^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$'
+tokens=$(grep -v '^#' <<<"$repo_list" | tr -s ' \t' '\n' | grep -v '^$')
+while IFS= read -r dropped; do
+  echo "quality_repos_dropped token=$dropped"
+done < <(grep -vE "$REPO_NAME" <<<"$tokens")
+read -r -a repos <<<"$(grep -E "$REPO_NAME" <<<"$tokens" | sort -u | tr '\n' ' ')"
 if [ "${#repos[@]}" -eq 0 ]; then
   echo "FATAL: no repositories to work on" >&2
   exit 1
@@ -55,10 +59,11 @@ else
   min_share_s=$(( min_task_s + setup_s ))
 fi
 count=${#repos[@]}
-tonight=$(( budget_s / min_share_s ))
+left_after_discovery=$(( budget_s - ($(date +%s) - began) ))
+tonight=$(( left_after_discovery / min_share_s ))
 [ "$tonight" -gt "$count" ] && tonight=$count
 if [ "$tonight" -lt 1 ]; then
-  echo "FATAL: a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
+  echo "FATAL: ${left_after_discovery}s left of a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
   exit 1
 fi
 day=$(( 10#$(date +%j) ))
