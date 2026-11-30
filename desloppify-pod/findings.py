@@ -223,7 +223,7 @@ ERROR_HANDLING = "error-handling"
 MODERNIZE = "modernize"
 LINE_REFERENCE = re.compile(r"\(?line \d+\)?")
 
-GO_UNUSED = re.compile(r"^(?:func|type|const|var|field|method) `?([\w.]+)`? is unused")
+GO_UNUSED = re.compile(r"^(?:func|type|const|var|field|method) `?(?:\(\*?(\w+)\)\.)?([\w.]+)`? is unused")
 GO_COGNITIVE = re.compile(r"cognitive complexity (\d+) of func `([^`]+)`")
 
 
@@ -248,7 +248,7 @@ def from_golangci(report: dict, root: str = "") -> list[Finding]:
         linter, text, line = issue.get("FromLinter", ""), issue.get("Text", ""), pos.get("Line")
         if linter == "unused":
             match = GO_UNUSED.match(text)
-            symbol = match.group(1) if match else text
+            symbol = (".".join(g for g in match.groups() if g)) if match else text
             out.append(Finding(id=_stable_id("go-dead", path, symbol), detector="golangci:unused",
                                category=DEAD_CODE, path=path, line=line,
                                message=f"`{symbol}` is never used", rule="unused"))
@@ -273,7 +273,7 @@ def from_golangci(report: dict, root: str = "") -> list[Finding]:
                                message=text, weight=float(len(issue.get("SourceLines") or [])),
                                files=files, rule="dupl"))
         elif linter in ("nilerr", "errorlint"):
-            out.append(Finding(id=_stable_id("go-err", path, linter, LINE_REFERENCE.sub("", text)),
+            out.append(Finding(id=_stable_id("go-err", path, linter, LINE_REFERENCE.sub("", text), str(line)),
                                detector=f"golangci:{linter}", category=ERROR_HANDLING,
                                path=path, line=line, message=text, rule=linter))
         elif linter == "modernize":
@@ -282,7 +282,7 @@ def from_golangci(report: dict, root: str = "") -> list[Finding]:
                                line=line, message=text, rule=text.split(":", 1)[0].strip()))
         elif linter == "staticcheck":
             check = text.split(":", 1)[0].strip()
-            out.append(Finding(id=_stable_id("go-sa", path, text), detector="golangci:staticcheck",
+            out.append(Finding(id=_stable_id("go-sa", path, text, str(line)), detector="golangci:staticcheck",
                                category=STATIC_ANALYSIS, path=path, line=line,
                                message=text, rule=check))
     return out

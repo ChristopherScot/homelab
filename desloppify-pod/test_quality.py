@@ -589,6 +589,14 @@ go_card = scorecard.measure_go(golangci, deadcode, (GO_FIX / "govulncheck.json")
 assert go_card["unused or unreachable code"] == 3 and go_card["highest cognitive complexity"] == 27
 assert "| Dead code |" in scorecard.render(go_card, go_card, "go")
 assert scorecard.render(go_card, go_card, "ts") == "", "a TS scorecard has no Go rows to show"
+for text, symbol in (("func runIn is unused", "runIn"), ("func (*Client).readAll is unused", "Client.readAll"),
+                     ("method (Server).stop is unused", "Server.stop"), ("field cache is unused", "cache")):
+    issue = {"FromLinter": "unused", "Text": text, "Pos": {"Filename": "x.go", "Line": 1}}
+    assert fmod.from_golangci({"Issues": [issue]})[0].message == f"`{symbol}` is never used", text
+twice = [{"FromLinter": "errorlint", "Text": "comparing with == will fail on wrapped errors",
+          "Pos": {"Filename": "x.go", "Line": n}} for n in (10, 20)]
+assert len(fmod.merge(fmod.from_golangci({"Issues": twice}))) == 2, \
+    "two identical-text error findings in one file are two findings, not one"
 print("test_quality: Go parsers pinned")
 
 # --- Go gate: new findings, stranded references, whole-module tests ---------
