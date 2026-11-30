@@ -479,9 +479,10 @@ def _reaches_private(name: str, payload: dict) -> bool:
     if name == "Glob":
         pattern = payload.get("pattern")
         if isinstance(pattern, str):
-            root = payload.get("path") if isinstance(payload.get("path"), str) else "/workspace"
+            root = payload.get("path") if isinstance(payload.get("path"), str) else ""
+            root = os.path.join("/workspace", root)
             full = os.path.normpath(pattern if pattern.startswith("/") else os.path.join(root, pattern))
-            literal = re.split(r"[*?\[]", full, maxsplit=1)[0]
+            literal = re.split(r"[*?\[{(!]", full, maxsplit=1)[0]
             if _private(literal.rsplit("/", 1)[0] or "/"):
                 return True
     return False
