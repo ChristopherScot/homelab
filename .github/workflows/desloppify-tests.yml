@@ -92,6 +92,9 @@ jobs:
       - name: The multi-repo quality night shares its time and skips unprotected repos
         run: desloppify-pod/test-quality-repos.sh
 
+      - name: The runner refreshes its GitHub token from the broker, or a PAT file
+        run: desloppify-pod/test-token-refresh.sh
+
       - name: The GitHub token broker serves only eligible repos and never logs tokens
         working-directory: desloppify-pod
         run: python3 test_broker.py

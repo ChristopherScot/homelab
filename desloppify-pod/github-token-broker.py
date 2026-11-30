@@ -22,11 +22,14 @@ import re
 import socketserver
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 API = os.environ.get("GITHUB_API", "https://api.github.com")
 TOOL = os.environ.get("GITHUB_APP_TOKEN_TOOL", "/usr/local/bin/github-app-token")
+RETRY_DELAY_S = float(os.environ.get("BROKER_RETRY_DELAY_S", "5"))
 REPO_NAME = re.compile(r"^[A-Za-z0-9-]+/(?!\.\.?$)[A-Za-z0-9_.-]+$")
 
 
@@ -46,12 +49,22 @@ class Broker:
         return proc.stdout.strip()
 
     @staticmethod
-    def _requires_pr(repo: str, token: str) -> bool:
+    def _requires_pr(repo: str, token: str, attempts: int = 4) -> bool:
         request = urllib.request.Request(
             f"{API}/repos/{repo}/rules/branches/main",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return any(rule.get("type") == "pull_request" for rule in json.load(response))
+        for attempt in range(attempts):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return any(rule.get("type") == "pull_request" for rule in json.load(response))
+            except urllib.error.HTTPError as exc:
+                if exc.code < 500 and exc.code not in (408, 429) or attempt == attempts - 1:
+                    raise
+            except (urllib.error.URLError, TimeoutError):
+                if attempt == attempts - 1:
+                    raise
+            time.sleep(RETRY_DELAY_S * (attempt + 1))
+        raise AssertionError("unreachable")
 
     def token(self, repo: str) -> str:
         if not REPO_NAME.match(repo):
@@ -64,14 +77,21 @@ class Broker:
         return token
 
     def repos(self, language: str) -> list[str]:
-        eligible = []
-        for repo in sorted(self._tool("repos", language).split()):
+        listed = sorted(self._tool("repos", language).split())
+        eligible, errors = [], 0
+        for repo in listed:
             try:
                 self.token(repo)
             except Refused as why:
                 print(f"broker: skipping {repo}: {why}", file=sys.stderr)
                 continue
+            except Exception as exc:  # noqa: BLE001 - one repo's error does not end the night
+                errors += 1
+                print(f"broker: skipping {repo}: {type(exc).__name__}: {exc}", file=sys.stderr)
+                continue
             eligible.append(repo)
+        if listed and errors == len(listed):
+            raise RuntimeError(f"every one of {len(listed)} repositories failed")
         return eligible
 
 

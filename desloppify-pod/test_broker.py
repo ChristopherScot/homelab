@@ -13,7 +13,8 @@ import threading
 from pathlib import Path
 
 HERE = Path(__file__).parent
-PROTECTED = {"o/protected", "o/another"}
+PROTECTED = {"o/protected", "o/another", "o/flaky"}
+FLAKY_LEFT = {"o/flaky": 2}
 
 
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
@@ -22,6 +23,12 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         repo = self.path.removeprefix("/repos/").removesuffix("/rules/branches/main")
+        if FLAKY_LEFT.get(repo, 0) > 0 or repo == "o/broken":
+            FLAKY_LEFT[repo] = FLAKY_LEFT.get(repo, 0) - 1
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         rules = [{"type": "pull_request"}] if repo in PROTECTED else [{"type": "deletion"}]
         body = json.dumps(rules).encode()
         self.send_response(200)
@@ -37,9 +44,10 @@ tmp = Path(tempfile.mkdtemp())
 tool = tmp / "github-app-token"
 tool.write_text("#!/usr/bin/env bash\n"
                 'case $2 in token) echo "secret-token-for-$3" ;;'
-                ' repos) printf "o/protected\\no/open\\no/excluded\\no/another\\n" ;; esac\n')
+                ' repos) printf "o/protected\\no/open\\no/excluded\\no/another\\no/broken\\n" ;; esac\n')
 tool.chmod(0o755)
-os.environ.update(GITHUB_API=f"http://127.0.0.1:{api.server_address[1]}", GITHUB_APP_TOKEN_TOOL=str(tool))
+os.environ.update(GITHUB_API=f"http://127.0.0.1:{api.server_address[1]}", GITHUB_APP_TOKEN_TOOL=str(tool),
+                  BROKER_RETRY_DELAY_S="0")
 
 spec = importlib.util.spec_from_file_location("broker", HERE / "github-token-broker.py")
 assert spec and spec.loader
@@ -48,6 +56,7 @@ spec.loader.exec_module(broker_mod)
 broker = broker_mod.Broker(str(tmp / "app"), {"o/excluded"})
 
 assert broker.token("o/protected") == "secret-token-for-o/protected"
+assert broker.token("o/flaky") == "secret-token-for-o/flaky", "a transient 5xx on the ruleset check is retried"
 for repo, why in (("o/open", "no ruleset"), ("o/excluded", "excluded"), ("O/Excluded", "excluded"),
                   ("../etc", "not a repository"), ("o/..", "not a repository"),
                   ("o/x?y", "not a repository"), ("o/x/../y", "not a repository")):
@@ -60,7 +69,7 @@ for repo, why in (("o/open", "no ruleset"), ("o/excluded", "excluded"), ("O/Excl
 logs = io.StringIO()
 with contextlib.redirect_stderr(logs):
     assert broker.repos("Go") == ["o/another", "o/protected"], \
-        "only repos that are not excluded and whose main requires a PR, sorted"
+        "only repos that are not excluded and whose main requires a PR, sorted; one repo's error skips only it"
 
 sock = str(tmp / "broker.sock")
 server = broker_mod.UnixServer(sock, broker_mod.handler_for(broker))
