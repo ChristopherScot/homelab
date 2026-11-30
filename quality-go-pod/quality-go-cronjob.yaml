@@ -45,7 +45,6 @@ metadata:
   namespace: claude-pods
 spec:
   schedule: "0 7 * * *"
-  suspend: true
   timeZone: "America/New_York"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3

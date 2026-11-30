@@ -12,7 +12,6 @@ from the schoolhouse `quality` pod.
 
 | | |
 |---|---|
-| Status | the CronJob ships `suspend: true` until a GitHub credential exists; unsuspend it in `quality-go-cronjob.yaml` |
 | Schedule | 07:00 America/New_York (KEDA wakes the pod at 06:55, releases it at 11:15) |
 | Repos | every non-archived, non-fork Go repo the `christopherscot-quality` GitHub App is installed on (ChristopherScot → All repositories) whose `main` has a ruleset requiring a PR, except `ChristopherScot/homelab`, which runs the cluster through GitOps and must never be changed by this pod. A night takes as many repos as fit 20 minutes each in its 3.5 h, and the window moves on daily |
 | Guard | the broker lists and serves only repos whose `main` requires a PR; the runner checks again before starting |
