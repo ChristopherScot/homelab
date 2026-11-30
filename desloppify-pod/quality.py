@@ -369,9 +369,20 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         checks.append("no removed symbol is referenced from a build-constrained or platform file")
     for cmd in gate.GO_CHECKS:
         step = _run(list(cmd), cwd=root, timeout=1800)
-        if step.returncode != 0:
-            return [f"`{' '.join(cmd)}` fails: {_tail(step)}"], checks, None
-    checks.append(", ".join(f"`{' '.join(c)}`" for c in gate.GO_CHECKS) + " pass")
+        if step.returncode == 0:
+            checks.append(f"`{' '.join(cmd)}` passes")
+            continue
+        tree = _base_worktree(repo, base)
+        try:
+            at_base = _run(list(cmd), cwd=tree / project, timeout=1800)
+        finally:
+            _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+        added = gate.new_go_diagnostics(step.stdout + step.stderr,
+                                        "" if at_base.returncode == 0 else at_base.stdout + at_base.stderr)
+        if added:
+            return [f"`{' '.join(cmd)}` fails: {'; '.join(added[:3])}"], checks, None
+        checks.append(f"`{' '.join(cmd)}` reports only what it already reports without the change "
+                      f"({sum(gate.go_diagnostics(step.stdout + step.stderr).values())})")
 
     files = _go_files(project, changed)
     unformatted = _unformatted(repo, files)

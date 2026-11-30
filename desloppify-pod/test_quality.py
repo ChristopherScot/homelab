@@ -646,4 +646,29 @@ for tool, payload in (("Read", {"file_path": "/run/./secrets/claude/token"}),
 assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_string": "x",
                                   "new_string": 'const tokenPath = "/run/secrets/token"'},
                          runner_publishes=True).allow, "code that mentions a secrets path is not reading it"
+vet_base = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
+vet_after = "# m/internal/capture\nvet: internal/capture/nvim.go:70:50: fmt.Sprintf format %5) has unknown verb )\n"
+assert gate.new_go_diagnostics(vet_after, vet_base) == [], \
+    "a diagnostic already there without the change is not the change's, even after lines shift"
+worse = vet_after + "internal/capture/nvim.go:90:2: x declared and not used\n"
+assert gate.new_go_diagnostics(worse, vet_base) == ["internal/capture/nvim.go: x declared and not used"]
+assert gate.new_go_diagnostics(vet_after + vet_after, vet_base) == \
+    ["internal/capture/nvim.go: fmt.Sprintf format %5) has unknown verb )"], "a second copy of a known diagnostic is new"
+assert gate.new_go_diagnostics(vet_after, ""), "base passes, change fails: everything is new"
+assert gate.new_go_diagnostics("go: something unexpected", vet_base), "an unparseable failure is never excused"
+def go_events(pkg, diag):
+    return "\n".join(json.dumps(e) for e in (
+        {"ImportPath": f"{pkg} [{pkg}.test]", "Action": "build-output", "Output": f"# {pkg}\n"},
+        {"ImportPath": f"{pkg} [{pkg}.test]", "Action": "build-output", "Output": diag},
+        {"Action": "fail", "Package": pkg, "FailedBuild": pkg}))
+known = "internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
+shifted = "internal/capture/nvim.go:71:50: fmt.Sprintf format %5) has unknown verb )\n"
+base_run = gate.TestRun.from_go_test(False, go_events("m/capture", known))
+same = gate.TestRun.from_go_test(False, go_events("m/capture", shifted))
+v = gate.judge_tests([same, same], base_run)
+assert v.already_broken, "a package that fails to build exactly as it does without the change is not the change's"
+new = gate.TestRun.from_go_test(False, go_events("m/capture", shifted + "internal/capture/a.go:3:2: undefined: x\n"))
+assert not gate.judge_tests([new, new], base_run).already_broken, "a new build error is not excused"
+crash = gate.TestRun.from_go_test(False, json.dumps({"Action": "fail", "Package": "m/capture"}))
+assert not gate.judge_tests([crash, crash], base_run).already_broken, "a crash with no build output stays unreadable"
 print("test_quality: Go gate pinned")

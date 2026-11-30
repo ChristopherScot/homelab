@@ -8,6 +8,7 @@ the diff must be code rather than commentary.
 
 from __future__ import annotations
 
+import collections
 import json
 import os
 import posixpath
@@ -38,6 +39,27 @@ NEVER_INTRODUCE = (STATIC_ANALYSIS, ERROR_HANDLING)
 GOLANGCI_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golangci.toml")
 
 
+GO_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s:]+\.go):\d+(?::\d+)?: (?P<message>.+)$")
+
+
+def go_diagnostics(output: str) -> collections.Counter:
+    """`file: message` for each compiler or vet diagnostic, without positions an edit can shift."""
+    found: collections.Counter = collections.Counter()
+    for line in output.splitlines():
+        match = GO_DIAGNOSTIC.match(line.strip().removeprefix("vet: "))
+        if match:
+            found[f"{match['file']}: {match['message']}"] += 1
+    return found
+
+
+def new_go_diagnostics(after: str, before: str) -> list[str]:
+    """Diagnostics the change adds; an unparseable failure counts as new."""
+    added = go_diagnostics(after) - go_diagnostics(before)
+    if not go_diagnostics(after) and after.strip():
+        return [after.strip().splitlines()[-1]]
+    return sorted(added.elements())
+
+
 def describe_resolution(lang: str) -> str:
     if lang == "go":
         return ("detectors re-run: every targeted finding is gone, no new staticcheck or "
@@ -51,7 +73,8 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     if lang == "go":
         checks = (", ".join(f"`{' '.join(c)}`" for c in GO_CHECKS)
-                  + " pass, changed files are gofmt-formatted, and no test in the module "
+                  + " report nothing they do not already report without the change, changed "
+                  "files are gofmt-formatted, and no test in the module "
                   "(`go test -race ./...`) fails because of the change")
     else:
         checks = ("lint passes, run one step at a time: "
@@ -218,6 +241,7 @@ class TestRun:
     ok: bool
     failed: frozenset[str]
     passed: frozenset[str]
+    build_output: dict = field(default_factory=dict)
 
     @property
     def failures(self) -> frozenset[str]:
@@ -247,10 +271,15 @@ class TestRun:
     @classmethod
     def from_go_test(cls, exit_ok: bool, output: str) -> "TestRun":
         failed, passed, any_event = set(), set(), False
+        build: dict[str, str] = {}
         for line in output.splitlines():
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("Action") == "build-output":
+                package = event.get("ImportPath", "").split(" ")[0]
+                build[package] = build.get(package, "") + event.get("Output", "")
                 continue
             if not isinstance(event, dict) or event.get("Action") not in ("pass", "fail"):
                 continue
@@ -263,8 +292,8 @@ class TestRun:
             elif test:
                 passed.add(key)
         if not any_event:
-            return cls(ok=False, failed=frozenset(), passed=frozenset())
-        return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
+            return cls(ok=False, failed=frozenset(), passed=frozenset(), build_output=build)
+        return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed), build_output=build)
 
 
 @dataclass(frozen=True)
@@ -304,6 +333,17 @@ def failing_test_files(failures: frozenset[str]) -> list[str]:
     return sorted({f.split(" > ", 1)[0] for f in failures if f != UNNAMED_FAILURE})
 
 
+def _same_build_failure(test: str, with_change: list[TestRun], without_change: TestRun) -> bool:
+    """A package that fails to build with exactly the diagnostics it fails with without the change."""
+    if not test.endswith(" > " + PACKAGE_FAILED):
+        return False
+    package = test.split(" > ", 1)[0]
+    before = without_change.build_output.get(package, "")
+    afters = [run.build_output.get(package, "") for run in with_change]
+    return bool(go_diagnostics(before)) and all(
+        go_diagnostics(after) and not new_go_diagnostics(after, before) for after in afters)
+
+
 def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> TestVerdict:
     """Blame a test only if it failed on every run with the change and passed in the base run."""
     consistent = frozenset.intersection(*(r.failures for r in with_change)) if with_change else frozenset()
@@ -318,7 +358,8 @@ def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> T
             blamed.add(test)
         elif test in without_change.failures:
             excused.add(test)
-            if not test.endswith((" > " + SUITE_FAILED, " > " + PACKAGE_FAILED)):
+            if not test.endswith((" > " + SUITE_FAILED, " > " + PACKAGE_FAILED)) \
+                    or _same_build_failure(test, with_change, without_change):
                 preexisting.add(test)
         elif any(
                 f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
