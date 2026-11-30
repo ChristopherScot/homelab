@@ -266,7 +266,7 @@ these pass:
     gofmt -l <changed files>             # must print nothing
     go build ./... && go vet ./...
     golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
-        "    go test -race ./...",
+        "    go test -vet=off -race ./...",
         f"""\
 All of these run from {where}. golangci-lint is the detector that reported
 the findings, so it also tells you whether they are gone.""")

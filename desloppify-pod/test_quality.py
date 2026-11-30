@@ -586,6 +586,9 @@ assert go_run.failed == {"example.com/m/ok > TestFail", "example.com/m/bad > (pa
     "a failing test is named; a package that fails outside any test (TestMain, build) fails as a package"
 assert go_run.passed == {"example.com/m/ok > TestPass"}
 assert not gate.TestRun.from_go_test(True, "").ok, "no events at all is not a pass"
+skipped = json.dumps({"Action": "skip", "Package": "m/x"})
+assert gate.TestRun.from_go_test(True, skipped).ok, "a module with no test files passes, with nothing passed"
+assert not gate.TestRun.from_go_test(True, skipped).passed
 
 assert scorecard._govulncheck_reachable((GO_FIX / "govulncheck.json").read_text()) == 1, \
     "only a finding whose trace reaches a function counts, once per advisory"
@@ -646,29 +649,29 @@ for tool, payload in (("Read", {"file_path": "/run/./secrets/claude/token"}),
 assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_string": "x",
                                   "new_string": 'const tokenPath = "/run/secrets/token"'},
                          runner_publishes=True).allow, "code that mentions a secrets path is not reading it"
-vet_base = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
-vet_after = "# m/internal/capture\nvet: internal/capture/nvim.go:70:50: fmt.Sprintf format %5) has unknown verb )\n"
-assert gate.new_go_diagnostics(vet_after, vet_base) == [], \
-    "a diagnostic already there without the change is not the change's, even after lines shift"
-worse = vet_after + "internal/capture/nvim.go:90:2: x declared and not used\n"
-assert gate.new_go_diagnostics(worse, vet_base) == ["internal/capture/nvim.go: x declared and not used"]
-assert gate.new_go_diagnostics(vet_after + vet_after, vet_base) == \
-    ["internal/capture/nvim.go: fmt.Sprintf format %5) has unknown verb )"], "a second copy of a known diagnostic is new"
-assert gate.new_go_diagnostics(vet_after, ""), "base passes, change fails: everything is new"
-assert gate.new_go_diagnostics("go: something unexpected", vet_base), "an unparseable failure is never excused"
-def go_events(pkg, diag):
-    return "\n".join(json.dumps(e) for e in (
-        {"ImportPath": f"{pkg} [{pkg}.test]", "Action": "build-output", "Output": f"# {pkg}\n"},
-        {"ImportPath": f"{pkg} [{pkg}.test]", "Action": "build-output", "Output": diag},
-        {"Action": "fail", "Package": pkg, "FailedBuild": pkg}))
-known = "internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
-shifted = "internal/capture/nvim.go:71:50: fmt.Sprintf format %5) has unknown verb )\n"
-base_run = gate.TestRun.from_go_test(False, go_events("m/capture", known))
-same = gate.TestRun.from_go_test(False, go_events("m/capture", shifted))
-v = gate.judge_tests([same, same], base_run)
-assert v.already_broken, "a package that fails to build exactly as it does without the change is not the change's"
-new = gate.TestRun.from_go_test(False, go_events("m/capture", shifted + "internal/capture/a.go:3:2: undefined: x\n"))
-assert not gate.judge_tests([new, new], base_run).already_broken, "a new build error is not excused"
-crash = gate.TestRun.from_go_test(False, json.dumps({"Action": "fail", "Package": "m/capture"}))
-assert not gate.judge_tests([crash, crash], base_run).already_broken, "a crash with no build output stays unreadable"
+known = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
+untouched = {"main.go": {102, 103}}
+assert gate.new_go_diagnostics(known, known, untouched) == [], \
+    "a diagnostic in a file the change does not touch, exactly as it was, is not the change's"
+moved = known.replace(":66:50:", ":67:50:")
+assert gate.new_go_diagnostics(moved, known, untouched), \
+    "in a file the change does not touch, a diagnostic at another position is a different diagnostic"
+touched = {"internal/capture/nvim.go": {10}}
+assert gate.new_go_diagnostics(known.replace(":66:", ":70:"), known, touched) == [], \
+    "in a changed file, a known diagnostic pushed down by an edit above it is still the known one"
+assert gate.new_go_diagnostics(known, known, {"internal/capture/nvim.go": {66}}), \
+    "a diagnostic on a line the change touched is the change's, whatever was there before"
+swap = known.replace(":66:50:", ":90:2:")
+assert gate.new_go_diagnostics(known + swap, known, touched), "a second copy in a changed file is new"
+assert gate.new_go_diagnostics(known, "", untouched), "base passes, change fails: everything is new"
+cycle = "package m/d\n\timports m/e\n\timports m/d: import cycle not allowed in test\n"
+assert gate.new_go_diagnostics(known + cycle, known, untouched), \
+    "an error with no position is new unless the same line was there before, whatever else is known"
+assert gate.new_go_diagnostics(known + "internal/capture/nvim.go:99:1: too many errors\n", known, touched), \
+    "a cut-off hides what it cuts off, so it is never excused"
+args = ("x.go:5:9: not enough arguments in call to f\n\thave (int)\n\twant (int, string)\n",
+        "x.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n")
+assert gate.new_go_diagnostics(args[0], args[1], {}), "continuation lines are part of the diagnostic"
+diff = "+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n+++ b/projects/x/b.go\n@@ -9 +9,0 @@\n-z\n"
+assert gate.changed_lines(diff, "projects/x/") == {"a.go": {4, 5}, "b.go": {9, 10}}
 print("test_quality: Go gate pinned")
