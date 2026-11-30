@@ -11,7 +11,7 @@
   ],
   "setup": [
     "yarn test:db:migrate",
-    "yarn test:hasura:metadata:apply"
+    "NODE_OPTIONS= yarn test:hasura:metadata:apply"
   ],
   "preflight": [
     "s=$(sed -n 's/^HASURA_GRAPHQL_ADMIN_SECRET=//p' src/tests/.envs/.env.test.local | head -1 | tr -d \"'\\\"\"); curl -fsS -H \"x-hasura-admin-secret: ${s:-myadminsecretkey}\" http://localhost:8078/v1alpha1/config | jq -e .is_jwt_set"
