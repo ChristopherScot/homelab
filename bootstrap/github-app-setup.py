@@ -64,7 +64,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Create the quality pod's GitHub App and store its key in Vault.")
     p.add_argument("--name", default="ChristopherScot Quality")
     p.add_argument("--vault-path", default="claude-pods/quality-go-app")
-    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--port", type=int, default=0, help="0 picks a free port")
     args = p.parse_args()
 
     vault = shutil.which("vault") or "/opt/homebrew/bin/vault"
@@ -74,12 +74,7 @@ def main() -> int:
         return 1
 
     state = secrets.token_urlsafe(24)
-    redirect = f"http://localhost:{args.port}/callback"
-    form = (
-        f'<form id="f" method="post" action="https://github.com/settings/apps/new?state={state}">'
-        f'<input type="hidden" name="manifest" value="{html.escape(json.dumps(manifest(args.name, redirect)))}">'
-        '</form><p>Sending you to GitHub to create the app...</p>'
-        '<script>document.getElementById("f").submit()</script>')
+    page: dict = {}
     result: dict = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -95,7 +90,7 @@ def main() -> int:
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)
             if url.path == "/":
-                return self.reply(200, form)
+                return self.reply(200, page["form"])
             if url.path != "/callback":
                 return self.reply(404, "not found")
             query = urllib.parse.parse_qs(url.query)
@@ -113,9 +108,16 @@ def main() -> int:
                             f'<a href="https://github.com/apps/{html.escape(app["slug"])}/installations/new">'
                             "Install it on All repositories</a>, then close this tab.</p>")
 
-    server = http.server.HTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"Opening http://localhost:{args.port}/ - review the app on GitHub and click Create.")
-    webbrowser.open(f"http://localhost:{args.port}/")
+    server =http.server.HTTPServer(("127.0.0.1", args.port), Handler)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    page["form"] = (
+        f'<form id="f" method="post" action="https://github.com/settings/apps/new?state={state}">'
+        f'<input type="hidden" name="manifest" '
+        f'value="{html.escape(json.dumps(manifest(args.name, f"{base}/callback")))}">'
+        '</form><p>Sending you to GitHub to create the app...</p>'
+        '<script>document.getElementById("f").submit()</script>')
+    print(f"Opening {base}/ - review the app on GitHub and click Create.")
+    webbrowser.open(f"{base}/")
     while not result:
         server.handle_request()
     server.server_close()
