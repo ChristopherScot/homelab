@@ -12,6 +12,7 @@ from the schoolhouse `quality` pod.
 
 | | |
 |---|---|
+| Status | the CronJob ships `suspend: true` until a GitHub credential exists; unsuspend it in `quality-go-cronjob.yaml` |
 | Schedule | 07:00 America/New_York (KEDA wakes the pod at 06:55, releases it at 11:15) |
 | Repos | the `DESLOP_QUALITY_REPOS` list in `quality-go-cronjob.yaml`; the starting repo rotates daily and the 3.5 h night is shared among the repos still to run |
 | Guard | a repo whose `main` has no ruleset requiring a pull request is skipped |
