@@ -393,8 +393,8 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
             return [], checks, "the code does not compile without the change, so `go vet` cannot be compared"
         base_vetted = _at_base(repo, project, base, vet)
         before = base_vetted.stdout + base_vetted.stderr if base_vetted.returncode != 0 else ""
-        if base_vetted.returncode != 0 and not gate.parse_go_diagnostics(before):
-            raise InfraError(f"`go vet ./...` failed without the change and reported nothing: "
+        if base_vetted.returncode != 0 and not any(d.file for d in gate.parse_go_diagnostics(before)):
+            raise InfraError(f"`go vet ./...` failed without the change and reported no diagnostic: "
                              f"{_tail(base_vetted, 3)}")
         diff = _run(["git", "diff", "-U0", f"{base}..HEAD", "--", "*.go"], cwd=repo).stdout
         prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
