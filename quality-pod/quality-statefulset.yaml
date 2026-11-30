@@ -90,6 +90,17 @@ spec:
         - name: hasura-tests
           restartPolicy: Always
           image: hasura/graphql-engine:v2.45.1
+          command: ["sh", "-c"]
+          args:
+            - |
+              f=/workspace/app/projects/webapp/src/tests/.envs/.env.test.local
+              value() { sed -n "s/^$1=//p" "$f" | head -1 | sed -e "s/^'\(.*\)'$/\1/" -e 's/^"\(.*\)"$/\1/'; }
+              if [ -f "$f" ]; then
+                jwt=$(value HASURA_GRAPHQL_JWT_SECRET); admin=$(value HASURA_GRAPHQL_ADMIN_SECRET)
+                [ -n "$jwt" ] && export HASURA_GRAPHQL_JWT_SECRET="$jwt"
+                [ -n "$admin" ] && export HASURA_GRAPHQL_ADMIN_SECRET="$admin"
+              fi
+              exec graphql-engine serve
           env:
             - name: HASURA_GRAPHQL_SERVER_PORT
               value: "8078"
@@ -99,14 +110,16 @@ spec:
               value: "false"
             - name: HASURA_GRAPHQL_ADMIN_SECRET
               value: myadminsecretkey
-            - name: HASURA_GRAPHQL_JWT_SECRET
-              value: '{"type":"HS256","key":"573249883b6f028c524704ef061a37887777cadabee29223955d3f5bf2a2af0a"}'
           readinessProbe:
             httpGet:
               path: /healthz
               port: 8078
             periodSeconds: 2
             failureThreshold: 45
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+              readOnly: true
           resources:
             requests:
               cpu: 10m

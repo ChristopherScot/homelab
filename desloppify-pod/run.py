@@ -245,31 +245,32 @@ GO_GUIDANCE = {
 def _ts_verification(profile: repo_profile.Profile) -> str:
     where = profile.project_dir or "the repo root"
     checks = "\n".join(f"    {c}" for c in profile.checks) or "    (no checks configured)"
-    setup = "".join(f"    {c:<44} # once, before the tests\n" for c in profile.setup)
-    notes = ("Run the checks one at a time, from the repo root. "
-             "Run the setup commands from the repo root too.")
-    if profile.agent_notes:
-        notes += "\n\n" + profile.agent_notes
+    setup = "".join(f"    {c:<44} # from {where}, once\n" for c in profile.setup)
     return _commit_first(
-        f"these checks pass:\n\n{checks}",
+        f"these checks pass, run one at a time from the repo root:\n\n{checks}",
         f"""\
 {setup}    yarn vitest related --run <changed files>    # from {where}""",
-        notes)
+        profile.agent_notes)
 
 
 def _go_verification(profile: repo_profile.Profile) -> str:
     where = f"`{profile.project_dir}`" if profile.project_dir else "the repo root"
+    checks = "".join(f"    {c:<44} # from the repo root\n" for c in profile.checks)
+    setup = "".join(f"    {c:<44} # once, before the tests\n" for c in profile.setup)
+    notes = f"""\
+The Go commands run from {where}. golangci-lint is the detector that reported
+the findings, so it also tells you whether they are gone."""
+    if profile.agent_notes:
+        notes += "\n\n" + profile.agent_notes
     return _commit_first(
         f"""\
 these pass:
 
-    gofmt -d <changed files>             # must change nothing you wrote
+{checks}    gofmt -d <changed files>             # must change nothing you wrote
     go build ./... && go vet ./...
     golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
-        "    go test -vet=off -race ./...",
-        f"""\
-All of these run from {where}. golangci-lint is the detector that reported
-the findings, so it also tells you whether they are gone.""")
+        f"{setup}    go test -vet=off -race ./...",
+        notes)
 
 
 def _commit_first(before_commit: str, tests: str, notes: str) -> str:

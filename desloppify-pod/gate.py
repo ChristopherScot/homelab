@@ -199,14 +199,15 @@ def describe_resolution(lang: str) -> str:
 def describe_rules(project: str, lang: str = "ts", checks: tuple[str, ...] = ()) -> list[str]:
     """The gate's rules in words, rendered from the constants that enforce them."""
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
+    named = (", ".join(f"`{c}`" for c in checks) + " pass, ") if checks else ""
     if lang == "go":
-        checks = ("`go build ./...` passes, `go vet ./...` reports nothing it does not already "
+        checks_rule = (named + "`go build ./...` passes, `go vet ./...` reports nothing it does not already "
                   "report without the change and nothing on a line the change wrote, every line "
                   "the change wrote is gofmt-formatted, and no test in the module "
                   "(`go test -vet=off -race ./...`) fails because of the change")
     else:
-        tests = "no test related to the changed files fails because of the change"
-        checks = (", ".join(f"`{c}`" for c in checks) + f" pass, and {tests}") if checks else tests
+        tests_rule = "no test related to the changed files fails because of the change"
+        checks_rule = named + "and " + tests_rule if checks else tests_rule
     where = "the repository" if project in ("", ".") else f"`{project}`"
     return [
         "every targeted finding is gone when the detectors re-run",
@@ -219,7 +220,7 @@ def describe_rules(project: str, lang: str = "ts", checks: tuple[str, ...] = ())
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
         f"nothing outside {where} changes, and nothing under `.github/`",
-        checks,
+        checks_rule,
     ]
 
 

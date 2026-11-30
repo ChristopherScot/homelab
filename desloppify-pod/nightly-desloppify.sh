@@ -27,8 +27,12 @@ INTEGRATION_BRANCH="${DESLOP_INTEGRATION_BRANCH:-$DEFAULT_TRUNK}"
 PROJECT_PATH="${DESLOP_PROJECT_PATH:-projects/webapp}"
 QUALITY_LANG="${DESLOP_LANG:-ts}"
 if [ -n "${DESLOP_PROFILE:-}" ]; then
-  PROJECT_PATH=$(jq -er '.project // empty' "$DESLOP_PROFILE" 2>/dev/null || echo "$PROJECT_PATH")
-  QUALITY_LANG=$(jq -er '.lang // empty' "$DESLOP_PROFILE" 2>/dev/null || echo "$QUALITY_LANG")
+  if ! profile_exports=$("${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" \
+         "${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}/quality.py" profile --shell); then
+    echo "FATAL: cannot read the repository profile $DESLOP_PROFILE" >&2
+    exit 1
+  fi
+  eval "$profile_exports"
 fi
 BRANCH_SLUG="${DESLOP_BRANCH_SLUG:-webapp}"
 export DESLOP_PROJECT_PATH="$PROJECT_PATH" DESLOP_LANG="$QUALITY_LANG"
