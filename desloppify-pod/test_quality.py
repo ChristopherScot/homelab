@@ -648,6 +648,12 @@ for tool, payload in (("Grep", {"path": "/run", "pattern": "."}), ("Grep", {"pat
                       ("Grep", {"path": "/workspace/repo/.git", "pattern": "token"})):
     assert not policy.check_tool(tool, payload, runner_publishes=True).allow, \
         f"{tool} may not search a directory that holds something private: {payload}"
+for tool, payload in (("Grep", {"path": "../../run", "pattern": "."}),
+                      ("Grep", {"path": "../../../run/secrets", "pattern": "."}),
+                      ("Glob", {"path": "/workspace", "pattern": "../run/secrets/**"}),
+                      ("Glob", {"pattern": "/run/./secrets/**"}), ("Glob", {"pattern": "/run/secrets/*/token"}),
+                      ("Glob", {"pattern": "/**/oauth*"})):
+    assert not policy.check_tool(tool, payload, runner_publishes=True).allow, payload
 assert policy.check_tool("Grep", {"path": "/workspace/repo", "pattern": "/run/secrets/"},
                          runner_publishes=True).allow, "searching code for a secrets path is not reading one"
 assert policy.check_tool("Glob", {"path": "/workspace/repo", "pattern": "**/*.go"}, runner_publishes=True).allow
@@ -662,25 +668,31 @@ assert policy.check_tool("Edit", {"file_path": "/workspace/repo/k8s.go", "old_st
 known = "# m/internal/capture\nvet: internal/capture/nvim.go:66:50: fmt.Sprintf format %5) has unknown verb )\n"
 def hunks(text):
     return gate.diff_hunks(text)
-untouched = hunks("+++ b/main.go\n@@ -102,5 +101,0 @@\n")
+untouched = hunks("diff --git a b\n+++ b/main.go\n@@ -102,5 +101,0 @@\n")
 assert gate.new_go_diagnostics(known, known, untouched) == [], \
     "a diagnostic in a file the change does not touch, exactly as it was, is not the change's"
 assert gate.new_go_diagnostics(known.replace(":66:50:", ":67:50:"), known, untouched), \
     "in a file the change does not touch, a diagnostic at another position is a different diagnostic"
-above = hunks("+++ b/internal/capture/nvim.go\n@@ -65,0 +66,2 @@\n+a\n+b\n")
+above = hunks("diff --git a b\n+++ b/internal/capture/nvim.go\n@@ -65,0 +66,2 @@\n+a\n+b\n")
 assert gate.new_go_diagnostics(known.replace(":66:", ":68:"), known, above) == [], \
     "lines inserted above a known diagnostic push it down; it is still the known one"
-next_to = hunks("+++ b/internal/capture/nvim.go\n@@ -65 +65 @@\n-a\n+b\n")
+next_to = hunks("diff --git a b\n+++ b/internal/capture/nvim.go\n@@ -65 +65 @@\n-a\n+b\n")
 assert gate.new_go_diagnostics(known, known, next_to) == [], \
     "editing the line above a known diagnostic does not make it the change's"
-on_it = hunks("+++ b/internal/capture/nvim.go\n@@ -66 +66 @@\n-a\n+b\n")
+on_it = hunks("diff --git a b\n+++ b/internal/capture/nvim.go\n@@ -66 +66 @@\n-a\n+b\n")
 assert gate.new_go_diagnostics(known, known, on_it), "a diagnostic on a line the change wrote is the change's"
 assert gate.new_go_diagnostics(known + known.replace(":66:50:", ":90:2:"), known, above), \
     "a second instance of a known message elsewhere is new"
-swap = hunks("+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n")
+swap = hunks("diff --git a b\n+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n")
 assert gate.new_go_diagnostics("p/p.go:12:2: unreachable code\n", "p/p.go:7:2: unreachable code\n", swap), \
     "fixing one unreachable block and adding another in the same file is not a wash"
 assert gate.new_go_diagnostics(known, "", untouched), "base passes, change fails: everything is new"
+lost = "a.go:11:3: this return statement may be reached without using the cancel var defined on line 9\n"
+doc_above = hunks("diff --git a b\n+++ b/a.go\n@@ -2,0 +3,2 @@\n+// a\n+// b\n")
+assert gate.new_go_diagnostics(lost.replace(":11:", ":13:").replace("line 9", "line 11"), lost, doc_above) == [], \
+    "a message that quotes a line moves with the edit like its position does"
+var_added = hunks("diff --git a b\n+++ b/a.go\n@@ -9 +9 @@\n-x\n+y\n")
+assert gate.new_go_diagnostics(lost, lost, var_added), "a message quoting a line the change wrote is the change's"
 cycle = "package m/d\n\timports m/e\n\timports m/d: import cycle not allowed in test\n"
 assert gate.new_go_diagnostics(known + cycle, known, untouched), \
     "an error with no position is new unless the same line was there before, whatever else is known"
@@ -690,10 +702,28 @@ args = ("x.go:5:9: not enough arguments in call to f\n\thave (int)\n\twant (int,
         "x.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n")
 assert gate.new_go_diagnostics(args[0], args[1], {}), "continuation lines are part of the diagnostic"
 assert gate.looks_like_toolchain_failure("go: example.com/x@v1.0.0: dial tcp: lookup proxy: no such host")
+assert not gate.looks_like_toolchain_failure("go: inconsistent vendoring in /w/repo"), "a repo fault is the repo's"
+assert not gate.looks_like_toolchain_failure("package m/toolchain\n\timports m/toolchain: import cycle not allowed")
+tricky = gate.diff_hunks("diff --git a/a.go b/a.go\n+++ b/a.go\n@@ -1,0 +2,2 @@\n+x := `\n+++ b/evil.go\n"
+                         "diff --git a/b.go b/b.go\n+++ b/b.go\n@@ -3 +3 @@\n-y\n+z\n")
+assert set(tricky) == {"a.go", "b.go"}, "an added line that looks like a file header is content, not a header"
 assert not gate.looks_like_toolchain_failure(cycle), "an import cycle is the code's, not the toolchain's"
 src = "package a\n\n//   1. item\nfunc  F() {}\n"
 fmt = "package a\n\n//  1. item\nfunc F() {}\n"
 assert gate.reformatted_lines(src, fmt) == {3, 4}
-mapped = gate.diff_hunks("+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n", "projects/x/")
+clean = "package a\n\ntype T struct {\n\tA   int\n\tBcd int\n}\n"
+grown = "package a\n\ntype T struct {\n\tA   int\n\tBcd int\n\tEfghij int\n}\n"
+grown_fmt = "package a\n\ntype T struct {\n\tA      int\n\tBcd    int\n\tEfghij int\n}\n"
+add_field = gate.diff_hunks("diff --git a b\n+++ b/a.go\n@@ -5,0 +6 @@\n+\tEfghij int\n")["a.go"]
+assert gate.formatting_is_the_changes((grown, grown_fmt), (clean, clean), add_field), \
+    "a field that realigns a clean struct's neighbours makes the file unformatted; that is the change's"
+assert gate.formatting_is_the_changes((src, fmt), None, []), "a new unformatted file is the change's"
+doc_dirty = "package a\n\n//   1. item\nfunc F() {}\n"
+doc_fmt = "package a\n\n//  1. item\nfunc F() {}\n"
+below = gate.diff_hunks("diff --git a b\n+++ b/a.go\n@@ -4,0 +5 @@\n+func G() {}\n")["a.go"]
+assert not gate.formatting_is_the_changes((doc_dirty + "func G() {}\n", doc_fmt + "func G() {}\n"),
+                                          (doc_dirty, doc_fmt), below), \
+    "the same complaint gofmt made before, at the same place, is inherited"
+mapped = gate.diff_hunks("diff --git a b\n+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n", "projects/x/")
 assert [gate.base_line(mapped["a.go"], n) for n in (3, 4, 5, 6)] == [3, None, None, 4]
 print("test_quality: Go gate pinned")

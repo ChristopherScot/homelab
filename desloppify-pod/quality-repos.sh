@@ -19,6 +19,7 @@ broker="${DESLOP_GITHUB_BROKER:-}"
 declare -A LANGUAGE_NAMES=([go]=Go [ts]=TypeScript)
 language="${DESLOP_LANG:-go}"
 
+began=$(date +%s)
 repo_list="${DESLOP_QUALITY_REPOS:-}"
 if [ -z "$repo_list" ] && [ -n "$broker" ]; then
   if ! repo_list=$(curl -fsS --max-time 1800 --unix-socket "$broker" --get \
@@ -30,7 +31,8 @@ fi
 while IFS= read -r skipped; do
   echo "quality_repos_skipped ${skipped#\# skipped }"
 done < <(grep '^# skipped ' <<<"$repo_list")
-read -r -a repos <<<"$(grep -v '^#' <<<"$repo_list" | tr '\n' ' ' | xargs -n1 2>/dev/null | sort -u | tr '\n' ' ')"
+read -r -a repos <<<"$(grep -v '^#' <<<"$repo_list" | tr -s ' \t' '\n' \
+  | grep -E '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' | sort -u | tr '\n' ' ')"
 if [ "${#repos[@]}" -eq 0 ]; then
   echo "FATAL: no repositories to work on" >&2
   exit 1
@@ -65,7 +67,6 @@ if [ "$tonight" -lt "$count" ]; then
 else
   start=$(( day % count ))
 fi
-began=$(date +%s)
 usd_share=$(awk -v t="$budget_usd" -v n="$tonight" 'BEGIN { printf "%.2f", t / n }')
 echo "quality_repos_night eligible=$count tonight=$tonight language=$language"
 

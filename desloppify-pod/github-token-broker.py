@@ -130,7 +130,8 @@ def handler_for(broker: Broker):
                 if url.path == "/repos":
                     eligible, skipped = broker.repos(query.get("language", ["Go"])[0])
                     return self.reply(200, "".join(f"{r}\n" for r in eligible)
-                                      + "".join(f"# skipped {r}: {why}\n" for r, why in skipped))
+                                      + "".join(f"# skipped {r}: {' '.join(why.split())}\n"
+                                                for r, why in skipped))
                 return self.reply(404, "unknown path\n")
             except Refused as why:
                 print(f"broker: refused: {why}", file=sys.stderr)

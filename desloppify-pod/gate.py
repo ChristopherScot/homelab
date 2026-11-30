@@ -56,8 +56,8 @@ class GoDiagnostic:
 
 
 TOOLCHAIN_FAILURE = re.compile(
-    r"^go: |dial tcp|i/o timeout|TLS handshake|connection (refused|reset)|no such host|"
-    r"downloading go\d|toolchain", re.M)
+    r"^go: downloading |dial tcp|i/o timeout|TLS handshake|connection (refused|reset)|no such host|"
+    r"GOTOOLCHAIN|^go: download go\d", re.M)
 
 
 def looks_like_toolchain_failure(output: str) -> bool:
@@ -95,13 +95,16 @@ class Hunk:
 def diff_hunks(diff: str, prefix: str = "") -> dict[str, list[Hunk]]:
     """Each changed file's hunks, from a -U0 diff, keyed by path relative to the project."""
     hunks: dict[str, list[Hunk]] = {}
-    current = None
+    current, in_header = None, False
     for raw in diff.splitlines():
-        if raw.startswith("+++ "):
+        if raw.startswith("diff --git "):
+            current, in_header = None, True
+        elif in_header and raw.startswith("+++ "):
             path = raw[4:].removeprefix("b/")
             current = path[len(prefix):] if prefix and path.startswith(prefix) else path
             hunks.setdefault(current, [])
         elif current and (h := HUNK.match(raw)):
+            in_header = False
             hunks[current].append(Hunk(int(h["old"]), int(h["old_count"] or 1),
                                        int(h["new"]), int(h["new_count"] or 1)))
     return hunks
@@ -119,6 +122,21 @@ def reformatted_lines(source: str, formatted: str) -> set[int]:
     return lines
 
 
+def formatting_is_the_changes(after: tuple[str, str], before: tuple[str, str] | None,
+                               hunks: list[Hunk]) -> bool:
+    """Whether gofmt's complaints about a file are the change's. Each side is (source, gofmt's
+    output). A new file, or one gofmt accepted before the change, is wholly the change's; for one
+    it already rejected, a complaint is the change's unless gofmt made the same one at that line's
+    position before (realigning neighbours of an added field is the change's, not inherited)."""
+    if before is None:
+        return bool(reformatted_lines(*after))
+    dirty_before = reformatted_lines(*before)
+    if not dirty_before:
+        return True
+    return any(base_line(hunks, n) is None or base_line(hunks, n) not in dirty_before
+               for n in reformatted_lines(*after))
+
+
 def base_line(hunks: list[Hunk], line: int) -> int | None:
     """Where a line of the changed file was before the change; None if the change added it."""
     shift = 0
@@ -130,6 +148,17 @@ def base_line(hunks: list[Hunk], line: int) -> int | None:
             break
         shift += hunk.new_count - hunk.old_count
     return line - shift
+
+
+LINE_MENTION = re.compile(r"\bline (\d+)\b")
+
+
+def _message_at_base(message: str, hunks: list[Hunk]) -> str | None:
+    """The message with any "line N" it quotes moved to the base; None if N is a line the change wrote."""
+    mapped = {int(n): base_line(hunks, int(n)) for n in LINE_MENTION.findall(message)}
+    if any(line is None for line in mapped.values()):
+        return None
+    return LINE_MENTION.sub(lambda m: f"line {mapped[int(m.group(1))]}", message)
 
 
 def new_go_diagnostics(after: str, before: str, hunks: dict[str, list[Hunk]]) -> list[str]:
@@ -148,10 +177,11 @@ def new_go_diagnostics(after: str, before: str, hunks: dict[str, list[Hunk]]) ->
         origin = d
         if d.file in hunks:
             line = base_line(hunks[d.file], d.line)
-            if line is None:
+            message = _message_at_base(d.message, hunks[d.file])
+            if line is None or message is None:
                 added.append(d.show())
                 continue
-            origin = GoDiagnostic(d.file, line, d.col, d.message)
+            origin = GoDiagnostic(d.file, line, d.col, message)
         if known[origin] > 0:
             known[origin] -= 1
         else:

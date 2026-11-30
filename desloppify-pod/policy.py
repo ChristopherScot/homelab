@@ -26,7 +26,7 @@ in settings.json at all.
 
 from __future__ import annotations
 
-import fnmatch
+from pathlib import Path
 import os
 import re
 import shlex
@@ -453,7 +453,6 @@ FORBIDDEN: list[tuple[re.Pattern[str], str]] = [
 ]
 
 PRIVATE_DIRS = ("/run/secrets", "/run/github-broker")
-PRIVATE_PROBES = ("/run/secrets/claude/oauth-token", "/run/github-broker/broker.sock")
 FILE_FIELDS = {"Read": ("file_path",), "Write": ("file_path",), "Edit": ("file_path",),
                "MultiEdit": ("file_path",), "NotebookEdit": ("notebook_path",)}
 
@@ -468,22 +467,25 @@ def _private(path: str) -> bool:
 
 
 def _reaches_private(name: str, payload: dict) -> bool:
-    for field in FILE_FIELDS.get(name, ()):
+    fields = FILE_FIELDS.get(name, ()) + (("path",) if name in ("Grep", "Glob") else ())
+    for field in fields:
         value = payload.get(field)
-        if isinstance(value, str) and value.startswith("/") and _private(value):
+        if not isinstance(value, str):
+            continue
+        if ".." in Path(value).parts and not value.startswith("/"):
             return True
-    if name in ("Grep", "Glob"):
-        root = payload.get("path")
-        if isinstance(root, str) and root.startswith("/") and _private(root):
+        if value.startswith("/") and _private(value):
             return True
     if name == "Glob":
         pattern = payload.get("pattern")
         if isinstance(pattern, str):
             root = payload.get("path") if isinstance(payload.get("path"), str) else "/workspace"
-            full = pattern if pattern.startswith("/") else os.path.join(root, pattern)
-            if any(fnmatch.fnmatch(probe, full) for probe in PRIVATE_PROBES):
+            full = os.path.normpath(pattern if pattern.startswith("/") else os.path.join(root, pattern))
+            literal = re.split(r"[*?\[]", full, maxsplit=1)[0]
+            if _private(literal.rsplit("/", 1)[0] or "/"):
                 return True
     return False
+
 
 ALLOWED_TOOLS = {
     "Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",

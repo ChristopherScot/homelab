@@ -64,6 +64,9 @@ night() { # <repos the broker lists> [budget_s]
 FAKE_SKIPPED="# skipped o/z: main in o/z has no ruleset requiring a pull request" night "o/y o/x"
 check "a repo the broker skipped is logged with its reason, not worked on" \
   'grep -q "quality_repos_skipped o/z: main in o/z has no ruleset" "$tmp/out" && ! grep -q "o/z" "$tmp/calls"'
+FAKE_SKIPPED=$'# skipped o/w: RuntimeError: tool failed\n40A7:error:1E08 DECODER routines::unsupported\nit\'s broken' night "o/y o/x"
+check "a reason that spills onto more lines is never read as repo names" \
+  '[ "$(sort "$tmp/calls" | tr "\n" " ")" = "o/x o/y " ]'
 night "o/y o/x"; rc=$?
 check "the broker's repos are worked on" '[ "$rc" -eq 0 ] && grep -qx o/x "$tmp/calls" && grep -qx o/y "$tmp/calls"'
 

@@ -342,13 +342,18 @@ def _unformatted(repo: Path, files: list[str], base: str) -> tuple[list[str], li
     hunks = gate.diff_hunks(_run(["git", "diff", "-U0", f"{base}..HEAD", "--", *present], cwd=repo).stdout)
     changed, inherited = [], []
     for path in out.stdout.split():
-        formatted = _run(["gofmt", path], cwd=repo).stdout
-        lines = gate.reformatted_lines((repo / path).read_text(), formatted)
-        if any(gate.base_line(hunks.get(path, []), n) is None for n in lines):
+        after = (repo / path).read_text()
+        shown = _run(["git", "show", f"{base}:{path}"], cwd=repo)
+        before = (shown.stdout, _gofmt(shown.stdout)) if shown.returncode == 0 else None
+        if gate.formatting_is_the_changes((after, _gofmt(after)), before, hunks.get(path, [])):
             changed.append(path)
         else:
             inherited.append(path)
     return changed, inherited
+
+
+def _gofmt(source: str) -> str:
+    return subprocess.run(["gofmt"], input=source, capture_output=True, text=True, timeout=120).stdout
 
 
 def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:
