@@ -37,11 +37,16 @@ runner="${DESLOP_RUNNER:-/usr/local/bin/nightly-desloppify.sh}"
 state_root="${DESLOP_QUALITY_STATE_ROOT:-/workspace/.quality-state}"
 budget_s="${DESLOP_QUALITY_BUDGET_S:-12600}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
-min_share_s="${DESLOP_QUALITY_MIN_REPO_S:-$("${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" \
-  "${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}/quality.py" min-task-seconds --lang "$language")}"
-if ! [[ "$min_share_s" =~ ^[0-9]+$ ]] || [ "$min_share_s" -lt 1 ]; then
-  echo "FATAL: could not work out the least time a repo needs" >&2
-  exit 1
+if [ -n "${DESLOP_QUALITY_MIN_REPO_S:-}" ]; then
+  min_share_s=$DESLOP_QUALITY_MIN_REPO_S
+else
+  min_task_s=$("${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" \
+    "${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}/quality.py" min-task-seconds --lang "$language")
+  if ! [[ "$min_task_s" =~ ^[0-9]+$ ]] || [ "$min_task_s" -lt 1 ]; then
+    echo "FATAL: could not work out the least time a repo needs" >&2
+    exit 1
+  fi
+  min_share_s=$(( min_task_s + ${DESLOP_QUALITY_SETUP_S:-60} ))
 fi
 count=${#repos[@]}
 tonight=$(( budget_s / min_share_s ))

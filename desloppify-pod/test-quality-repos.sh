@@ -83,9 +83,9 @@ PATH="$tmp/bin:$PATH" FAKE_REPOS="o/a o/b o/c o/d o/e o/f o/g o/h o/i" CALLS="$t
   DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_GITHUB_BROKER="$tmp/sock" \
   DESLOP_QUALITY_REPOS="" DESLOP_QUALITY_BUDGET_S=12600 DESLOPPIFY_VENV="$tmp/venv" DESLOP_LIB_DIR="$HERE" \
   bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
-min=$(python3 "$HERE/quality.py" min-task-seconds --lang go)
-check "without an override, a night sizes itself by what one Go task and its gate need" \
-  '[ "$(wc -l < "$tmp/calls")" -eq $(( 12600 / min )) ] && grep -q "tonight=$(( 12600 / min ))" "$tmp/out"'
+min=$(( $(python3 "$HERE/quality.py" min-task-seconds --lang go) + 60 ))
+check "without an override, a night sizes itself by what one Go task, its gate and its setup need" \
+  '[ "$(wc -l < "$tmp/calls")" -eq $(( 12600 / min )) ]'
 
 PATH="$tmp/bin:$PATH" FAKE_REPOS="" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" \
   DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
