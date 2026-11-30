@@ -61,6 +61,20 @@ quality_reset_resumed() {
   echo "quality_resume_reset base=$base discarded_commits=$own"
 }
 
+quality_check_project() {
+  [ "$QUALITY_LANG" = go ] || return 0
+  local module=go.mod
+  [ "$PROJECT_PATH" = . ] || module="${PROJECT_PATH%/}/go.mod"
+  if ! git -C "$dir" rev-parse --verify --quiet origin/main >/dev/null; then
+    echo "FATAL: $REPO has no origin/main"
+    return 1
+  fi
+  if ! git -C "$dir" cat-file -e "origin/main:$module" 2>/dev/null; then
+    echo "SKIP: $REPO has no $module on main; only a module at the project root is supported"
+    return 78
+  fi
+}
+
 quality_install_deps() {
   local out
   if [ "$QUALITY_LANG" = go ]; then
