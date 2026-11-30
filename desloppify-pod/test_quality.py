@@ -496,10 +496,14 @@ assert not quality.next_step(**{**go, "published": 3})[0], "three PRs and the ni
 assert not quality.next_step(**{**go, "attempted": 8})[0], \
     "a night of quick refusals stops at the attempt cap, whatever it has published"
 ok, _, seconds, _ = quality.next_step(**{**go, "elapsed_s": 6000})
-assert ok and seconds == 10200 - 6000 - quality.GATE_RESERVE_S, \
+assert ok and seconds == 10200 - 6000 - quality.GATE_RESERVE_S["ts"], \
     "a late task gets only the time left after reserving the gate's"
-assert not quality.next_step(**{**go, "elapsed_s": 10200 - quality.GATE_RESERVE_S - 600})[0], \
+assert not quality.next_step(**{**go, "elapsed_s": 10200 - quality.GATE_RESERVE_S["ts"] - 600})[0], \
     "no task starts that cannot finish before the deadline"
+assert quality.next_step(**{**go, "budget_s": quality.min_task_seconds("go"), "lang": "go"})[0], \
+    "a repo given exactly the least time a Go task needs can run one"
+assert not quality.next_step(**{**go, "budget_s": quality.min_task_seconds("go") - 1, "lang": "go"})[0]
+assert quality.min_task_seconds("go") < quality.min_task_seconds("ts"), "a Go gate is minutes, the webapp's is most of an hour"
 ok, _, _, dollars = quality.next_step(**{**go, "spent_usd": 80.0})
 assert ok and dollars == 20.0, "a task may spend only what is left of the nightly budget"
 stop = quality.next_step(**{**go, "spent_usd": 98.5})

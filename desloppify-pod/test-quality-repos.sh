@@ -77,6 +77,16 @@ night "$eleven" 300; rc=$?
 check "a night too short for any repo fails rather than reporting success" \
   '[ "$rc" -ne 0 ] && [ ! -s "$tmp/calls" ]'
 
+mkdir -p "$tmp/venv/bin" && ln -sf "$(command -v python3)" "$tmp/venv/bin/python"
+: > "$tmp/calls"
+PATH="$tmp/bin:$PATH" FAKE_REPOS="o/a o/b o/c o/d o/e o/f o/g o/h o/i" CALLS="$tmp/calls" \
+  DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_GITHUB_BROKER="$tmp/sock" \
+  DESLOP_QUALITY_REPOS="" DESLOP_QUALITY_BUDGET_S=12600 DESLOPPIFY_VENV="$tmp/venv" DESLOP_LIB_DIR="$HERE" \
+  bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
+min=$(( $(python3 "$HERE/quality.py" min-task-seconds --lang go) + 60 ))
+check "without an override, a night sizes itself by what one Go task, its gate and its setup need" \
+  '[ "$(wc -l < "$tmp/calls")" -eq $(( 12600 / min )) ]'
+
 PATH="$tmp/bin:$PATH" FAKE_REPOS="" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" \
   DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
 check "an empty discovery fails the night" '[ $? -ne 0 ]'
