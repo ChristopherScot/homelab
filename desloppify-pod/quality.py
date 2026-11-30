@@ -419,7 +419,7 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
     first = _go_test(root, packages, raw_dir / "tests-change.log")
     if first.ok:
         checks.append("`go test -vet=off -race ./...` passes for the whole module" if first.passed
-                      else "the module has no tests, so none ran")
+                      else "no test ran: the module has none, or every one was skipped")
         return [], checks, None
     again = _go_test(root, packages, raw_dir / "tests-change-rerun.log")
     tree = _base_worktree(repo, base)

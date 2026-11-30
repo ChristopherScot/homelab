@@ -673,5 +673,11 @@ args = ("x.go:5:9: not enough arguments in call to f\n\thave (int)\n\twant (int,
         "x.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n")
 assert gate.new_go_diagnostics(args[0], args[1], {}), "continuation lines are part of the diagnostic"
 diff = "+++ b/projects/x/a.go\n@@ -3,0 +4,2 @@\n+x\n+y\n+++ b/projects/x/b.go\n@@ -9 +9,0 @@\n-z\n"
-assert gate.changed_lines(diff, "projects/x/") == {"a.go": {4, 5}, "b.go": {9, 10}}
+assert gate.changed_lines(diff, "projects/x/") == {"a.go": {4, 5, 6}, "b.go": {9, 10}}, \
+    "the line after an addition counts too: vet reports unreachable code there"
+swap_base = "p/p.go:7:2: unreachable code\n"
+swap_after = "p/p.go:12:2: unreachable code\n"
+swap_diff = "+++ b/p/p.go\n@@ -6 +5,0 @@\n-return\n@@ -10,0 +11 @@\n+return 4\n"
+assert gate.new_go_diagnostics(swap_after, swap_base, gate.changed_lines(swap_diff)), \
+    "fixing one unreachable block and adding another in the same file is not a wash"
 print("test_quality: Go gate pinned")

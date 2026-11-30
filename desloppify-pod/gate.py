@@ -85,7 +85,7 @@ def changed_lines(diff: str, prefix: str = "") -> dict[str, set[int]]:
             lines.setdefault(current, set())
         elif current and (hunk := HUNK.match(raw)):
             start, count = int(hunk["start"]), int(hunk["count"] or 1)
-            lines[current].update(range(start, start + count) if count else (start, start + 1))
+            lines[current].update(range(start, start + count + 1) if count else (start, start + 1))
     return lines
 
 
