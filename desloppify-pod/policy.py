@@ -26,6 +26,7 @@ in settings.json at all.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ INTEGRATION_BRANCH = "chris-agentic-looping"
 # The only repository this pod may address. A command naming any other is
 # refused: the pod has one job in one repo, and a --repo typo should fail
 # rather than act somewhere unexpected.
-ALLOWED_REPO = "schoolhouse-world/app"
+ALLOWED_REPO = os.environ.get("DESLOP_REPO", "schoolhouse-world/app")
 
 # Characters that chain, substitute or redirect. One of these means the
 # string holds more than the command it appears to, so the checks below
@@ -101,6 +102,7 @@ ALLOWED: dict[str, set[str]] = {
     "python3": set(), "python": set(), "pip": set(), "pytest": set(),
     "ruff": set(), "black": set(), "mypy": set(),
     "go": set(), "gofmt": set(), "cargo": set(), "dbt": set(),
+    "golangci-lint": set(), "deadcode": set(), "govulncheck": set(),
     "jq": set(), "yq": set(), "rg": set(), "grep": set(), "fd": set(),
     "find": set(), "ls": set(), "cat": set(), "head": set(), "tail": set(),
     "wc": set(), "diff": set(), "sed": set(), "awk": set(), "sort": set(),

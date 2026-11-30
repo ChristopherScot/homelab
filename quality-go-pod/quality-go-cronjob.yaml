@@ -1,0 +1,89 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: quality-go-runner
+  namespace: claude-pods
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: quality-go-runner
+  namespace: claude-pods
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    resourceNames: ["quality-go-0"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    resourceNames: ["quality-go-0"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["quality-go"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: quality-go-runner
+  namespace: claude-pods
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: quality-go-runner
+subjects:
+  - kind: ServiceAccount
+    name: quality-go-runner
+    namespace: claude-pods
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-quality-go
+  namespace: claude-pods
+spec:
+  schedule: "0 7 * * *"
+  suspend: true
+  timeZone: "America/New_York"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 900
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 13800
+      template:
+        metadata:
+          labels:
+            quality-go.homelab/run: active
+        spec:
+          serviceAccountName: quality-go-runner
+          restartPolicy: Never
+          initContainers:
+            - name: wait-ready
+              image: registry.k8s.io/kubectl:v1.30.14
+              args:
+                - wait
+                - --for=jsonpath={.status.readyReplicas}=1
+                - statefulset/quality-go
+                - -n
+                - claude-pods
+                - --timeout=600s
+          containers:
+            - name: trigger
+              image: registry.k8s.io/kubectl:v1.30.14
+              args:
+                - exec
+                - -n
+                - claude-pods
+                - quality-go-0
+                - --
+                - env
+                - DESLOP_QUALITY_REPOS=ChristopherScot/approvald ChristopherScot/homelabctl ChristopherScot/go-shlink-redirector ChristopherScot/ddns ChristopherScot/nvdiff ChristopherScot/tmux-sync ChristopherScot/kaneo-dispatcher ChristopherScot/oapi-gen
+                - DESLOP_LANG=go
+                - DESLOP_QUALITY_BUDGET_S=12600
+                - DESLOP_QUALITY_BUDGET_USD=100
+                - /usr/local/bin/quality-repos.sh

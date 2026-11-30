@@ -43,7 +43,8 @@ import gate  # noqa: E402
 import policy  # noqa: E402
 import report as report_mod  # noqa: E402
 
-PROJECT_PATH = "projects/webapp"
+PROJECT_PATH = os.environ.get("DESLOP_PROJECT_PATH", "projects/webapp")
+LANG = os.environ.get("DESLOP_LANG", "ts")
 
 REPORT_SCHEMA = {
     "type": "json_schema",
@@ -159,7 +160,7 @@ def build_prompt(args: argparse.Namespace) -> str:
     return build_desloppify_prompt(args)
 
 
-QUALITY_GUIDANCE = {
+TS_GUIDANCE = {
     "dead-exports": (
         "Each finding is an export nothing imports. Remove the `export` keyword when the "
         "symbol is used inside its own file, and delete the declaration when it is not "
@@ -190,15 +191,115 @@ QUALITY_GUIDANCE = {
     ),
 }
 
+GO_GUIDANCE = {
+    "dead-code": (
+        "Each finding is code nothing uses: an unused function, method, type, field or "
+        "constant, or a function unreachable from any `main` or test. The detectors only see "
+        "this platform's default build, so first search the repository for the name: if a "
+        "file with a `//go:build` line, a platform suffix (`_windows.go`, `_darwin.go`, ...), "
+        "a `//go:linkname` or an `//export` mentions it, it is not dead; report BLOCKED. "
+        "Otherwise delete it, and delete tests that exist only to exercise it. When you delete "
+        "a whole file, keep any `init` function or package-level registration it holds. "
+        "Anything it was the only user of may become dead too; delete that only if it is in a "
+        "file you are already changing."
+    ),
+    "static-analysis": (
+        "Each finding is a staticcheck report. Fix what it reports with the smallest change "
+        "that keeps behaviour. If you are sure a finding is wrong, report BLOCKED and say "
+        "why rather than working around it."
+    ),
+    "error-handling": (
+        "`errorlint` findings: compare errors with `errors.Is` instead of `==`, and use "
+        "`errors.As` instead of a type assertion or type switch on an error. Pass a pointer "
+        "to `errors.As`. Do not change how errors are formatted with `fmt.Errorf`. "
+        "`nilerr` findings return nil after an error was found. Read the callers and tests "
+        "to decide what was intended: return the error when the function is plainly meant "
+        "to fail. If ignoring the error is deliberate, report BLOCKED and say why rather "
+        "than restructuring the code to hide it from the linter. If you cannot tell which "
+        "was intended, report BLOCKED."
+    ),
+    "modernize": (
+        "Each finding is an older idiom with a direct modern replacement (the `min`/`max` "
+        "builtins, `slices` and `maps`, `range` over an int, `strings.Cut`, and so on). "
+        "Apply the replacement the finding names. Do not change the `go` line in go.mod."
+    ),
+    "duplication": (
+        "The listed block is duplicated across the files named. Extract it once, in the "
+        "package that already owns that responsibility, and call it from each copy. Do not "
+        "create a `util`, `common` or `helper` package for it, and do not export an "
+        "identifier only so another package can share it. Do not merge code that only looks "
+        "alike but means different things; if that is what you find, report BLOCKED and say "
+        "so."
+    ),
+    "complexity": (
+        "Reduce the complexity of the one function or block listed: return early instead "
+        "of nesting, extract well-named helpers, and replace long `if`/`else` chains with a "
+        "`switch` or a table. Behaviour must not change: a `break` that ends a loop from "
+        "inside an `if` ends only the `switch` once that `if` becomes a `case`, and a `defer` "
+        "moved into an extracted helper runs when the helper returns. The extracted helpers "
+        "must not themselves be complex."
+    ),
+}
+
+
+def _ts_verification() -> str:
+    lint_steps = "\n".join(f"    yarn {step:<38} # from the repo root" for step in gate.LINT_STEPS)
+    return _commit_first(
+        f"the lint steps pass:\n\n{lint_steps}",
+        f"""\
+    yarn test:db:migrate                       # from {PROJECT_PATH}, once
+    yarn vitest related --run <changed files>  # from {PROJECT_PATH}""",
+        """\
+Run the lint steps one at a time, never `yarn lint`: it runs all three in
+parallel, and two type-checkers over the whole webapp exceed this pod's
+memory. Postgres, Redis and Hasura run beside you, on the ports
+`src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts
+with `docker compose`, and there is no Docker here.""")
+
+
+def _go_verification() -> str:
+    where = "the repo root" if PROJECT_PATH in ("", ".") else f"`{PROJECT_PATH}`"
+    return _commit_first(
+        f"""\
+these pass:
+
+    gofmt -l <changed files>             # must print nothing
+    go build ./... && go vet ./...
+    golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
+        "    go test -race ./...",
+        f"""\
+All of these run from {where}. golangci-lint is the detector that reported
+the findings, so it also tells you whether they are gone.""")
+
+
+def _commit_first(before_commit: str, tests: str, notes: str) -> str:
+    return f"""\
+Commit as soon as the change is made and {before_commit}
+
+Then run the tests and fix what they find, folding each fix into the same
+commit with `git commit --amend --no-edit`:
+
+{tests}
+
+Your run has a time limit. When it ends, the runner judges whatever is
+committed, and an uncommitted change is thrown away however close it was.
+The runner also runs the related tests itself, so a commit you could not
+finish testing is still checked.
+
+{notes}"""
+
+
+GUIDANCE = {"ts": TS_GUIDANCE, "go": GO_GUIDANCE}
+VERIFICATION = {"ts": _ts_verification, "go": _go_verification}
+
 
 def build_quality_prompt(args: argparse.Namespace) -> str:
     task = json.loads(Path(args.task).read_text())
     listing = "\n".join(
         f"- `{f['path']}{':' + str(f['line']) if f.get('line') else ''}` - {f['message']}"
         for f in task["findings"])
-    guidance = QUALITY_GUIDANCE.get(task["category"], "").format(project=PROJECT_PATH)
-    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH))
-    lint_steps = "\n".join(f"    yarn {step:<38} # from the repo root" for step in gate.LINT_STEPS)
+    guidance = GUIDANCE[LANG].get(task["category"], "").format(project=PROJECT_PATH)
+    rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(PROJECT_PATH, LANG))
     return f"""\
 You are fixing a specific set of findings in {args.repo}, checked out at
 {args.dir} on branch `{args.branch}`.
@@ -227,26 +328,7 @@ Follow the repository's own CLAUDE.md conventions.
 
 ## Commit first, then verify
 
-Commit as soon as the change is made and the lint steps pass:
-
-{lint_steps}
-
-Then run the tests and fix what they find, folding each fix into the same
-commit with `git commit --amend --no-edit`:
-
-    yarn test:db:migrate                       # from {PROJECT_PATH}, once
-    yarn vitest related --run <changed files>  # from {PROJECT_PATH}
-
-Your run has a time limit. When it ends, the runner judges whatever is
-committed, and an uncommitted change is thrown away however close it was.
-The runner also runs the related tests itself, so a commit you could not
-finish testing is still checked.
-
-Run the lint steps one at a time, never `yarn lint`: it runs all three in
-parallel, and two type-checkers over the whole webapp exceed this pod's
-memory. Postgres, Redis and Hasura run beside you, on the ports
-`src/tests/.envs/.env.test.local` names. Do not run `yarn test`: it starts
-with `docker compose`, and there is no Docker here.
+{VERIFICATION[LANG]()}
 
 ## Shell calls
 

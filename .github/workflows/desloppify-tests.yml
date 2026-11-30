@@ -11,6 +11,8 @@ on:
       - 'desloppify-pod/**'
       - 'app-of-apps/apps/desloppify-pod.yaml'
       - 'quality-pod/**'
+      - 'quality-go-pod/**'
+      - 'app-of-apps/apps/quality-go-pod.yaml'
       - 'app-of-apps/apps/quality-pod.yaml'
       - 'verdaccio/**'
       - 'app-of-apps/apps/verdaccio.yaml'
@@ -23,6 +25,8 @@ on:
       - 'desloppify-pod/**'
       - 'app-of-apps/apps/desloppify-pod.yaml'
       - 'quality-pod/**'
+      - 'quality-go-pod/**'
+      - 'app-of-apps/apps/quality-go-pod.yaml'
       - 'app-of-apps/apps/quality-pod.yaml'
       - 'verdaccio/**'
       - 'app-of-apps/apps/verdaccio.yaml'
@@ -85,6 +89,9 @@ jobs:
       - name: A quality night stops at its PR cap and budgets
         run: desloppify-pod/test-quality-night.sh
 
+      - name: The multi-repo quality night shares its time and skips unprotected repos
+        run: desloppify-pod/test-quality-repos.sh
+
       - name: KEDA holds the pod through a run
         run: desloppify-pod/test-keda-hold.sh
 
@@ -98,6 +105,16 @@ jobs:
         env:
           POD: quality
           POD_DIR: ${{ github.workspace }}/quality-pod
+        run: |
+          set -e
+          desloppify-pod/test-cronjob.sh
+          desloppify-pod/test-keda-hold.sh
+          desloppify-pod/test-secret-scope.sh
+
+      - name: quality-go-pod manifests
+        env:
+          POD: quality-go
+          POD_DIR: ${{ github.workspace }}/quality-go-pod
         run: |
           set -e
           desloppify-pod/test-cronjob.sh

@@ -1,0 +1,190 @@
+{
+ "Issues": [
+  {
+   "FromLinter": "nestif",
+   "Text": "`if err == nil` has complex nested blocks (complexity: 5)",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "api/client.go",
+    "Offset": 17624,
+    "Line": 518,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "errcheck",
+   "Text": "Error return value of `resp.Body.Close` is not checked",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "api/client.go",
+    "Offset": 20073,
+    "Line": 598,
+    "Column": 19
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "modernize",
+   "Text": "errorsastype: errors.As can be simplified using AsType[*userError]",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "approval.go",
+    "Offset": 12353,
+    "Line": 409,
+    "Column": 5
+   },
+   "SuggestedFixes": [
+    {
+     "Message": "Replace errors.As with AsType[*userError]",
+     "TextEdits": [
+      {
+       "Pos": 12330,
+       "End": 12349,
+       "NewText": null
+      },
+      {
+       "Pos": 12353,
+       "End": 12353,
+       "NewText": "dWUsIG9rIDo9IA=="
+      },
+      {
+       "Pos": 12360,
+       "End": 12362,
+       "NewText": "QXNUeXBlWyp1c2VyRXJyb3Jd"
+      },
+      {
+       "Pos": 12366,
+       "End": 12371,
+       "NewText": null
+      },
+      {
+       "Pos": 12372,
+       "End": 12372,
+       "NewText": "OyBvaw=="
+      }
+     ]
+    }
+   ],
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "nilerr",
+   "Text": "error is not nil (line 128) but it returns nil",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "server.go",
+    "Offset": 4574,
+    "Line": 130,
+    "Column": 3
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "unused",
+   "Text": "func withBreaker is unused",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "approvald/api/client.go",
+    "Offset": 14054,
+    "Line": 414,
+    "Column": 6
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "dupl",
+   "Text": "17-42 lines are duplicate of `api/server.go:60-85`",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "api/client.go",
+    "Offset": 17624,
+    "Line": 17,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "staticcheck",
+   "Text": "SA4006: this value of `err` is never used",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "server.go",
+    "Offset": 17624,
+    "Line": 40,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "unused",
+   "Text": "func helper is unused",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "server_test.go",
+    "Offset": 17624,
+    "Line": 9,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "gocognit",
+   "Text": "cognitive complexity 27 of func `runCheck` is high (> 20)",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "cmd_check.go",
+    "Offset": 17624,
+    "Line": 12,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "errorlint",
+   "Text": "comparing with == will fail on wrapped errors. Use errors.Is to check for a specific error",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "update.go",
+    "Offset": 17624,
+    "Line": 88,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  },
+  {
+   "FromLinter": "unused",
+   "Text": "func runIn is unused",
+   "Severity": "",
+   "SourceLines": [],
+   "Pos": {
+    "Filename": "exec.go",
+    "Offset": 17624,
+    "Line": 74,
+    "Column": 1
+   },
+   "ExpectNoLint": false,
+   "ExpectedNoLintLinter": ""
+  }
+ ]
+}

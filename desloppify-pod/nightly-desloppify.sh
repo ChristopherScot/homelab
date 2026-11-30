@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs one night's work source (DESLOP_SOURCE: quality or desloppify)
-# against projects/webapp and leaves the result as draft PRs stacked on the
+# against one project (projects/webapp by default) and leaves the result as draft PRs stacked on the
 # integration branch. Nothing merges; the stack is reviewed in a batch.
 #
 # The agent's policy refuses `gh pr merge` outright, so landing a change
@@ -14,7 +14,7 @@ set -uo pipefail
 # having logged everything up to it - which is how three runs produced
 # a preflight log and a zero-byte report.
 DESLOPPIFY_VENV="${DESLOPPIFY_VENV:-/opt/desloppify-venv}"
-export PATH="$DESLOPPIFY_VENV/bin:$PATH"
+export PATH="$DESLOPPIFY_VENV/bin:$PATH:/usr/local/go/bin"
 
 REPO="${DESLOP_REPO:-schoolhouse-world/app}"
 SOURCE="${DESLOP_SOURCE:-desloppify}"
@@ -24,12 +24,15 @@ case "$SOURCE" in
   *) echo "FATAL: unknown DESLOP_SOURCE=$SOURCE" >&2; exit 1 ;;
 esac
 INTEGRATION_BRANCH="${DESLOP_INTEGRATION_BRANCH:-$DEFAULT_TRUNK}"
-PROJECT_PATH="projects/webapp"
+PROJECT_PATH="${DESLOP_PROJECT_PATH:-projects/webapp}"
+QUALITY_LANG="${DESLOP_LANG:-ts}"
+BRANCH_SLUG="${DESLOP_BRANCH_SLUG:-webapp}"
+export DESLOP_PROJECT_PATH="$PROJECT_PATH" DESLOP_LANG="$QUALITY_LANG"
 STATE_DIR="${DESLOP_STATE_DIR:-/workspace/.desloppify-state}"
 WORK_ROOT="${DESLOP_WORK_ROOT:-/workspace}"
 LOG="$STATE_DIR/$SOURCE-$(date +%Y%m%d).log"
 SOURCE_STATE="$STATE_DIR/webapp"
-[ "$SOURCE" = quality ] && SOURCE_STATE="$STATE_DIR/quality-webapp"
+[ "$SOURCE" = quality ] && SOURCE_STATE="$STATE_DIR/quality-$BRANCH_SLUG"
 HERE="${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}"
 
 # A faulted Longhorn volume answers every access with EIO rather than
@@ -124,6 +127,21 @@ if gh api "repos/$REPO/branches/main/protection" >/dev/null 2>&1; then
 fi
 echo "token scope: ok (cannot read main protection)"
 
+# The pre-push hook stops this pod pushing to main, but only a ruleset
+# stops anything else that holds the token. A repo without one is
+# skipped rather than trusted.
+if [ "${DESLOP_REQUIRE_MAIN_RULESET:-}" = 1 ]; then
+  if ! main_rules=$(gh api "repos/$REPO/rules/branches/main" 2>&1); then
+    echo "FATAL: could not read main's rules in $REPO: $(printf '%s' "$main_rules" | head -c 300)"
+    exit 1
+  fi
+  if ! printf '%s' "$main_rules" | jq -e 'any(.[]; .type == "pull_request")' >/dev/null 2>&1; then
+    echo "SKIP: main in $REPO has no ruleset requiring a pull request; refusing to run"
+    exit 78
+  fi
+  echo "main ruleset: requires a pull request"
+fi
+
 name="$(basename "$REPO")"
 dir="$WORK_ROOT/$name"
 if [ ! -d "$dir/.git" ]; then
@@ -184,7 +202,7 @@ if [ "$SOURCE" = quality ]; then
   quality_sync_trunk || exit 1
 fi
 
-branch="$BRANCH_PREFIX/webapp-$(date +%Y%m%d-%H%M)"
+branch="$BRANCH_PREFIX/$BRANCH_SLUG-$(date +%Y%m%d-%H%M)"
 
 # Resume an unfinished run before starting a new one.
 #

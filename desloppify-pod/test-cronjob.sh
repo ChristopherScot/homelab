@@ -34,7 +34,7 @@ fi
 
 # It must still reach the right pod and script.
 grep -q "$pod-0" "$manifest" || { echo "FAIL: does not name $pod-0"; fail=1; }
-grep -q "nightly-desloppify.sh" "$manifest" || { echo "FAIL: does not invoke the runner"; fail=1; }
+grep -qE "nightly-desloppify.sh|quality-repos.sh" "$manifest" || { echo "FAIL: does not invoke the runner"; fail=1; }
 
 [ "$fail" -eq 0 ] && echo "PASS - pullable image, no shell wrapper, targets the right pod and script"
 exit "$fail"

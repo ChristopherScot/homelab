@@ -10,7 +10,7 @@ fail=0
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/nightly-desloppify.sh"
 
 # The runner must set PATH itself rather than trusting the caller's.
-if ! grep -q '^export PATH="\$DESLOPPIFY_VENV/bin:\$PATH"' "$script"; then
+if ! grep -q '^export PATH="\$DESLOPPIFY_VENV/bin:\$PATH' "$script"; then
   echo "FAIL: the runner does not put its venv on PATH"
   fail=1
 fi

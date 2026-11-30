@@ -8,38 +8,68 @@ the diff must be code rather than commentary.
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
 from dataclasses import dataclass, field
 
-from findings import COMPLEXITY, DUPLICATION, IMPORT_CYCLES, Finding
+from findings import (COMPLEXITY, DEAD_CODE, DUPLICATION, ERROR_HANDLING, IMPORT_CYCLES,
+                      STATIC_ANALYSIS, Finding)
 from planner import Task
 
 SUPPRESSION_MARKERS = ("fallow-ignore", "biome-ignore", "eslint-disable", "oxlint-disable",
-                       "@ts-expect-error", "@ts-ignore", "nolint", "noqa", "type: ignore")
+                       "@ts-expect-error", "@ts-ignore", "nolint", "lint:ignore", "lint:file-ignore",
+                       "noqa", "type: ignore")
 SUPPRESSION = re.compile("|".join(re.escape(m).replace(r"\ ", r"\s*")
                                   for m in SUPPRESSION_MARKERS))
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
 LINT_STEPS = ("lint:typecheck", "lint:oxlint", "lint:biome")
+GO_CHECKS = (("go", "build", "./..."), ("go", "vet", "./..."))
+GO_BUILD_CONSTRAINT = re.compile(r"^//go:build |^//go:linkname |^//export ", re.M)
+GO_PLATFORM_FILE = re.compile(
+    r"_(aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|"
+    r"wasip1|windows|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|"
+    r"riscv64|s390x|wasm)(_test)?\.go$")
+# Findings any change must not add to the files it touches, whatever its task.
+NEVER_INTRODUCE = (STATIC_ANALYSIS, ERROR_HANDLING)
+GOLANGCI_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "golangci.toml")
 
 
-def describe_rules(project: str) -> list[str]:
+def describe_resolution(lang: str) -> str:
+    if lang == "go":
+        return ("detectors re-run: every targeted finding is gone, no new staticcheck or "
+                "error-handling finding in the files it touches")
+    return ("detectors re-run: every targeted finding is gone, no new import cycle through "
+            "an import the change adds")
+
+
+def describe_rules(project: str, lang: str = "ts") -> list[str]:
     """The gate's rules in words, rendered from the constants that enforce them."""
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
+    if lang == "go":
+        checks = (", ".join(f"`{' '.join(c)}`" for c in GO_CHECKS)
+                  + " pass, changed files are gofmt-formatted, and no test in the module "
+                  "(`go test -race ./...`) fails because of the change")
+    else:
+        checks = ("lint passes, run one step at a time: "
+                  + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
+                  + ", and no test related to the changed files fails because of the change")
+    where = "the repository" if project in ("", ".") else f"`{project}`"
     return [
         "every targeted finding is gone when the detectors re-run",
-        "no import it adds closes a new import cycle",
+        *([] if lang == "go" else ["no import it adds closes a new import cycle"]),
         "a duplication or complexity finding is removed, not moved into any file the change touches",
+        *(["no new staticcheck or error-handling finding appears in any file the change touches",
+           "a removed symbol is not still referenced from a file with a `//go:build` constraint "
+           "or a platform suffix, which this build does not compile"] if lang == "go" else []),
         f"no suppression comments are added ({markers})",
         f"comments are at most {int(MAX_COMMENT_SHARE * 100)}% of the added lines "
         f"(checked once {COMMENT_SHARE_MIN_LINES} or more lines are added)",
-        f"nothing outside `{project}` changes",
-        "lint passes, run one step at a time: "
-        + ", ".join(f"`yarn {s}`" for s in LINT_STEPS)
-        + ", and no test related to the changed files fails because of the change",
+        f"nothing outside {where} changes, and nothing under `.github/`",
+        checks,
     ]
 
 
@@ -57,7 +87,7 @@ def parse_diff(diff: str) -> DiffStats:
         if line.startswith("+++ "):
             target = line[4:]
             current = target[2:] if target.startswith("b/") else ""
-            if current:
+            if current and current not in stats.files:
                 stats.files.append(current)
         elif line.startswith("--- "):
             continue
@@ -72,6 +102,9 @@ def parse_diff(diff: str) -> DiffStats:
     return stats
 
 
+DENIED_PREFIXES = (".github/",)
+
+
 def check_diff(diff: str, allowed_prefixes: tuple[str, ...]) -> list[str]:
     stats = parse_diff(diff)
     problems: list[str] = []
@@ -79,10 +112,13 @@ def check_diff(diff: str, allowed_prefixes: tuple[str, ...]) -> list[str]:
         return ["the commit changes nothing"]
 
     outside = [f for f in stats.files
-               if not any(f.startswith(p) for p in allowed_prefixes)]
+               if not any(f.startswith(p) for p in allowed_prefixes)
+               or any(f.startswith(p) for p in DENIED_PREFIXES)]
     if outside:
-        problems.append(f"changes files outside {', '.join(allowed_prefixes)}: "
-                        + ", ".join(sorted(outside)[:5]))
+        scope = ("the repository" if allowed_prefixes == ("",)
+                 else ", ".join(allowed_prefixes))
+        problems.append(f"changes files outside {scope} or in {', '.join(DENIED_PREFIXES)}: "
+                        + ", ".join(sorted(set(outside))[:5]))
 
     suppressions = [(path, text.strip()) for path, text in stats.added
                     if SUPPRESSION.search(text)]
@@ -151,6 +187,11 @@ def check_resolution(task: Task, before: list[Finding], after: list[Finding],
         problems.append(f"introduces {len(new_cycles)} import cycle(s) through an import it "
                         f"adds, e.g. through {new_cycles[0].path}")
 
+    introduced = [f for f in new if f.category in NEVER_INTRODUCE and _touches(f, changed)]
+    if introduced:
+        problems.append(f"introduces {len(introduced)} new {introduced[0].category} finding(s) "
+                        f"in files it touches, e.g. {introduced[0].path}: {introduced[0].message}")
+
     if task.category in (COMPLEXITY, DUPLICATION):
         same = [f for f in new if f.category == task.category and _touches(f, changed)]
         if same:
@@ -162,6 +203,7 @@ def check_resolution(task: Task, before: list[Finding], after: list[Finding],
 
 UNNAMED_FAILURE = "(vitest failed without naming a test)"
 SUITE_FAILED = "(suite failed to run)"
+PACKAGE_FAILED = "(package failed)"
 
 
 def _relative_to(path: str, root: str) -> str:
@@ -200,6 +242,28 @@ class TestRun:
             if suite.get("status") == "failed" and not any(
                     a.get("status") == "failed" for a in assertions):
                 failed.add(f"{name} > {SUITE_FAILED}")
+        return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
+
+    @classmethod
+    def from_go_test(cls, exit_ok: bool, output: str) -> "TestRun":
+        failed, passed, any_event = set(), set(), False
+        for line in output.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict) or event.get("Action") not in ("pass", "fail"):
+                continue
+            any_event = True
+            package, test = event.get("Package", ""), event.get("Test")
+            key = f"{package} > {test}" if test else f"{package} > {PACKAGE_FAILED}"
+            if event["Action"] == "fail":
+                if test or not any(f.startswith(package + " > ") for f in failed):
+                    failed.add(key)
+            elif test:
+                passed.add(key)
+        if not any_event:
+            return cls(ok=False, failed=frozenset(), passed=frozenset())
         return cls(ok=exit_ok, failed=frozenset(failed), passed=frozenset(passed))
 
 
@@ -254,7 +318,7 @@ def judge_tests(with_change: list[TestRun], without_change: TestRun | None) -> T
             blamed.add(test)
         elif test in without_change.failures:
             excused.add(test)
-            if not test.endswith(" > " + SUITE_FAILED):
+            if not test.endswith((" > " + SUITE_FAILED, " > " + PACKAGE_FAILED)):
                 preexisting.add(test)
         elif any(
                 f.startswith(test.split(" > ", 1)[0] + " > ") for f in without_change.failures):
