@@ -9,6 +9,7 @@ the diff must be code rather than commentary.
 from __future__ import annotations
 
 import collections
+import difflib
 import json
 import os
 import posixpath
@@ -40,7 +41,7 @@ GOLANGCI_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gola
 
 
 GO_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s:]+\.go):(?P<line>\d+)(?::(?P<col>\d+))?: (?P<message>.+)$")
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
+HUNK = re.compile(r"^@@ -(?P<old>\d+)(?:,(?P<old_count>\d+))? \+(?P<new>\d+)(?:,(?P<new_count>\d+))? @@")
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,15 @@ class GoDiagnostic:
 
     def show(self) -> str:
         return f"{self.file}: {self.message}" if self.file else self.message
+
+
+TOOLCHAIN_FAILURE = re.compile(
+    r"^go: downloading |dial tcp|i/o timeout|TLS handshake|connection (refused|reset)|no such host|"
+    r"GOTOOLCHAIN|^go: download go\d", re.M)
+
+
+def looks_like_toolchain_failure(output: str) -> bool:
+    return bool(TOOLCHAIN_FAILURE.search(output))
 
 
 def parse_go_diagnostics(output: str) -> list[GoDiagnostic]:
@@ -74,40 +84,106 @@ def parse_go_diagnostics(output: str) -> list[GoDiagnostic]:
     return found
 
 
-def changed_lines(diff: str, prefix: str = "") -> dict[str, set[int]]:
-    """Lines each file has after the change that the change added or sits next to, from a -U0 diff."""
-    lines: dict[str, set[int]] = {}
-    current = None
+@dataclass(frozen=True)
+class Hunk:
+    old: int
+    old_count: int
+    new: int
+    new_count: int
+
+
+def diff_hunks(diff: str, prefix: str = "") -> dict[str, list[Hunk]]:
+    """Each changed file's hunks, from a -U0 diff, keyed by path relative to the project."""
+    hunks: dict[str, list[Hunk]] = {}
+    current, in_header = None, False
     for raw in diff.splitlines():
-        if raw.startswith("+++ "):
+        if raw.startswith("diff --git "):
+            current, in_header = None, True
+        elif in_header and raw.startswith("+++ "):
             path = raw[4:].removeprefix("b/")
             current = path[len(prefix):] if prefix and path.startswith(prefix) else path
-            lines.setdefault(current, set())
-        elif current and (hunk := HUNK.match(raw)):
-            start, count = int(hunk["start"]), int(hunk["count"] or 1)
-            lines[current].update(range(start, start + count + 1) if count else (start, start + 1))
+            hunks.setdefault(current, [])
+        elif current and (h := HUNK.match(raw)):
+            in_header = False
+            hunks[current].append(Hunk(int(h["old"]), int(h["old_count"] or 1),
+                                       int(h["new"]), int(h["new_count"] or 1)))
+    return hunks
+
+
+def reformatted_lines(source: str, formatted: str) -> set[int]:
+    """1-based lines of `source` that gofmt would rewrite, or next to where it would insert."""
+    lines: set[int] = set()
+    matcher = difflib.SequenceMatcher(None, source.splitlines(), formatted.splitlines(), autojunk=False)
+    for tag, i1, i2, _, _ in matcher.get_opcodes():
+        if tag in ("replace", "delete"):
+            lines.update(range(i1 + 1, i2 + 1))
+        elif tag == "insert":
+            lines.update((max(i1, 1), i1 + 1))
     return lines
 
 
-def new_go_diagnostics(after: str, before: str, changed: dict[str, set[int]]) -> list[str]:
-    """What the change adds. A diagnostic on a line the change touched is always new; one in a
-    changed file is excused only if that file had as many with that message before; one in an
-    untouched file must match exactly, position included; anything unrecognised must match exactly;
-    a "too many errors" cut-off is never excused, since what it hides is unknown."""
-    base = parse_go_diagnostics(before)
-    exact = collections.Counter(base)
-    by_message = collections.Counter((d.file, d.message) for d in base if d.file in changed)
+def formatting_is_the_changes(after: tuple[str, str], before: tuple[str, str] | None,
+                               hunks: list[Hunk]) -> bool:
+    """Whether gofmt's complaints about a file are the change's. Each side is (source, gofmt's
+    output). A new file, or one gofmt accepted before the change, is wholly the change's; for one
+    it already rejected, a complaint is the change's unless gofmt made the same one at that line's
+    position before (realigning neighbours of an added field is the change's, not inherited)."""
+    if before is None:
+        return bool(reformatted_lines(*after))
+    dirty_before = reformatted_lines(*before)
+    if not dirty_before:
+        return True
+    return any(base_line(hunks, n) is None or base_line(hunks, n) not in dirty_before
+               for n in reformatted_lines(*after))
+
+
+def base_line(hunks: list[Hunk], line: int) -> int | None:
+    """Where a line of the changed file was before the change; None if the change added it."""
+    shift = 0
+    for hunk in sorted(hunks, key=lambda h: h.new):
+        last = hunk.new + hunk.new_count - 1 if hunk.new_count else hunk.new
+        if hunk.new_count and hunk.new <= line <= last:
+            return None
+        if line <= last:
+            break
+        shift += hunk.new_count - hunk.old_count
+    return line - shift
+
+
+LINE_MENTION = re.compile(r"\bline (\d+)\b")
+
+
+def _message_at_base(message: str, hunks: list[Hunk]) -> str | None:
+    """The message with any "line N" it quotes moved to the base; None if N is a line the change wrote."""
+    mapped = {int(n): base_line(hunks, int(n)) for n in LINE_MENTION.findall(message)}
+    if any(line is None for line in mapped.values()):
+        return None
+    return LINE_MENTION.sub(lambda m: f"line {mapped[int(m.group(1))]}", message)
+
+
+def new_go_diagnostics(after: str, before: str, hunks: dict[str, list[Hunk]]) -> list[str]:
+    """What the change adds. A diagnostic on a line the change added is new. Any other is
+    excused only if the same diagnostic stood at that line's position before the change, so
+    an edit above a known diagnostic does not blame the change for it, and a new instance of
+    a known message elsewhere is not hidden by it. Anything unrecognised must match a line from
+    before exactly, and a "too many errors" cut-off is never excused, since what it hides is
+    unknown."""
+    known = collections.Counter(parse_go_diagnostics(before))
     added = []
     for d in parse_go_diagnostics(after):
         if "too many errors" in d.message:
             added.append(d.show())
-        elif d.file in changed:
-            if d.line in changed[d.file] or by_message[(d.file, d.message)] == 0:
+            continue
+        origin = d
+        if d.file in hunks:
+            line = base_line(hunks[d.file], d.line)
+            message = _message_at_base(d.message, hunks[d.file])
+            if line is None or message is None:
                 added.append(d.show())
-            else:
-                by_message[(d.file, d.message)] -= 1
-        elif exact[d] > 0:
-            exact[d] -= 1
+                continue
+            origin = GoDiagnostic(d.file, line, d.col, message)
+        if known[origin] > 0:
+            known[origin] -= 1
         else:
             added.append(d.show())
     return added
@@ -126,8 +202,8 @@ def describe_rules(project: str, lang: str = "ts") -> list[str]:
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     if lang == "go":
         checks = ("`go build ./...` passes, `go vet ./...` reports nothing it does not already "
-                  "report without the change and nothing on a line the change touches, changed "
-                  "files are gofmt-formatted, and no test in the module "
+                  "report without the change and nothing on a line the change wrote, every line "
+                  "the change wrote is gofmt-formatted, and no test in the module "
                   "(`go test -vet=off -race ./...`) fails because of the change")
     else:
         checks = ("lint passes, run one step at a time: "

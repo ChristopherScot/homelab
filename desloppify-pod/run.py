@@ -263,7 +263,7 @@ def _go_verification() -> str:
         f"""\
 these pass:
 
-    gofmt -l <changed files>             # must print nothing
+    gofmt -d <changed files>             # must change nothing you wrote
     go build ./... && go vet ./...
     golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
         "    go test -vet=off -race ./...",

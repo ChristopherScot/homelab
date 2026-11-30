@@ -19,15 +19,24 @@ broker="${DESLOP_GITHUB_BROKER:-}"
 declare -A LANGUAGE_NAMES=([go]=Go [ts]=TypeScript)
 language="${DESLOP_LANG:-go}"
 
+began=$(date +%s)
 repo_list="${DESLOP_QUALITY_REPOS:-}"
 if [ -z "$repo_list" ] && [ -n "$broker" ]; then
-  if ! repo_list=$(curl -fsS --max-time 900 --unix-socket "$broker" --get \
+  if ! repo_list=$(curl -fsS --max-time 1800 --unix-socket "$broker" --get \
          --data-urlencode "language=${LANGUAGE_NAMES[$language]}" http://broker/repos); then
     echo "FATAL: could not list repositories from the GitHub token broker" >&2
     exit 1
   fi
 fi
-read -r -a repos <<<"$(tr '\n' ' ' <<<"$repo_list" | xargs -n1 2>/dev/null | sort -u | tr '\n' ' ')"
+while IFS= read -r skipped; do
+  echo "quality_repos_skipped ${skipped#\# skipped }"
+done < <(grep '^# skipped ' <<<"$repo_list")
+REPO_NAME='^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$'
+tokens=$(grep -v '^#' <<<"$repo_list" | tr -s ' \t' '\n' | grep -v '^$')
+while IFS= read -r dropped; do
+  echo "quality_repos_dropped token=$dropped"
+done < <(grep -vE "$REPO_NAME" <<<"$tokens")
+read -r -a repos <<<"$(grep -E "$REPO_NAME" <<<"$tokens" | sort -u | tr '\n' ' ')"
 if [ "${#repos[@]}" -eq 0 ]; then
   echo "FATAL: no repositories to work on" >&2
   exit 1
@@ -37,6 +46,7 @@ runner="${DESLOP_RUNNER:-/usr/local/bin/nightly-desloppify.sh}"
 state_root="${DESLOP_QUALITY_STATE_ROOT:-/workspace/.quality-state}"
 budget_s="${DESLOP_QUALITY_BUDGET_S:-12600}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
+setup_s="${DESLOP_QUALITY_SETUP_S:-60}"
 if [ -n "${DESLOP_QUALITY_MIN_REPO_S:-}" ]; then
   min_share_s=$DESLOP_QUALITY_MIN_REPO_S
 else
@@ -46,13 +56,14 @@ else
     echo "FATAL: could not work out the least time a repo needs" >&2
     exit 1
   fi
-  min_share_s=$(( min_task_s + ${DESLOP_QUALITY_SETUP_S:-60} ))
+  min_share_s=$(( min_task_s + setup_s ))
 fi
 count=${#repos[@]}
-tonight=$(( budget_s / min_share_s ))
+left_after_discovery=$(( budget_s - ($(date +%s) - began) ))
+tonight=$(( left_after_discovery / min_share_s ))
 [ "$tonight" -gt "$count" ] && tonight=$count
 if [ "$tonight" -lt 1 ]; then
-  echo "FATAL: a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
+  echo "FATAL: ${left_after_discovery}s left of a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
   exit 1
 fi
 day=$(( 10#$(date +%j) ))
@@ -61,7 +72,6 @@ if [ "$tonight" -lt "$count" ]; then
 else
   start=$(( day % count ))
 fi
-began=$(date +%s)
 usd_share=$(awk -v t="$budget_usd" -v n="$tonight" 'BEGIN { printf "%.2f", t / n }')
 echo "quality_repos_night eligible=$count tonight=$tonight language=$language"
 
@@ -85,7 +95,7 @@ for ((i = 0; i < tonight; i++)); do
   DESLOP_STATE_DIR="$state_root/$name" \
   DESLOP_REQUIRE_MAIN_RULESET=1 \
   DESLOP_QUALITY_MAX_PRS=1 \
-  DESLOP_QUALITY_BUDGET_S="$share" \
+  DESLOP_QUALITY_BUDGET_S="$(( share > setup_s ? share - setup_s : share ))" \
   DESLOP_QUALITY_BUDGET_USD="$usd_share" \
     "$runner"
   rc=$?

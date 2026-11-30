@@ -26,6 +26,7 @@ in settings.json at all.
 
 from __future__ import annotations
 
+from pathlib import Path
 import os
 import re
 import shlex
@@ -451,8 +452,40 @@ FORBIDDEN: list[tuple[re.Pattern[str], str]] = [
      "a URL with inline credentials"),
 ]
 
-PRIVATE_PATHS = re.compile(r"^/run/secrets(/|$)|^/run/github-broker|(^|/)\.git/config$|^/run/secret\*|^/run/\*")
-PATH_FIELDS = ("file_path", "path", "notebook_path", "pattern")
+PRIVATE_DIRS = ("/run/secrets", "/run/github-broker")
+FILE_FIELDS = {"Read": ("file_path",), "Write": ("file_path",), "Edit": ("file_path",),
+               "MultiEdit": ("file_path",), "NotebookEdit": ("notebook_path",)}
+
+
+def _private(path: str) -> bool:
+    """A path that is, or holds, something the agent may not read."""
+    path = os.path.normpath(path)
+    if path.endswith("/.git/config") or path.endswith("/.git") or path == ".git":
+        return True
+    return any(path == d or path.startswith(d + "/") or d.startswith(path.rstrip("/") + "/")
+               for d in PRIVATE_DIRS)
+
+
+def _reaches_private(name: str, payload: dict) -> bool:
+    fields = FILE_FIELDS.get(name, ()) + (("path",) if name in ("Grep", "Glob") else ())
+    for field in fields:
+        value = payload.get(field)
+        if not isinstance(value, str):
+            continue
+        if ".." in Path(value).parts and not value.startswith("/"):
+            return True
+        if value.startswith("/") and _private(value):
+            return True
+    if name == "Glob":
+        pattern = payload.get("pattern")
+        if isinstance(pattern, str):
+            root = payload.get("path") if isinstance(payload.get("path"), str) else "/workspace"
+            full = os.path.normpath(pattern if pattern.startswith("/") else os.path.join(root, pattern))
+            literal = re.split(r"[*?\[]", full, maxsplit=1)[0]
+            if _private(literal.rsplit("/", 1)[0] or "/"):
+                return True
+    return False
+
 
 ALLOWED_TOOLS = {
     "Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -943,8 +976,7 @@ def check_tool(name: str, payload: dict, *, runner_publishes: bool = False) -> D
                                    "lint:oxlint and lint:biome one at a time")
         return check_bash(command)
     if name in ALLOWED_TOOLS:
-        if any(isinstance(payload.get(k), str) and payload[k].startswith("/")
-               and PRIVATE_PATHS.search(os.path.normpath(payload[k])) for k in PATH_FIELDS):
+        if _reaches_private(name, payload):
             return Decision(False, "secrets and the GitHub token broker are not the agent's to read")
         return Decision(True, f"{name} allowed")
     return Decision(False, f"{name} is not available to this pod")

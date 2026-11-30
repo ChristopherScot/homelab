@@ -27,8 +27,8 @@ check "each repo is a go quality run at the root, one PR, ruleset required" \
   '! grep -v " quality go \. " "$tmp/calls" | grep -q . && awk "{ if (\$7 != 1 || \$8 != 1) bad=1 } END { exit bad }" "$tmp/calls"'
 check "state and branch slug are per repo" 'grep -q "^o/b quality go \. b $tmp/state/b " "$tmp/calls"'
 check "spend is split evenly" 'awk "{ if (\$10 != \"30.00\") bad=1 } END { exit bad }" "$tmp/calls"'
-check "the first repo gets its share of the night" 'head -1 "$tmp/calls" | awk "{ exit !(\$9 == 1200) }"'
-check "a repo that finishes early hands its time on" 'tail -1 "$tmp/calls" | awk "{ exit !(\$9 >= 1799) }"'
+check "the first repo gets its share of the night, less what its setup needs" 'head -1 "$tmp/calls" | awk "{ exit !(\$9 == 1140) }"'
+check "a repo that finishes early hands its time on" 'tail -1 "$tmp/calls" | awk "{ exit !(\$9 >= 1739) }"'
 start=$(( 10#$(date +%j) % 3 )); want=$(echo a b c | cut -d" " -f$((start + 1)))
 check "the starting repo rotates by day" 'head -1 "$tmp/calls" | grep -q "^o/$want "'
 
@@ -44,7 +44,7 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/curl" <<'R'
 #!/usr/bin/env bash
 case "$*" in
-  *--unix-socket*language=Go*http://broker/repos*) printf '%s\n' $FAKE_REPOS ;;
+  *--unix-socket*language=Go*http://broker/repos*) printf '%s\n' $FAKE_REPOS; [ -z "${FAKE_SKIPPED:-}" ] || printf '%s\n' "$FAKE_SKIPPED" ;;
   *) exit 22 ;;
 esac
 R
@@ -61,6 +61,12 @@ night() { # <repos the broker lists> [budget_s]
     DESLOP_QUALITY_BUDGET_S="${2:-3600}" DESLOP_QUALITY_MIN_REPO_S=1200 \
     bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
 }
+FAKE_SKIPPED="# skipped o/z: main in o/z has no ruleset requiring a pull request" night "o/y o/x"
+check "a repo the broker skipped is logged with its reason, not worked on" \
+  'grep -q "quality_repos_skipped o/z: main in o/z has no ruleset" "$tmp/out" && ! grep -q "o/z" "$tmp/calls"'
+FAKE_SKIPPED=$'# skipped o/w: RuntimeError: tool failed\n40A7:error:1E08 DECODER routines::unsupported\nit\'s broken' night "o/y o/x"
+check "a reason that spills onto more lines is never read as repo names" \
+  '[ "$(sort "$tmp/calls" | tr "\n" " ")" = "o/x o/y " ]'
 night "o/y o/x"; rc=$?
 check "the broker's repos are worked on" '[ "$rc" -eq 0 ] && grep -qx o/x "$tmp/calls" && grep -qx o/y "$tmp/calls"'
 
@@ -86,6 +92,25 @@ PATH="$tmp/bin:$PATH" FAKE_REPOS="o/a o/b o/c o/d o/e o/f o/g o/h o/i" CALLS="$t
 min=$(( $(python3 "$HERE/quality.py" min-task-seconds --lang go) + 60 ))
 check "without an override, a night sizes itself by what one Go task, its gate and its setup need" \
   '[ "$(wc -l < "$tmp/calls")" -eq $(( 12600 / min )) ]'
+
+cat > "$tmp/bin/slowcurl" <<'R'
+#!/usr/bin/env bash
+sleep 2; printf '%s\n' o/a o/b o/c o/d
+R
+chmod +x "$tmp/bin/slowcurl"
+mkdir -p "$tmp/slowbin" && ln -sf "$tmp/bin/slowcurl" "$tmp/slowbin/curl"
+: > "$tmp/calls"
+PATH="$tmp/slowbin:$PATH" CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
+  DESLOP_GITHUB_BROKER="$tmp/sock" DESLOP_QUALITY_REPOS="" DESLOP_QUALITY_BUDGET_S=3001 DESLOP_QUALITY_MIN_REPO_S=1000 \
+  bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1; rc=$?
+check "a slow discovery leaves a smaller night, not an empty one" \
+  '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 2 ]'
+: > "$tmp/calls"
+CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
+  DESLOP_QUALITY_REPOS="o/a o/b, o/c" DESLOP_QUALITY_BUDGET_S=3600 DESLOP_QUALITY_MIN_REPO_S=600 \
+  bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
+check "a malformed entry in a given list is reported, not silently dropped" \
+  'grep -q "quality_repos_dropped token=o/b," "$tmp/out" && ! grep -qx "o/b," "$tmp/calls"'
 
 PATH="$tmp/bin:$PATH" FAKE_REPOS="" DESLOP_RUNNER="$tmp/runner2" DESLOP_GITHUB_BROKER="$tmp/sock" \
   DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1
