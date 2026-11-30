@@ -45,7 +45,12 @@ if [ "$tonight" -lt 1 ]; then
   echo "FATAL: a ${budget_s}s night cannot give any repo ${min_share_s}s" >&2
   exit 1
 fi
-start=$(( (10#$(date +%j) * tonight) % count ))
+day=$(( 10#$(date +%j) ))
+if [ "$tonight" -lt "$count" ]; then
+  start=$(( (day * tonight) % count ))
+else
+  start=$(( day % count ))
+fi
 began=$(date +%s)
 usd_share=$(awk -v t="$budget_usd" -v n="$tonight" 'BEGIN { printf "%.2f", t / n }')
 echo "quality_repos_night eligible=$count tonight=$tonight language=$language"
