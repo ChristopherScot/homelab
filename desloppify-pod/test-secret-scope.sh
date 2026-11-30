@@ -16,9 +16,9 @@ pod="${POD:-desloppify}"
 dir="${POD_DIR:-$here}"
 manifest="$dir/$pod-secrets.yaml"
 
-EXPECTED="claude_oauth_token
+EXPECTED="${EXPECTED_PROPERTIES:-claude_oauth_token
 claude_oauth_token_personal
-github_token"
+github_token}"
 
 # dataFrom pulls every field at a Vault path and uses neither remoteRef
 # nor property, so the counting below cannot see it. One of those at
@@ -56,5 +56,5 @@ for forbidden in gcp-deploy claude-git-creds kernel-api kaneo-api claude-repos; 
   fi
 done
 
-[ "$fail" -eq 0 ] && echo "PASS - every remoteRef is property-scoped, the grant is the expected 3, no foreign secrets"
+[ "$fail" -eq 0 ] && echo "PASS - every remoteRef is property-scoped, the grant is exactly the expected properties, no foreign secrets"
 exit "$fail"

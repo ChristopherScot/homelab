@@ -81,6 +81,7 @@ quality_install_deps() {
 
 quality_prepare() {
   QUALITY_IDLE=""
+  refresh_github_token || return 1
   QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$QUALITY_NIGHT" || return 1
 
@@ -120,6 +121,7 @@ quality_open_pr() {
 quality_publish() {
   local report=$1 outcome stop head existing reason pr body subject rc
   QUALITY_PUBLISHED=0
+  refresh_github_token || return 1
   outcome=$(jq -r '.outcome // "BLOCKED"' "$report" 2>/dev/null)
   stop=$(jq -r '.stop_reason // "unknown"' "$report" 2>/dev/null)
   head=$(git -C "$dir" rev-parse HEAD)

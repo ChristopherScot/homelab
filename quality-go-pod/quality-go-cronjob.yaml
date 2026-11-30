@@ -82,7 +82,7 @@ spec:
                 - quality-go-0
                 - --
                 - env
-                - DESLOP_QUALITY_REPOS=ChristopherScot/approvald ChristopherScot/homelabctl ChristopherScot/go-shlink-redirector ChristopherScot/ddns ChristopherScot/nvdiff ChristopherScot/tmux-sync ChristopherScot/kaneo-dispatcher ChristopherScot/oapi-gen
+                - DESLOP_QUALITY_EXCLUDE=ChristopherScot/homelab
                 - DESLOP_LANG=go
                 - DESLOP_QUALITY_BUDGET_S=12600
                 - DESLOP_QUALITY_BUDGET_USD=100

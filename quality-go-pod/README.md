@@ -14,9 +14,9 @@ from the schoolhouse `quality` pod.
 |---|---|
 | Status | the CronJob ships `suspend: true` until a GitHub credential exists; unsuspend it in `quality-go-cronjob.yaml` |
 | Schedule | 07:00 America/New_York (KEDA wakes the pod at 06:55, releases it at 11:15) |
-| Repos | the `DESLOP_QUALITY_REPOS` list in `quality-go-cronjob.yaml`; the starting repo rotates daily and the 3.5 h night is shared among the repos still to run |
+| Repos | every non-archived, non-fork Go repo the `ChristopherScot Quality` GitHub App is installed on (install it on ChristopherScot → All repositories), minus `DESLOP_QUALITY_EXCLUDE`; the starting repo rotates daily and the 3.5 h night is shared among the repos still to run |
 | Guard | a repo whose `main` has no ruleset requiring a pull request is skipped |
-| Credentials | `quality-go-git` (a fine-grained PAT for the listed repos: Contents + Pull requests write, no Administration) at `kv/claude-pods/quality-go` `github_token`, and `quality-go-claude` |
+| Credentials | the GitHub App's id and private key, `kv/claude-pods/quality-go-app` (`app_id`, `private_key`), mounted from `quality-go-app`; each repo's run mints its own one-hour installation token scoped to that repo, and mints again before each stretch of GitHub work. Created with `bootstrap/github-app-setup.py`. Plus `quality-go-claude` |
 | Modules | `GOPROXY` is the cluster's Athens cache |
 | State | `/workspace/.quality-state/<repo>/` holds that repo's logs and reports; its ledger is in `quality-<repo>/` inside it |
 | Reject a PR | add the `quality-rejected` label |

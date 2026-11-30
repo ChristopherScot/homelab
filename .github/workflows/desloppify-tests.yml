@@ -115,6 +115,11 @@ jobs:
         env:
           POD: quality-go
           POD_DIR: ${{ github.workspace }}/quality-go-pod
+          EXPECTED_PROPERTIES: |-
+            app_id
+            claude_oauth_token
+            claude_oauth_token_personal
+            private_key
         run: |
           set -e
           desloppify-pod/test-cronjob.sh

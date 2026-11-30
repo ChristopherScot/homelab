@@ -64,8 +64,8 @@ spec:
               value: http://athens.athens.svc.cluster.local:3000
             - name: GOFLAGS
               value: -modcacherw
-            - name: DESLOP_GIT_TOKEN_FILE
-              value: /run/secrets/git/token
+            - name: DESLOP_GITHUB_APP_DIR
+              value: /run/secrets/github-app
             - name: GIT_AUTHOR_NAME
               value: ChristopherScot
             - name: GIT_COMMITTER_NAME
@@ -79,8 +79,8 @@ spec:
               mountPath: /home/node
             - name: workspace
               mountPath: /workspace
-            - name: quality-git
-              mountPath: /run/secrets/git
+            - name: github-app
+              mountPath: /run/secrets/github-app
               readOnly: true
             - name: quality-claude
               mountPath: /run/secrets/claude
@@ -93,9 +93,9 @@ spec:
               memory: 4Gi
 
       volumes:
-        - name: quality-git
+        - name: github-app
           secret:
-            secretName: quality-go-git
+            secretName: quality-go-app
             optional: true
         - name: quality-claude
           secret:
