@@ -181,6 +181,13 @@ echo "pre-push hook: installed, refuses main"
 
 git -C "$dir" fetch --quiet origin || exit 1
 
+if [ "$SOURCE" = quality ]; then
+  # shellcheck source=quality-steps.sh
+  . "$HERE/quality-steps.sh" || exit 1
+  quality_check_project
+  case $? in 0) ;; 78) exit 78 ;; *) exit 1 ;; esac
+fi
+
 # The integration branch is created once, from main, and never again:
 # recreating it would discard everything merged into it so far.
 if ! git -C "$dir" rev-parse --verify --quiet "origin/$INTEGRATION_BRANCH" >/dev/null; then
@@ -212,8 +219,6 @@ if [ "$SOURCE" = quality ] && ! git -C "$dir" symbolic-ref -q HEAD >/dev/null; t
 fi
 
 if [ "$SOURCE" = quality ]; then
-  # shellcheck source=quality-steps.sh
-  . "$HERE/quality-steps.sh" || exit 1
   quality_sync_trunk || exit 1
 fi
 
