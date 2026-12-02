@@ -763,7 +763,7 @@ def cmd_evidence_assets(args) -> int:
     return 0
 
 
-GATE_RESERVE_S = {"ts": 2400 + evidence.RESERVE_S, "go": 600}
+GATE_RESERVE_S = {"ts": 2400 + evidence.TYPICAL_S, "go": 600}
 MIN_AGENT_S = 900
 MAX_AGENT_S = 7200
 MIN_TASK_USD = 3.0

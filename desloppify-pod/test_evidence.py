@@ -191,7 +191,7 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         log = t / "order"
         server = f"cd {site} && exec python3 -m http.server {{port}} --bind 127.0.0.1"
         seed = f'echo "seed $(basename "$PWD")" >> {log}; echo \'{{"u": 1}}\' > "$QUALITY_EVIDENCE_USERS"'
-        outcome = judged(t, seed, server, reset=f"echo reset >> {log}")
+        outcome = judged(t, seed, server, reset=f"test -d {{dir}} && echo reset >> {log}")
         assert outcome.status == "compared" and outcome.problems == [], outcome
         assert log.read_text().split("\n")[:4] == ["reset", "seed base", "reset", "seed change"], \
             "the base renders first, and each side starts from reset state seeded by its own tree"

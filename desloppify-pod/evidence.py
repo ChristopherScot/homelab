@@ -39,7 +39,7 @@ from typing import Callable, ContextManager
 
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
-RESERVE_S = 1200
+TYPICAL_S = 1200
 SEED_TIMEOUT_S = 600
 RESET_TIMEOUT_S = 600
 SERVER_READY_TIMEOUT_S = 300
@@ -107,8 +107,13 @@ class EvidenceConfig:
                    hide=", ".join(data.get("hide_selectors", ())),
                    ignore_requests=tuple(data.get("ignore_requests", ())), agent_notes=data.get("agent_notes", ""))
 
+    def expand(self, command: str, port: int | None = None) -> str:
+        """A profile command or value with its {dir} and, when given, {port} filled in."""
+        command = command.replace("{dir}", self.dir)
+        return command if port is None else command.replace("{port}", str(port))
+
     def seed_line(self) -> str:
-        return self.seed.replace("{dir}", self.dir)
+        return self.expand(self.seed)
 
     def path(self, project: str) -> str:
         """The evidence directory, relative to the repository root."""
@@ -259,7 +264,7 @@ def server_env(config: EvidenceConfig, project_dir: Path, user_id: str, port: in
                 if re.fullmatch(r"[A-Z0-9_]+", key) and not env.get(key):
                     env[key] = "quality-placeholder"
     for key, value in config.env.items():
-        env[key] = str(value).replace("{port}", str(port))
+        env[key] = config.expand(str(value), port)
     env[config.act_as["env"]] = user_id
     return env
 
@@ -318,7 +323,7 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
         with log.open("a") as log_file:
             log_file.write(f"\n=== {out_dir.name} as {user} on :{port}\n")
             log_file.flush()
-            server = subprocess.Popen(["bash", "-c", config.server.replace("{port}", str(port))],
+            server = subprocess.Popen(["bash", "-c", config.expand(config.server, port)],
                                       cwd=project_dir, env=server_env(config, project_dir, users[user], port),
                                       stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
         started = time.monotonic()
@@ -448,7 +453,7 @@ def _placed(source: Path, project_dir: Path, config: EvidenceConfig):
 def _reset(config: EvidenceConfig, project_dir: Path) -> None:
     for command in config.reset:
         try:
-            done = subprocess.run(["bash", "-c", command.replace("{dir}", config.dir)], cwd=project_dir,
+            done = subprocess.run(["bash", "-c", config.expand(command)], cwd=project_dir,
                                   env=scrubbed_env(),
                                   capture_output=True, text=True, timeout=RESET_TIMEOUT_S)
         except subprocess.TimeoutExpired as exc:
