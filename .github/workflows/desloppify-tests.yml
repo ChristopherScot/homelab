@@ -101,9 +101,17 @@ jobs:
       - name: The runner refreshes its GitHub token from the broker, or a PAT file
         run: desloppify-pod/test-token-refresh.sh
 
+      - name: Install the evidence browser
+        run: |
+          npm install -g playwright@1.55.0 pixelmatch@5.3.0 pngjs@7.0.0
+          playwright install --with-deps chromium
+          echo "EVIDENCE_NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
+
       - name: Before/after evidence refuses new errors, shows the rest, and never lands in a PR
         working-directory: desloppify-pod
-        run: python3 test_evidence.py
+        run: |
+          python3 test_evidence.py | tee evidence.log
+          grep -q "judged real pages" evidence.log
 
       - name: The GitHub token broker serves only eligible repos and never logs tokens
         working-directory: desloppify-pod

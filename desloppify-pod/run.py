@@ -258,7 +258,7 @@ def _evidence_section(profile: repo_profile.Profile) -> str:
     config = evidence.EvidenceConfig.from_profile(profile.evidence)
     if not config:
         return ""
-    where = f"{profile.project_dir}/{config.dir}" if profile.project_dir else config.dir
+    where = config.path(profile.project_dir)
     defaults = " and ".join(f"{v['name']} {v['width']}x{v['height']}" for v in evidence.DEFAULT_VIEWPORTS)
     return f"""
 

@@ -1,19 +1,14 @@
 // Visit scenarios on a running dev server and record what a reviewer needs:
 // a screenshot, the document's status, browser console errors, and requests that failed.
 //   node capture.cjs <scenarios.json> <base-url> <out-dir>
-// scenarios.json: { "hide": "<css selectors>", "scenarios": [{ "name": "tutor-dashboard", "path": "/tutor",
+// scenarios.json: { "hide": "<css selectors>", "ignore": ["<url regex>"], "scenarios": [{ "name": "tutor-dashboard", "path": "/tutor",
 //                   "viewports": [{ "name": "desktop", "width": 1280, "height": 900, "id": "tutor-dashboard-desktop" }] }] }
 const fs = require('node:fs')
 const path = require('node:path')
 const { chromium } = require('playwright')
 
-const NOISE = [/\/_next\/webpack-hmr/, /\.hot-update\./, /\/__nextjs_/]
-
-function noise(url) {
-  return NOISE.some(re => re.test(url))
-}
-
-async function capture(browser, baseUrl, outDir, hide, scenario, viewport) {
+async function capture(browser, baseUrl, outDir, hide, ignore, scenario, viewport) {
+  const noise = url => ignore.some(re => re.test(url))
   const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height },
                                              reducedMotion: 'reduce' })
   const page = await context.newPage()
@@ -53,14 +48,15 @@ async function capture(browser, baseUrl, outDir, hide, scenario, viewport) {
 
 async function main() {
   const [scenariosFile, baseUrl, outDir] = process.argv.slice(2)
-  const { hide, scenarios } = JSON.parse(fs.readFileSync(scenariosFile, 'utf8'))
+  const { hide, ignore, scenarios } = JSON.parse(fs.readFileSync(scenariosFile, 'utf8'))
+  const ignored = (ignore || []).map(pattern => new RegExp(pattern))
   fs.mkdirSync(outDir, { recursive: true })
   const browser = await chromium.launch()
   const results = []
   try {
     for (const scenario of scenarios) {
       for (const viewport of scenario.viewports) {
-        results.push(await capture(browser, baseUrl, outDir, hide, scenario, viewport))
+        results.push(await capture(browser, baseUrl, outDir, hide, ignored, scenario, viewport))
       }
     }
   } finally {

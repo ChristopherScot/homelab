@@ -53,6 +53,7 @@ VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
            (re.compile(r"\b\d+(\.\d+)?\s?(ms|s)\b"), "<time>"),
+           (re.compile(r"/\d+(?=[/?#\s]|$)"), "/N"),
            (re.compile(r"\d{4,}"), "N"))
 
 
@@ -62,6 +63,14 @@ class NoEvidence(Exception):
 
 class Inconclusive(Exception):
     """The two sides could not be compared, so the evidence says nothing either way."""
+
+
+class SeedFailed(Exception):
+    """The seed did not run, or did not record its users. `timed_out` says nothing about the seed itself."""
+
+    def __init__(self, reason: str, timed_out: bool = False):
+        super().__init__(reason)
+        self.timed_out = timed_out
 
 
 @dataclass(frozen=True)
@@ -75,6 +84,7 @@ class EvidenceConfig:
     env_template: str = ""
     reset: tuple[str, ...] = ()
     hide: str = ""
+    ignore_requests: tuple[str, ...] = ()
     agent_notes: str = ""
 
     @classmethod
@@ -89,15 +99,19 @@ class EvidenceConfig:
         return cls(dir=data["dir"].strip("/"), seed=data["seed"], server=data["server"],
                    act_as=dict(data["act_as"]), env=dict(data.get("env", {})),
                    env_template=data.get("env_template", ""), reset=tuple(data.get("reset", ())),
-                   hide=", ".join(data.get("hide_selectors", ())), agent_notes=data.get("agent_notes", ""))
+                   hide=", ".join(data.get("hide_selectors", ())),
+                   ignore_requests=tuple(data.get("ignore_requests", ())), agent_notes=data.get("agent_notes", ""))
 
     def seed_line(self) -> str:
         return self.seed.replace("{dir}", self.dir)
 
+    def path(self, project: str) -> str:
+        """The evidence directory, relative to the repository root."""
+        return self.dir if project in ("", ".") else f"{project.strip('/')}/{self.dir}"
+
     def ignore_line(self, project: str) -> str:
         """The `.git/info/exclude` line that keeps this directory out of every commit."""
-        prefix = "" if project in ("", ".") else project.strip("/") + "/"
-        return f"/{prefix}{self.dir}/"
+        return f"/{self.path(project)}/"
 
 
 @dataclass
@@ -124,7 +138,7 @@ class Comparison:
 
 @dataclass
 class Outcome:
-    """What the evidence says. status: "compared", "no_evidence" or "inconclusive"."""
+    """What the evidence says. status: "compared", "no_evidence", "inconclusive" or "not_applicable"."""
     status: str
     reason: str = ""
     problems: list[str] = field(default_factory=list)
@@ -203,16 +217,16 @@ def load_scenarios(source: Path) -> list[dict]:
     return scenarios
 
 
-def _read_users(users_file: Path, wanted: set[str], fault: type[Exception]) -> dict[str, str]:
+def _read_users(users_file: Path, wanted: set[str]) -> dict[str, str]:
     try:
         users = json.loads(users_file.read_text())
     except (OSError, ValueError) as exc:
-        raise fault(f"the seed did not write its users to ${USERS_ENV}: {exc}"[:300]) from exc
+        raise SeedFailed(f"the seed did not write its users to ${USERS_ENV}: {exc}"[:300]) from exc
     if not isinstance(users, dict) or not all(isinstance(v, (str, int)) for v in users.values()):
-        raise fault(f'the seed must write its users as {{"name": id}}, not {str(users)[:100]}')
+        raise SeedFailed(f'the seed must write its users as {{"name": id}}, not {str(users)[:100]}')
     missing = wanted - set(users)
     if missing:
-        raise fault(f"the seed recorded no user {', '.join(sorted(missing))}")
+        raise SeedFailed(f"the seed recorded no user {', '.join(sorted(missing))}")
     return {k: str(v) for k, v in users.items()}
 
 
@@ -289,6 +303,11 @@ def stop(process: subprocess.Popen, port: int) -> None:
         raise Inconclusive(f"something still listens on port {port} after its dev server was stopped")
 
 
+def _log(log: Path, line: str) -> None:
+    with log.open("a") as f:
+        f.write(f"=== {line}\n")
+
+
 def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], users: dict[str, str],
             out_dir: Path, log: Path, deadline: Deadline) -> list[dict]:
     """Render every scenario on one tree, one dev server per user, each on a port no other server used."""
@@ -299,7 +318,8 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
     for user, theirs in by_user.items():
         user_dir = out_dir / _safe(user)
         user_dir.mkdir(parents=True, exist_ok=True)
-        (user_dir / "scenarios.json").write_text(json.dumps({"hide": config.hide, "scenarios": theirs}))
+        (user_dir / "scenarios.json").write_text(json.dumps({"hide": config.hide, "ignore": list(config.ignore_requests),
+                                                             "scenarios": theirs}))
         port = free_port()
         with log.open("a") as log_file:
             log_file.write(f"\n=== {out_dir.name} as {user} on :{port}\n")
@@ -307,8 +327,10 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
             server = subprocess.Popen(["bash", "-c", config.server.replace("{port}", str(port))],
                                       cwd=project_dir, env=server_env(config, project_dir, users[user], port),
                                       stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
+        started = time.monotonic()
         try:
             _wait_until_serving(port, server, deadline)
+            _log(log, f"{out_dir.name} as {user}: serving after {time.monotonic() - started:.0f}s")
             try:
                 subprocess.run(["node", str(HERE / "evidence" / "capture.cjs"), str(user_dir / "scenarios.json"),
                                 f"http://127.0.0.1:{port}", str(user_dir)],
@@ -319,6 +341,7 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
                 raise Inconclusive("capturing the pages ran out of time") from exc
             except (subprocess.CalledProcessError, OSError, ValueError) as exc:
                 raise Inconclusive(f"the capture did not complete: {exc}"[:300]) from exc
+            _log(log, f"{out_dir.name} as {user}: captured after {time.monotonic() - started:.0f}s")
         finally:
             stop(server, port)
         for item in captured:
@@ -348,10 +371,11 @@ def compare(before: list[dict], after: list[dict], diff_dir: Path) -> list[Compa
             out = subprocess.run(["node", str(HERE / "evidence" / "diff.cjs"), c.before, c.after, str(target)],
                                  env={**os.environ, "NODE_PATH": NODE_MODULES}, capture_output=True, text=True,
                                  timeout=300)
-            if out.returncode == 0:
-                stats = json.loads(out.stdout)
-                c.diff = str(target)
-                c.changed_ratio = stats["changed"] / max(stats["total"], 1)
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                if out.returncode == 0:
+                    stats = json.loads(out.stdout)
+                    c.changed_ratio = stats["changed"] / max(stats["total"], 1)
+                    c.diff = str(target)
         found.append(c)
     return found
 
@@ -361,10 +385,11 @@ def _broken(status: int | None) -> bool:
 
 
 def problems(comparisons: list[Comparison]) -> list[str]:
-    """What refuses the change: a page it breaks, or errors and failed requests it adds.
+    """What refuses the change, or raises Inconclusive when the comparisons cannot say.
 
-    Only what the change side served counts against it. A page that never
-    loaded with the change, or no shot the base rendered, is Inconclusive."""
+    Only what the change side served counts against it: a page it breaks, or
+    errors and failed requests it adds. A page that never loaded with the
+    change, or no shot the base rendered, is Inconclusive."""
     if not any(c.compared for c in comparisons):
         raise Inconclusive("no scenario rendered without the change, so nothing could be compared")
     found = []
@@ -438,7 +463,7 @@ def _reset(config: EvidenceConfig, project_dir: Path, deadline: Deadline) -> Non
 
 
 def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[str],
-          deadline: Deadline, fault: type[Exception]) -> dict[str, str]:
+          deadline: Deadline) -> dict[str, str]:
     """Reset shared state, run the seed in `seed_dir`, and return the users it wrote."""
     _reset(config, seed_dir, deadline)
     users_file.unlink(missing_ok=True)
@@ -446,11 +471,11 @@ def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[
         seeded = subprocess.run(seed_command(config, users_file), cwd=seed_dir, capture_output=True,
                                 text=True, timeout=deadline.left(SEED_TIMEOUT_S))
     except subprocess.TimeoutExpired as exc:
-        raise fault("the seed timed out") from exc
+        raise SeedFailed("the seed timed out", timed_out=True) from exc
     if seeded.returncode != 0:
         tail = " | ".join((seeded.stdout + seeded.stderr).strip().splitlines()[-4:])
-        raise fault(f"the seed failed: {tail}"[:400])
-    return _read_users(users_file, wanted, fault)
+        raise SeedFailed(f"the seed failed: {tail}"[:400])
+    return _read_users(users_file, wanted)
 
 
 def preview(project_dir: Path, config: EvidenceConfig, out: Path) -> list[dict]:
@@ -459,7 +484,10 @@ def preview(project_dir: Path, config: EvidenceConfig, out: Path) -> list[dict]:
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     deadline = Deadline(DEADLINE_S)
-    users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, deadline, NoEvidence)
+    try:
+        users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, deadline)
+    except SeedFailed as exc:
+        raise NoEvidence(str(exc)) from exc
     return capture(config, project_dir, scenarios, users, out / "change", out / "servers.log", deadline)
 
 
@@ -467,8 +495,10 @@ def judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager[
           config: EvidenceConfig, out: Path, ui: list[str]) -> Outcome:
     """Render the scenarios without and with the change, and say what the change did.
 
-    `source` is the agent's evidence, already out of the tree; `base_dir`
-    opens the project directory in a checkout of the base."""
+    `source` is the agent's evidence, already out of the tree, or absent;
+    `base_dir` opens the project directory in a checkout of the base."""
+    if not ui and not source.is_dir():
+        return Outcome("not_applicable")
     try:
         return _judge(source, change_dir, base_dir, config, out, ui)
     except NoEvidence as exc:
@@ -488,29 +518,48 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
     log = out / "servers.log"
     deadline = Deadline(DEADLINE_S)
 
+    def seeded(tree: Path, name: str) -> dict[str, str]:
+        """Once a seed has run, its failing later is the pod's doing, not the agent's."""
+        try:
+            return _seed(config, tree, out / f"users-{name}.json", wanted, deadline)
+        except SeedFailed as exc:
+            raise Inconclusive(f"{exc} on the {name} render, after it had run") from exc
+
     def render_change(name: str) -> list[dict]:
         with _placed(source, change_dir, config):
-            users = _seed(config, change_dir, out / f"users-{name}.json", wanted, deadline, NoEvidence)
-            return capture(config, change_dir, scenarios, users, out / name, log, deadline)
+            return capture(config, change_dir, scenarios, seeded(change_dir, name), out / name, log, deadline)
 
-    notes = []
+    fallback = None
     with base_dir() as base, _placed(source, base, config):
         try:
-            users = _seed(config, base, out / "users-before.json", wanted, deadline, Inconclusive)
-        except Inconclusive as exc:
+            users = _seed(config, base, out / "users-before.json", wanted, deadline)
+        except SeedFailed as exc:
+            if exc.timed_out:
+                raise Inconclusive(f"{exc} without the change") from exc
             with _placed(source, change_dir, config):
-                users = _seed(config, change_dir, out / "users-before.json", wanted, deadline, NoEvidence)
-            notes.append(f"the seed does not run without the change ({exc}), so the change's code "
-                         "seeded the side without it")
+                try:
+                    users = _seed(config, change_dir, out / "users-before.json", wanted, deadline)
+                except SeedFailed as again:
+                    if again.timed_out:
+                        raise Inconclusive(str(again)) from again
+                    raise NoEvidence(str(again)) from again
+            fallback = (f"the seed does not run without the change ({exc}), so the change's code seeded "
+                        "the side without it; console errors and failed requests are not compared")
         before = capture(config, base, scenarios, users, out / "before", log, deadline)
 
     comparisons = compare(before, render_change("after"), out / "diff")
+    if fallback:
+        for c in comparisons:
+            c.new_console_errors, c.new_failed_requests = [], []
+        if any(a.get("consoleErrors") or a.get("failedRequests") for a in before):
+            raise Inconclusive("the side without the change was seeded by the change's code and logged errors, "
+                               "so which errors are the change's cannot be told")
     found = problems(comparisons)
-    if found and any(c.new_console_errors or c.new_failed_requests for c in comparisons):
+    if any(c.new_console_errors or c.new_failed_requests for c in comparisons):
         _keep_repeated(comparisons, compare(before, render_change("after-again"), out / "diff-again"))
         found = problems(comparisons)
     summary = {"status": "compared", "shots": [dataclasses.asdict(c) for c in comparisons], "ui": ui,
-               "notes": notes,
+               "notes": [fallback] if fallback else [],
                "files": {p.name: p.read_text(errors="replace")[:6000] for p in sorted(source.iterdir())
                          if p.is_file() and p.suffix in (".ts", ".tsx", ".json") and p.name != "users.json"}}
     return Outcome("compared", problems=found, summary=summary)

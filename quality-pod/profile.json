@@ -23,7 +23,8 @@
     "dir": "src/__quality_evidence__",
     "seed": "yarn vitest run --project db {dir}/seed.test.ts",
     "reset": [
-      "exec 3<>/dev/tcp/127.0.0.1/6377 && printf 'FLUSHALL\\r\\n' >&3 && head -c 5 <&3 | grep -q '+OK'"
+      "u=$(sed -n 's/^DATABASE=//p' src/tests/.envs/.env.test.local | head -1 | tr -d \"'\\\"\"); psql \"$u\" -v ON_ERROR_STOP=1 -qAt -c \"SELECT count(setval(c.oid, 1, false)) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'S' AND n.nspname = 'public'\" >/dev/null",
+      "p=$(sed -n 's/^REDIS_URL=.*:\\([0-9]*\\).*/\\1/p' src/tests/.envs/.env.test.local | head -1); exec 3<>/dev/tcp/127.0.0.1/\"${p:?no REDIS_URL port}\" && printf 'FLUSHALL\\r\\n' >&3 && head -c 5 <&3 | grep -q '+OK'"
     ],
     "server": "yarn test:env-local:load -- next dev --webpack -p {port}",
     "act_as": {
@@ -33,6 +34,11 @@
       "nextjs-portal",
       "[data-nextjs-toast]",
       "[data-next-badge-root]"
+    ],
+    "ignore_requests": [
+      "/_next/webpack-hmr",
+      "\\.hot-update\\.",
+      "/__nextjs_"
     ],
     "env_template": ".env.template.base",
     "env": {
@@ -46,7 +52,7 @@
       "GCAL_SESSIONS_REDIRECT_URI": "http://localhost:{port}/gcal",
       "SENDGRID_EMAILS_FROM": "quality@example.invalid"
     },
-    "agent_notes": "Build the data with the helpers in `src/tests/integration/` (createTutor, createHostedSeries, createHostedSession, findOrCreateWorldBySlug, createEntity). Call useTestDatabase() first so the seed starts from an empty database. A user who should see their dashboard needs `onboarding_details` set (any object), and a birthdate and accepted tutor terms, or a modal covers the page. Write the users you create to the file named by `process.env.QUALITY_EVIDENCE_USERS` as {\"name\": id} with writeFileSync."
+    "agent_notes": "Build the data with the helpers in `src/tests/integration/` (createTutor, createHostedSeries, createHostedSession, findOrCreateWorldBySlug, createEntity). Call useTestDatabase() first so the seed starts from an empty database. A user who should see their dashboard needs `onboarding_details` set (any object), and a birthdate and accepted tutor terms, or a modal covers the page."
   },
   "agent_notes": "Never run `yarn lint`: it runs the type-checkers in parallel, which exceeds this pod's memory. Never run `yarn test`: it starts `docker compose`, and there is no Docker here. Postgres, Redis and Hasura run beside you, on the ports `src/tests/.envs/.env.test.local` names; Hasura reads its secrets from that file."
 }

@@ -21,6 +21,8 @@ assert evidence.new_messages(["a"], ["a", "b"]) == ["b"]
 assert evidence.new_messages(["x"], ["x"] * 5) == ["x"], "an error that fires far more often is new"
 assert evidence.new_messages(["x", "x"], ["x"] * 3) == [], "one that fires about as often is not"
 assert evidence.new_messages(["GET /chunk/a1b2c3d4e5.js"], ["GET /chunk/9f8e7d6c5b.js"]) == []
+assert evidence.new_messages(["500 GET /api/series/3/sessions"], ["500 GET /api/series/8/sessions"]) == [], \
+    "a record id in a path is not what makes a failure new"
 
 for bad, why in (({"dir": "d", "seed": "s", "server": "x"}, "act_as is required"),
                  ({"dir": "d", "seed": "s", "server": "x", "act_as": {"cookie": "c"}}, "only env is supported")):
@@ -157,13 +159,25 @@ with tempfile.TemporaryDirectory() as tmp:
         slow = judged(t, "sleep 5", "true")
     finally:
         evidence.SEED_TIMEOUT_S = saved
-    assert slow.status == "no_evidence" and "timed out" in slow.reason, slow
+    assert slow.status == "inconclusive" and "timed out" in slow.reason, \
+        "a seed that runs out of time says nothing about the seed"
     writes = 'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"'
     down = judged(t, writes, "exit 3")
     assert down.status == "inconclusive" and "exited with 3" in down.reason, \
         "a server that never serves is the pod's fault, not a verdict"
     reset_fails = judged(t, writes, "true", reset="exit 1")
     assert reset_fails.status == "inconclusive", reset_fails
+
+port = evidence.free_port()
+holder = subprocess.Popen(["bash", "-c", f"trap '' TERM; exec python3 -c \"import socket,time,signal; "
+                           f"signal.signal(signal.SIGTERM, signal.SIG_IGN); s=socket.socket(); "
+                           f"s.bind(('127.0.0.1', {port})); s.listen(); time.sleep(600)\""],
+                          start_new_session=True)
+deadline = evidence.Deadline(30)
+while not evidence.accepting(port):
+    deadline.left(1)
+evidence.stop(holder, port)
+assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free, even one ignoring SIGTERM"
 
 pw = os.environ.get("EVIDENCE_NODE_PATH") or "/usr/local/lib/node_modules"
 if shutil.which("node") and Path(pw, "playwright").exists():
@@ -182,12 +196,17 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         [shot] = outcome.summary["shots"]
         assert Path(shot["before"]).exists() and Path(shot["after"]).exists() and shot["changed_ratio"] == 0.0, shot
 
-        port = evidence.free_port()
-        process = subprocess.Popen(["bash", "-c", f"cd {site} && python3 -m http.server {port} --bind 127.0.0.1"],
-                                   start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        evidence._wait_until_serving(port, process, evidence.Deadline(30))
-        evidence.stop(process, port)
-        assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free"
+        flaky = t / "flaky"
+        flaky_seed = (f'n=$(cat {flaky} 2>/dev/null || echo 0); echo $((n + 1)) > {flaky}; '
+                      f'[ "$n" -lt 1 ] && echo \'{{"u": 1}}\' > "$QUALITY_EVIDENCE_USERS"')
+        later = judged(t, flaky_seed, server)
+        assert later.status == "inconclusive" and "after it had run" in later.reason, \
+            "a seed that ran once and then fails is the pod's doing, not the agent's"
+        base_only_fails = (f'if [ "$(basename "$PWD")" = base ]; then exit 1; fi; '
+                           'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"')
+        fell_back = judged(t, base_only_fails, server)
+        assert fell_back.status == "inconclusive" and "seeded by the change's code" in fell_back.reason, \
+            "errors on a base the change's code seeded cannot excuse or condemn the change"
 
         (site / "index.html").write_text("<h1>hi</h1><script>console.error('boom')</script>")
         broke = t / "broke"
@@ -200,5 +219,7 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         assert refused.status == "compared" and any("new trouble" in p for p in refused.problems), refused
         assert not any("boom" in p for p in refused.problems), "an error the base also logs is not the change's"
         print("test_evidence: judged real pages")
+else:
+    print(f"test_evidence: SKIPPED the real-page tests: no node, or no playwright under {pw}")
 
 print("test_evidence: evidence pinned")

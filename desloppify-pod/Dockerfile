@@ -25,7 +25,7 @@ ARG QLTY_SHA256=dab85546a700ed5e7529ac9e1e87e4dde11c1f92cb8d3b7c7c16585dc69b9664
 # git and gh for the clone and the pull requests; python for desloppify;
 # build-essential because several of its analysers build native extensions.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git curl ca-certificates jq less openssl \
+      git curl ca-certificates jq less openssl postgresql-client \
       python3 python3-venv python3-dev build-essential \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \

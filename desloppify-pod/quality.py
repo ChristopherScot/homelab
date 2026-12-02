@@ -647,17 +647,16 @@ def cmd_gate(args) -> int:
                 if inconclusive:
                     infra = inconclusive
                 elif not problems and config:
-                    ui = evidence.ui_files(args.project, stats.files)
-                    if ui or kept.is_dir():
-                        outcome = evidence.judge(kept, repo / args.project,
-                                                 _base_project(repo, args.base, args.project), config,
-                                                 Path(args.raw_dir).parent / "evidence", ui)
-                        if outcome.status == "inconclusive":
-                            infra = f"before/after evidence inconclusive: {outcome.reason}"
-                        else:
-                            problems += outcome.problems
-                            checks.append(outcome.check())
-                            evidence_summary = outcome.summary
+                    outcome = evidence.judge(kept, repo / args.project,
+                                             _base_project(repo, args.base, args.project), config,
+                                             Path(args.raw_dir).parent / "evidence",
+                                             evidence.ui_files(args.project, stats.files))
+                    if outcome.status == "inconclusive":
+                        infra = f"before/after evidence inconclusive: {outcome.reason}"
+                    elif outcome.status != "not_applicable":
+                        problems += outcome.problems
+                        checks.append(outcome.check())
+                        evidence_summary = outcome.summary
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
