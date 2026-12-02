@@ -11,8 +11,13 @@
 # both images ship the worker; tests/image-pins.sh fails the suite when
 # one is bumped without the other.
 FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=93eadcbbf950fcef4d1d5cea1bfc12bc0844671e
-RUN CGO_ENABLED=0 GOBIN=/out go install github.com/ChristopherScot/kaneo-dispatcher/cmd/kaneo-worker@${KANEO_WORKER_REF}
+ARG KANEO_WORKER_REF=893c0268afb3ec2a010ca4026fbecafc70934bd2
+WORKDIR /src
+RUN git init -q \
+    && git fetch --depth=1 https://github.com/ChristopherScot/kaneo-dispatcher.git "${KANEO_WORKER_REF}" \
+    && git checkout --quiet --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "${KANEO_WORKER_REF}" \
+    && CGO_ENABLED=0 go build -mod=readonly -o /out/kaneo-worker ./cmd/kaneo-worker
 
 FROM node:22-trixie-slim
 
