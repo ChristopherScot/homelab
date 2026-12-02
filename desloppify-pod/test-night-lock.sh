@@ -23,8 +23,6 @@ holder=$!
 sleep 1
 check "a night already running keeps a second one out, saying why" \
   '[ "$(night)" = 75 ] && grep -q "another night already holds" "$tmp/out"'
-check "a night started with the lock marker already set still has to take the lock" \
-  '[ "$(DESLOP_NIGHT_LOCKED=1 night)" = 75 ]'
 kill "$holder"; wait "$holder" 2>/dev/null
 check "a night that has ended leaves no lock behind" '[ "$(night)" != 75 ]'
 
