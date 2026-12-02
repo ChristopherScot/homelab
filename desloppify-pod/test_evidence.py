@@ -3,6 +3,7 @@
 import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -170,6 +171,19 @@ with tempfile.TemporaryDirectory() as tmp:
         evidence.SEED_TIMEOUT_S = saved
     time.sleep(3)
     assert not marker.exists(), "nothing a timed-out seed started goes on writing after it"
+
+    interrupted = t / "late-write-interrupted"
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit(1)))
+    signal.alarm(1)
+    try:
+        evidence.run_group(["bash", "-c", f"(sleep 2; touch {interrupted}) & sleep 10"], 30)
+        raise AssertionError("the interruption did not reach run_group")
+    except SystemExit:
+        pass
+    finally:
+        signal.alarm(0)
+    time.sleep(3)
+    assert not interrupted.exists(), "nor does anything an interrupted step started"
     writes = 'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"'
     down = judged(t, writes, "exit 3")
     assert down.status == "inconclusive" and "exited with 3" in down.reason, \

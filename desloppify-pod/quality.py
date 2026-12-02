@@ -157,16 +157,7 @@ def cmd_install(args) -> int:
 
 
 def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True,
-                            env={**os.environ, "DO_NOT_TRACK": "1"})
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
-        raise
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    return evidence.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
 
 
 def _json_or_none(text: str) -> dict | None:
@@ -649,12 +640,16 @@ def cmd_gate(args) -> int:
                     infra = inconclusive
                 elif not problems and config:
                     started = time.monotonic()
-                    outcome = evidence.judge(kept, repo / args.project,
-                                             _base_project(repo, args.base, args.project), config,
-                                             Path(args.raw_dir).parent / "evidence",
-                                             evidence.ui_files(args.project, stats.files))
-                    print(f"quality_evidence status={outcome.status} "
-                          f"elapsed_s={time.monotonic() - started:.0f}")
+                    status = "error"
+                    try:
+                        outcome = evidence.judge(kept, repo / args.project,
+                                                 _base_project(repo, args.base, args.project), config,
+                                                 Path(args.raw_dir).parent / "evidence",
+                                                 evidence.ui_files(args.project, stats.files))
+                        status = outcome.status
+                    finally:
+                        print(f"quality_evidence status={status} "
+                              f"elapsed_s={time.monotonic() - started:.0f}")
                     if outcome.status == "inconclusive":
                         infra = f"before/after evidence inconclusive: {outcome.reason}"
                     elif outcome.status != "not_applicable":
