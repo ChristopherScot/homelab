@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, ContextManager
 
+from procs import run_group
+
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
 TYPICAL_S = 1200
@@ -168,25 +170,6 @@ class Outcome:
 def ui_files(project: str, changed: list[str]) -> list[str]:
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
     return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
-
-
-def run_group(cmd: list[str], timeout: float, **kwargs) -> subprocess.CompletedProcess:
-    """Run a command in its own process group; if it times out or is interrupted, kill the whole group, so nothing it started outlives it."""
-    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               start_new_session=True, **kwargs)
-    try:
-        out, err = process.communicate(timeout=timeout)
-    except BaseException:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
-        try:
-            process.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            for pipe in (process.stdout, process.stderr):
-                pipe.close()
-            process.wait()
-        raise
-    return subprocess.CompletedProcess(cmd, process.returncode, out, err)
 
 
 def scrubbed_env() -> dict[str, str]:

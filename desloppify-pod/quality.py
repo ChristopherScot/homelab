@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import evidence  # noqa: E402
+import procs  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
@@ -157,7 +158,7 @@ def cmd_install(args) -> int:
 
 
 def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
-    return evidence.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
+    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
 
 
 def _json_or_none(text: str) -> dict | None:

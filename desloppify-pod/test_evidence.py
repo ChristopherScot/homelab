@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import evidence
+import procs
 
 CONFIG = evidence.EvidenceConfig(dir="src/__quality_evidence__", seed="true", server="true",
                                  act_as={"env": "DEV_FAKE_USER_ID"}, env={"BASE": "http://localhost:{port}"},
@@ -176,7 +177,7 @@ with tempfile.TemporaryDirectory() as tmp:
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit(1)))
     signal.alarm(1)
     try:
-        evidence.run_group(["bash", "-c", f"(sleep 2; touch {interrupted}) & sleep 10"], 30)
+        procs.run_group(["bash", "-c", f"(sleep 2; touch {interrupted}) & sleep 10"], 30)
         raise AssertionError("the interruption did not reach run_group")
     except SystemExit:
         pass
