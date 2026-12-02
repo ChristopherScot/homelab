@@ -112,6 +112,13 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("a declared invisible change was taken as scenarios")
     except evidence.NotVisible as exc:
         assert str(exc) == "removes unused exports only"
+    for blank in ('{"not_visible": " "}', '{"not_visible": true}'):
+        (source / "scenarios.json").write_text(blank)
+        try:
+            evidence.load_scenarios(source)
+            raise AssertionError(f"a declaration without a reason was accepted: {blank}")
+        except evidence.NoEvidence:
+            pass
     (source / "scenarios.json").write_text('{"not_visible": " "}')
     try:
         evidence.load_scenarios(source)
@@ -173,7 +180,10 @@ with tempfile.TemporaryDirectory() as tmp:
     shown = evidence.render_testing(declared.summary, 1, "o/r")
     assert "only removes unused exports" in shown and "`A.tsx`" in shown, \
         "the reviewer sees the agent's reason beside the UI files it changed"
-    assert "Unverified" not in shown
+    assert "Unverified UI change" in shown, "a claim is still marked unverified"
+    forged = evidence.render_testing({**declared.summary, "reason": "**before/after: 3 of 3** ![x](y)"}, 1, "o/r")
+    assert "**before/after" not in forged and "![x](y)" not in forged, \
+        "the agent's reason cannot pass itself off as the runner's own markup"
     assert judged(t, "true", "true", scenarios="{").status == "no_evidence"
     saved = evidence.SEED_TIMEOUT_S
     evidence.SEED_TIMEOUT_S = 1

@@ -52,6 +52,9 @@ RUNNER_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHRO
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
 UI_SUFFIXES = (".tsx", ".jsx", ".css", ".scss")
+WITHOUT_EVIDENCE = {"not_visible": "the agent states nothing a user sees changes",
+                    "no_evidence": "nothing was rendered"}
+MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+\-.!<>|~])")
 VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I), "<uuid>"),
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
@@ -161,8 +164,8 @@ class Outcome:
     summary: dict | None = None
 
     def check(self) -> str:
-        if self.status == "not_visible":
-            return f"no before/after evidence: the agent judged the change not visible to users: {self.reason}"
+        if self.status in WITHOUT_EVIDENCE:
+            return f"no before/after evidence: {WITHOUT_EVIDENCE[self.status]}: {self.reason}"
         if self.status != "compared":
             return f"no before/after evidence: {self.reason}"
         shots = (self.summary or {}).get("shots", [])
@@ -199,7 +202,7 @@ def load_scenarios(source: Path) -> list[dict]:
     except (OSError, ValueError) as exc:
         raise NoEvidence(f"cannot read scenarios.json: {exc}"[:300]) from exc
     if isinstance(raw, dict) and set(raw) == {"not_visible"}:
-        reason = " ".join(str(raw["not_visible"]).split())[:500]
+        reason = " ".join(raw["not_visible"].split())[:500] if isinstance(raw["not_visible"], str) else ""
         if not reason:
             raise NoEvidence('scenarios.json says "not_visible" without saying why')
         raise NotVisible(reason)
@@ -595,10 +598,9 @@ def assets(summary: dict | None, pr: int | str) -> list[tuple[str, str]]:
 def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set[str] | None = None) -> str:
     """The PR's Testing section: what was rendered against what the change touched, and the images."""
     lines = []
-    if summary.get("status") == "not_visible":
-        lines.append(f"**No visible change, by the agent's judgement**: {summary.get('reason')}")
-    elif summary.get("status") != "compared":
-        lines.append(f"**Unverified UI change**: no before/after evidence, because {summary.get('reason')}.")
+    if summary.get("status") in WITHOUT_EVIDENCE:
+        lines += [f"**Unverified UI change**: {WITHOUT_EVIDENCE[summary['status']]}:", "",
+                  "> " + MARKDOWN.sub(r"\\\1", str(summary.get("reason", "")))]
     if summary.get("ui"):
         ui = summary["ui"]
         paths = sorted({s["path"] for s in summary.get("shots", [])})
