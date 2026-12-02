@@ -14,7 +14,7 @@ state seeded by its own code, each dev server on a port no other server
 used. A page the change breaks, or a console error or failed request it adds
 that a second render of the change repeats, refuses it; a visual difference
 is shown, not judged. When the sides cannot be compared (a server that never
-serves, a page that never loads, a capture that crashes, time running out)
+serves, a page that never loads, a capture that crashes or hangs)
 the outcome is inconclusive: never a pass, never a refusal.
 """
 
@@ -39,8 +39,9 @@ from typing import Callable, ContextManager
 
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
-DEADLINE_S = 1200
+RESERVE_S = 1200
 SEED_TIMEOUT_S = 600
+RESET_TIMEOUT_S = 600
 SERVER_READY_TIMEOUT_S = 300
 CAPTURE_TIMEOUT_S = 900
 STOP_GRACE_S = 15
@@ -159,17 +160,6 @@ class Outcome:
         return line + ("" if self.problems else "; no new console errors or failed requests")
 
 
-class Deadline:
-    def __init__(self, seconds: float):
-        self.end = time.monotonic() + seconds
-
-    def left(self, cap: float) -> float:
-        remaining = self.end - time.monotonic()
-        if remaining <= 0:
-            raise Inconclusive("the evidence step ran out of time")
-        return min(cap, remaining)
-
-
 def ui_files(project: str, changed: list[str]) -> list[str]:
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
     return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
@@ -274,8 +264,8 @@ def server_env(config: EvidenceConfig, project_dir: Path, user_id: str, port: in
     return env
 
 
-def _wait_until_serving(port: int, process: subprocess.Popen, deadline: Deadline) -> None:
-    end = time.monotonic() + deadline.left(SERVER_READY_TIMEOUT_S)
+def _wait_until_serving(port: int, process: subprocess.Popen) -> None:
+    end = time.monotonic() + SERVER_READY_TIMEOUT_S
     while time.monotonic() < end:
         if process.poll() is not None:
             raise Inconclusive(f"the dev server exited with {process.returncode} before serving")
@@ -313,7 +303,7 @@ def _log(log: Path, line: str) -> None:
 
 
 def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], users: dict[str, str],
-            out_dir: Path, log: Path, deadline: Deadline) -> list[dict]:
+            out_dir: Path, log: Path) -> list[dict]:
     """Render every scenario on one tree, one dev server per user, each on a port no other server used."""
     results: list[dict] = []
     by_user: dict[str, list[dict]] = {}
@@ -333,13 +323,13 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
                                       stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True)
         started = time.monotonic()
         try:
-            _wait_until_serving(port, server, deadline)
+            _wait_until_serving(port, server)
             _log(log, f"{out_dir.name} as {user}: serving after {time.monotonic() - started:.0f}s")
             try:
                 subprocess.run(["node", str(HERE / "evidence" / "capture.cjs"), str(user_dir / "scenarios.json"),
                                 f"http://127.0.0.1:{port}", str(user_dir)],
                                env={**os.environ, "NODE_PATH": NODE_MODULES},
-                               timeout=deadline.left(CAPTURE_TIMEOUT_S), check=True, capture_output=True)
+                               timeout=CAPTURE_TIMEOUT_S, check=True, capture_output=True)
                 captured = json.loads((user_dir / "capture.json").read_text())
             except subprocess.TimeoutExpired as exc:
                 raise Inconclusive("capturing the pages ran out of time") from exc
@@ -455,30 +445,35 @@ def _placed(source: Path, project_dir: Path, config: EvidenceConfig):
         shutil.rmtree(target, ignore_errors=True)
 
 
-def _reset(config: EvidenceConfig, project_dir: Path, deadline: Deadline) -> None:
+def _reset(config: EvidenceConfig, project_dir: Path) -> None:
     for command in config.reset:
         try:
-            done = subprocess.run(["bash", "-c", command], cwd=project_dir, env=scrubbed_env(),
-                                  capture_output=True, text=True, timeout=deadline.left(120))
+            done = subprocess.run(["bash", "-c", command.replace("{dir}", config.dir)], cwd=project_dir,
+                                  env=scrubbed_env(),
+                                  capture_output=True, text=True, timeout=RESET_TIMEOUT_S)
         except subprocess.TimeoutExpired as exc:
             raise Inconclusive(f"resetting state with `{command}` timed out") from exc
         if done.returncode != 0:
-            raise Inconclusive(f"resetting state with `{command}` failed: {done.stderr.strip()[-200:]}")
+            tail = " | ".join((done.stdout + done.stderr).strip().splitlines()[-4:])
+            raise Inconclusive(f"resetting state with `{command}` failed: {tail}"[:400])
 
 
-def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[str],
-          deadline: Deadline) -> dict[str, str]:
+def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[str], log: Path) -> dict[str, str]:
     """Reset shared state, run the seed in `seed_dir`, and return the users it wrote."""
-    _reset(config, seed_dir, deadline)
+    started = time.monotonic()
+    _reset(config, seed_dir)
+    _log(log, f"{users_file.stem}: reset in {time.monotonic() - started:.0f}s")
+    started = time.monotonic()
     users_file.unlink(missing_ok=True)
     try:
         seeded = subprocess.run(seed_command(config, users_file), cwd=seed_dir, capture_output=True,
-                                text=True, timeout=deadline.left(SEED_TIMEOUT_S))
+                                text=True, timeout=SEED_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
         raise SeedFailed("the seed timed out", timed_out=True) from exc
     if seeded.returncode != 0:
         tail = " | ".join((seeded.stdout + seeded.stderr).strip().splitlines()[-4:])
         raise SeedFailed(f"the seed failed: {tail}"[:400])
+    _log(log, f"{users_file.stem}: seeded in {time.monotonic() - started:.0f}s")
     return _read_users(users_file, wanted)
 
 
@@ -487,12 +482,11 @@ def preview(project_dir: Path, config: EvidenceConfig, out: Path) -> list[dict]:
     scenarios = load_scenarios(project_dir / config.dir)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    deadline = Deadline(DEADLINE_S)
     try:
-        users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, deadline)
+        users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, out / "servers.log")
     except SeedFailed as exc:
         raise exc.fault() from exc
-    return capture(config, project_dir, scenarios, users, out / "change", out / "servers.log", deadline)
+    return capture(config, project_dir, scenarios, users, out / "change", out / "servers.log")
 
 
 def judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager[Path]],
@@ -520,34 +514,33 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     log = out / "servers.log"
-    deadline = Deadline(DEADLINE_S)
 
     def seeded(tree: Path, name: str) -> dict[str, str]:
         """A seed that already ran once failing later cannot be pinned on the scenario: inconclusive."""
         try:
-            return _seed(config, tree, out / f"users-{name}.json", wanted, deadline)
+            return _seed(config, tree, out / f"users-{name}.json", wanted, log)
         except SeedFailed as exc:
             raise Inconclusive(f"{exc} on the {name} render, after it had run") from exc
 
     def render_change(name: str) -> list[dict]:
         with _placed(source, change_dir, config):
-            return capture(config, change_dir, scenarios, seeded(change_dir, name), out / name, log, deadline)
+            return capture(config, change_dir, scenarios, seeded(change_dir, name), out / name, log)
 
     fallback = None
     with base_dir() as base, _placed(source, base, config):
         try:
-            users = _seed(config, base, out / "users-before.json", wanted, deadline)
+            users = _seed(config, base, out / "users-before.json", wanted, log)
         except SeedFailed as exc:
             if exc.timed_out:
                 raise exc.fault() from exc
             with _placed(source, change_dir, config):
                 try:
-                    users = _seed(config, change_dir, out / "users-before.json", wanted, deadline)
+                    users = _seed(config, change_dir, out / "users-before.json", wanted, log)
                 except SeedFailed as again:
                     raise again.fault() from again
             fallback = (f"the seed does not run without the change ({exc}), so the change's code seeded "
                         "the side without it; console errors and failed requests are not compared")
-        before = capture(config, base, scenarios, users, out / "before", log, deadline)
+        before = capture(config, base, scenarios, users, out / "before", log)
 
     comparisons = compare(before, render_change("after"), out / "diff")
     if fallback:

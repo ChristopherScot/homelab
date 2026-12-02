@@ -10,6 +10,7 @@ configMapGenerator:
     namespace: claude-pods
     files:
       - profile.json
+      - evidence-reset.test.ts
 images:
   - name: ghcr.io/christopherscot/desloppify-pod
     newTag: latest

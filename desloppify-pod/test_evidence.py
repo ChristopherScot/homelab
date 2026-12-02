@@ -174,9 +174,9 @@ holder = subprocess.Popen(["bash", "-c", f"trap '' TERM; exec python3 -c \"impor
                            f"signal.signal(signal.SIGTERM, signal.SIG_IGN); s=socket.socket(); "
                            f"s.bind(('127.0.0.1', {port})); s.listen(); time.sleep(600)\""],
                           start_new_session=True)
-deadline = evidence.Deadline(30)
+waited = time.monotonic()
 while not evidence.accepting(port):
-    deadline.left(1)
+    assert time.monotonic() - waited < 30, "the holder never listened"
     time.sleep(0.1)
 evidence.stop(holder, port)
 assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free, even one ignoring SIGTERM"
