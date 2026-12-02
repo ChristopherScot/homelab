@@ -232,16 +232,14 @@ quality_next_branch() {
 }
 
 quality_night() {
-  local published=0 attempted=0 started decision reports=() report_args
-  started=$(date +%s)
-  QUALITY_NIGHT_ID="night-$started-$$"
+  local published=0 attempted=0 decision reports=() report_args
+  QUALITY_NIGHT_ID="night-$(date +%s)-$$"
   while :; do
     report_args=()
     for r in "${reports[@]}"; do report_args+=(--report "$r"); done
     decision=$(quality next --published "$published" --attempted "$attempted" \
       --max-prs "${DESLOP_QUALITY_MAX_PRS:-3}" --max-attempts "${DESLOP_QUALITY_MAX_ATTEMPTS:-8}" \
-      --elapsed "$(( $(date +%s) - started ))" --budget-s "${DESLOP_QUALITY_BUDGET_S:-10200}" \
-      --budget-usd "${DESLOP_QUALITY_BUDGET_USD:-100}" --lang "${QUALITY_LANG:-ts}" "${report_args[@]}")
+      --budget-usd "${DESLOP_QUALITY_BUDGET_USD:-100}" "${report_args[@]}")
     case "$decision" in
       "go "*) read -r _ QUALITY_AGENT_TIMEOUT QUALITY_AGENT_MAX_COST <<<"$decision" ;;
       *)
