@@ -47,6 +47,7 @@ class Profile:
     setup: tuple[str, ...] = ()
     preflight: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    evidence: dict = field(default_factory=dict, compare=False)
     agent_notes: str = ""
     source: str = field(default="defaults", compare=False)
 
@@ -67,10 +68,12 @@ def load(path: str | None = None) -> Profile:
     path = path if path is not None else os.environ.get("DESLOP_PROFILE", "")
     data: dict = json.loads(Path(path).read_text()) if path else {}
     unknown = set(data) - {"project", "lang", "install", "checks", "setup", "preflight", "exclude",
-                         "agent_notes"}
+                         "evidence", "agent_notes"}
     if unknown:
         raise ValueError(f"unknown profile fields: {', '.join(sorted(unknown))}")
     lang = data.get("lang") or os.environ.get("DESLOP_LANG") or "ts"
+    if "evidence" in data and not isinstance(data["evidence"], dict):
+        raise ValueError("profile field 'evidence' must be an object")
     if lang not in LANGS:
         raise ValueError(f"unknown language {lang!r}; expected one of {', '.join(LANGS)}")
     project = data.get("project") or os.environ.get("DESLOP_PROJECT_PATH") or "."
@@ -83,6 +86,7 @@ def load(path: str | None = None) -> Profile:
                    checks=tuple(merged.get("checks", [])), setup=tuple(merged.get("setup", [])),
                    preflight=tuple(merged.get("preflight", [])),
                    exclude=tuple(merged.get("exclude", [])),
+                   evidence=dict(merged.get("evidence") or {}),
                    agent_notes=str(merged.get("agent_notes", "")), source=path or "defaults")
 
 

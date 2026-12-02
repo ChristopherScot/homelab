@@ -489,16 +489,16 @@ print("test_quality: base comparison runs beside the clone and never moves its H
 # --- the night loop's go/stop decision ---------------------------------------
 
 go = dict(published=0, attempted=0, max_prs=3, max_attempts=8, elapsed_s=0,
-          budget_s=10200, spent_usd=0.0, budget_usd=100.0)
+          budget_s=12000, spent_usd=0.0, budget_usd=100.0)
 ok, _, seconds, dollars = quality.next_step(**go)
 assert ok and seconds == quality.MAX_AGENT_S and dollars == quality.MAX_TASK_USD
 assert not quality.next_step(**{**go, "published": 3})[0], "three PRs and the night is done"
 assert not quality.next_step(**{**go, "attempted": 8})[0], \
     "a night of quick refusals stops at the attempt cap, whatever it has published"
 ok, _, seconds, _ = quality.next_step(**{**go, "elapsed_s": 6000})
-assert ok and seconds == 10200 - 6000 - quality.GATE_RESERVE_S["ts"], \
+assert ok and seconds == 12000 - 6000 - quality.GATE_RESERVE_S["ts"], \
     "a late task gets only the time left after reserving the gate's"
-assert not quality.next_step(**{**go, "elapsed_s": 10200 - quality.GATE_RESERVE_S["ts"] - 600})[0], \
+assert not quality.next_step(**{**go, "elapsed_s": 12000 - quality.GATE_RESERVE_S["ts"] - 600})[0], \
     "no task starts that cannot finish before the deadline"
 assert quality.next_step(**{**go, "budget_s": quality.min_task_seconds("go"), "lang": "go"})[0], \
     "a repo given exactly the least time a Go task needs can run one"
@@ -798,4 +798,23 @@ try:
     assert repo_profile.shell_exports(repo_profile.load()) == "PROJECT_PATH=projects/webapp\nQUALITY_LANG=ts\n"
 finally:
     os.environ.pop("DESLOP_PROFILE")
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp)
+    (repo / ".git" / "info").mkdir(parents=True)
+    with_evidence = repo_profile.Profile(project="projects/webapp", lang="ts",
+                                         evidence={"dir": "src/__quality_evidence__", "seed": "s", "server": "x",
+                                                   "act_as": {"env": "U"}})
+    quality._exclude_evidence(repo, with_evidence)
+    quality._exclude_evidence(repo, with_evidence)
+    lines = (repo / ".git" / "info" / "exclude").read_text().splitlines()
+    assert lines.count("/projects/webapp/src/__quality_evidence__/") == 1, \
+        "the evidence directory is ignored by the clone, once, so `git add -A` never stages it"
+    with tempfile.TemporaryDirectory() as tmp2:
+        bad = Path(tmp2) / "p.json"
+        bad.write_text('{"evidence": "yes"}')
+        try:
+            repo_profile.load(str(bad))
+            raise AssertionError("a non-object evidence section was accepted")
+        except ValueError:
+            pass
 print("test_quality: repository profiles pinned")
