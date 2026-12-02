@@ -71,12 +71,14 @@ if ! mkdir -p "$STATE_DIR"; then
   exit 1
 fi
 
-if [ -z "${DESLOP_NIGHT_LOCKED:-}" ]; then
-  DESLOP_NIGHT_LOCKED=1 flock -n -o -E 75 "$STATE_DIR/.night.lock" "$0" "$@"
+locked_by=$(awk '{print $4}' "/proc/$PPID/stat" 2>/dev/null)
+if [ -z "${DESLOP_NIGHT_LOCKED:-}" ] || [ "$DESLOP_NIGHT_LOCKED" != "$locked_by" ]; then
+  DESLOP_NIGHT_LOCKED=$$ flock -n -o -E 75 "$STATE_DIR/.night.lock" "$0" "$@"
   rc=$?
   [ "$rc" -ne 75 ] || echo "another night already holds $STATE_DIR; not starting a second one on the same clone" >&2
   exit "$rc"
 fi
+unset DESLOP_NIGHT_LOCKED
 
 # Probe that the log path actually holds writes before redirecting into
 # it. On a freshly woken pod the volume's first writes can flicker: the
