@@ -165,7 +165,7 @@ class Outcome:
 
     def check(self) -> str:
         if self.status in WITHOUT_EVIDENCE:
-            return f"no before/after evidence: {WITHOUT_EVIDENCE[self.status]}: {self.reason}"
+            return f"no before/after evidence: {WITHOUT_EVIDENCE[self.status]}: {as_text(self.reason)}"
         if self.status != "compared":
             return f"no before/after evidence: {self.reason}"
         shots = (self.summary or {}).get("shots", [])
@@ -174,6 +174,11 @@ class Outcome:
         line = (f"before/after: {len(compared)} of {len(shots)} screenshot(s) compared, each side "
                 f"seeded fresh; {differ} differ visibly")
         return line + ("" if self.problems else "; no new console errors or failed requests")
+
+
+def as_text(text: str) -> str:
+    """Text someone else wrote, safe to put in a PR: no markup, no links or images, no mentions."""
+    return MARKDOWN.sub(r"\\\1", text).replace("@", "@\u200d")
 
 
 def ui_files(project: str, changed: list[str]) -> list[str]:
@@ -600,7 +605,7 @@ def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set
     lines = []
     if summary.get("status") in WITHOUT_EVIDENCE:
         lines += [f"**Unverified UI change**: {WITHOUT_EVIDENCE[summary['status']]}:", "",
-                  "> " + MARKDOWN.sub(r"\\\1", str(summary.get("reason", ""))).replace("@", "@\u200d")]
+                  "> " + as_text(str(summary.get("reason", "")))]
     if summary.get("ui"):
         ui = summary["ui"]
         paths = sorted({s["path"] for s in summary.get("shots", [])})

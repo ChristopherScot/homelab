@@ -180,6 +180,9 @@ with tempfile.TemporaryDirectory() as tmp:
         "the agent's reason cannot pass itself off as the runner's own markup"
     mention = evidence.render_testing({**declared.summary, "reason": "ask @someone"}, 1, "o/r")
     assert "@someone" not in mention, "the agent's reason cannot notify anyone on GitHub"
+    checked = evidence.Outcome("not_visible", "see ![x](y) **3 of 3** @someone").check()
+    assert "![x](y)" not in checked and "**3 of 3**" not in checked and "@someone" not in checked, \
+        "nor through the gate's checks, which the PR lists too"
     assert judged(t, "true", "true", scenarios="{").status == "no_evidence"
     saved = evidence.SEED_TIMEOUT_S
     evidence.SEED_TIMEOUT_S = 1
