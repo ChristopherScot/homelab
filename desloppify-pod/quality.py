@@ -17,12 +17,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import evidence  # noqa: E402
+import procs  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
@@ -156,16 +158,7 @@ def cmd_install(args) -> int:
 
 
 def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
-    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True,
-                            env={**os.environ, "DO_NOT_TRACK": "1"})
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
-        raise
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
 
 
 def _json_or_none(text: str) -> dict | None:
@@ -647,10 +640,17 @@ def cmd_gate(args) -> int:
                 if inconclusive:
                     infra = inconclusive
                 elif not problems and config:
-                    outcome = evidence.judge(kept, repo / args.project,
-                                             _base_project(repo, args.base, args.project), config,
-                                             Path(args.raw_dir).parent / "evidence",
-                                             evidence.ui_files(args.project, stats.files))
+                    started = time.monotonic()
+                    status = "error"
+                    try:
+                        outcome = evidence.judge(kept, repo / args.project,
+                                                 _base_project(repo, args.base, args.project), config,
+                                                 Path(args.raw_dir).parent / "evidence",
+                                                 evidence.ui_files(args.project, stats.files))
+                        status = outcome.status
+                    finally:
+                        print(f"quality_evidence status={status} "
+                              f"elapsed_s={time.monotonic() - started:.0f}")
                     if outcome.status == "inconclusive":
                         infra = f"before/after evidence inconclusive: {outcome.reason}"
                     elif outcome.status != "not_applicable":
@@ -763,7 +763,7 @@ def cmd_evidence_assets(args) -> int:
     return 0
 
 
-GATE_RESERVE_S = {"ts": 2400 + evidence.DEADLINE_S, "go": 600}
+GATE_RESERVE_S = {"ts": 2400 + evidence.TYPICAL_S, "go": 600}
 MIN_AGENT_S = 900
 MAX_AGENT_S = 7200
 MIN_TASK_USD = 3.0

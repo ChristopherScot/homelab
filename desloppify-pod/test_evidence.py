@@ -3,12 +3,14 @@
 import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 import evidence
+import procs
 
 CONFIG = evidence.EvidenceConfig(dir="src/__quality_evidence__", seed="true", server="true",
                                  act_as={"env": "DEV_FAKE_USER_ID"}, env={"BASE": "http://localhost:{port}"},
@@ -162,6 +164,27 @@ with tempfile.TemporaryDirectory() as tmp:
         evidence.SEED_TIMEOUT_S = saved
     assert slow.status == "inconclusive" and "timed out" in slow.reason, \
         "a seed that runs out of time says nothing about the seed"
+    marker = t / "late-write"
+    evidence.SEED_TIMEOUT_S = 1
+    try:
+        judged(t, f"(sleep 2; touch {marker}) & sleep 10", "true")
+    finally:
+        evidence.SEED_TIMEOUT_S = saved
+    time.sleep(3)
+    assert not marker.exists(), "nothing a timed-out seed started goes on writing after it"
+
+    interrupted = t / "late-write-interrupted"
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit(1)))
+    signal.alarm(1)
+    try:
+        procs.run_group(["bash", "-c", f"(sleep 2; touch {interrupted}) & sleep 10"], 30)
+        raise AssertionError("the interruption did not reach run_group")
+    except SystemExit:
+        pass
+    finally:
+        signal.alarm(0)
+    time.sleep(3)
+    assert not interrupted.exists(), "nor does anything an interrupted step started"
     writes = 'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"'
     down = judged(t, writes, "exit 3")
     assert down.status == "inconclusive" and "exited with 3" in down.reason, \
@@ -174,9 +197,9 @@ holder = subprocess.Popen(["bash", "-c", f"trap '' TERM; exec python3 -c \"impor
                            f"signal.signal(signal.SIGTERM, signal.SIG_IGN); s=socket.socket(); "
                            f"s.bind(('127.0.0.1', {port})); s.listen(); time.sleep(600)\""],
                           start_new_session=True)
-deadline = evidence.Deadline(30)
+waited = time.monotonic()
 while not evidence.accepting(port):
-    deadline.left(1)
+    assert time.monotonic() - waited < 30, "the holder never listened"
     time.sleep(0.1)
 evidence.stop(holder, port)
 assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free, even one ignoring SIGTERM"
@@ -191,7 +214,7 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         log = t / "order"
         server = f"cd {site} && exec python3 -m http.server {{port}} --bind 127.0.0.1"
         seed = f'echo "seed $(basename "$PWD")" >> {log}; echo \'{{"u": 1}}\' > "$QUALITY_EVIDENCE_USERS"'
-        outcome = judged(t, seed, server, reset=f"echo reset >> {log}")
+        outcome = judged(t, seed, server, reset=f"test -d {{dir}} && echo reset >> {log}")
         assert outcome.status == "compared" and outcome.problems == [], outcome
         assert log.read_text().split("\n")[:4] == ["reset", "seed base", "reset", "seed change"], \
             "the base renders first, and each side starts from reset state seeded by its own tree"
