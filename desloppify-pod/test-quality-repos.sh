@@ -13,6 +13,8 @@ case $DESLOP_REPO in */skipme) exit 78 ;; */broken) exit 1 ;; esac
 exit 0
 R
 chmod +x "$tmp/runner"
+mkdir -p "$tmp/venv/bin" && ln -sf "$(command -v python3)" "$tmp/venv/bin/python"
+export DESLOPPIFY_VENV="$tmp/venv" DESLOP_LIB_DIR="$HERE"
 
 run() {
   CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \
@@ -73,6 +75,17 @@ check "every eligible repo is worked on each night, however many there are" \
   '[ "$rc" -eq 0 ] && [ "$(sort "$tmp/calls" | tr "\n" " ")" = "$(echo $eleven | tr " " "\n" | sort | tr "\n" " ")" ] && grep -q "eligible=11" "$tmp/out"'
 want=$(echo $eleven | tr ' ' '\n' | sed -n "$(( (10#$(date +%j) % 11) + 1 ))p")
 check "the starting repo moves on daily, through the sorted list" '[ "$(head -1 "$tmp/calls")" = "$want" ]'
+
+forty=$(for n in $(seq -w 1 40); do printf 'o/r%s ' "$n"; done)
+: > "$tmp/calls"
+CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_QUALITY_BUDGET_USD=100 \
+  DESLOP_QUALITY_REPOS="$forty" bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1; rc=$?
+check "more repos than the spend covers: a night takes as many as get the least a task needs" \
+  '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 33 ] && grep -q "eligible=40 tonight=33" "$tmp/out"'
+check "and each of them gets at least that" 'awk "{ if (\$9 + 0 < 3) bad=1 } END { exit bad }" "$tmp/calls"'
+CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_QUALITY_BUDGET_USD=2 \
+  DESLOP_QUALITY_REPOS="o/a" bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
+check "a spend budget too small for any task fails the night rather than doing nothing quietly" '[ $? -ne 0 ]'
 
 : > "$tmp/calls"
 CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \

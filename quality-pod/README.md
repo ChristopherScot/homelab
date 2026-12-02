@@ -14,7 +14,7 @@ touches desloppify's stack or checkout.
 
 | | |
 |---|---|
-| Schedule | 03:00 America/New_York (KEDA wakes the pod at 02:55, releases it at 06:30) |
+| Schedule | 03:00 America/New_York. KEDA wakes the pod at 02:55; the running job holds it until the night ends, and an idle pod is released after 06:30 |
 | Trigger | `nightly-quality` CronJob, which waits for `readyReplicas=1` before exec |
 | Credentials | `quality-git` (same PAT as desloppify) and `quality-claude` |
 | Reject a PR | add the `quality-rejected` label |

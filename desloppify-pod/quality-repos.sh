@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Runs the quality source over every eligible repo in one night, one PR at
-# most per repo. The starting repo moves on by one each day, so no repo is
-# always first. The night's spend is split evenly between the repos.
+# Runs the quality source over the eligible repos in one night: one PR and at
+# most DESLOP_QUALITY_REPO_ATTEMPTS (3) tasks per repo. A night takes every
+# repo, or as many as the spend budget can give the least a task needs
+# (quality.py min-task-usd); the window then moves on by that many each day.
+# The night's spend is split evenly between tonight's repos.
 #
 #   DESLOP_QUALITY_REPOS     space-separated owner/name list; without one, the
 #                            GitHub token broker's eligible repos in DESLOP_LANG
 #   DESLOP_GITHUB_BROKER     the broker's unix socket
 #   DESLOP_LANG              language of every repo in the list (default go)
 #   DESLOP_QUALITY_BUDGET_USD the whole night's spend (default 100)
+#   DESLOP_QUALITY_REPO_ATTEMPTS tasks one repo may try in a night (default 3)
 #   DESLOP_QUALITY_STATE_ROOT one state directory per repo is made under it
 set -uo pipefail
 
@@ -41,12 +44,25 @@ runner="${DESLOP_RUNNER:-/usr/local/bin/nightly-desloppify.sh}"
 state_root="${DESLOP_QUALITY_STATE_ROOT:-/workspace/.quality-state}"
 budget_usd="${DESLOP_QUALITY_BUDGET_USD:-100}"
 count=${#repos[@]}
-start=$(( 10#$(date +%j) % count ))
-usd_share=$(awk -v t="$budget_usd" -v n="$count" 'BEGIN { printf "%.2f", t / n }')
-echo "quality_repos_night eligible=$count language=$language"
+min_task_usd=$("${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" \
+  "${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}/quality.py" min-task-usd)
+tonight=$(awk -v t="$budget_usd" -v m="$min_task_usd" -v n="$count" \
+  'BEGIN { if (m + 0 <= 0) { print -1; exit } k = int(t / m); print (k < n ? k : n) }')
+if ! [[ "$tonight" =~ ^[0-9]+$ ]] || [ "$tonight" -lt 1 ]; then
+  echo "FATAL: a night budget of ${budget_usd} USD cannot give any repo the ${min_task_usd} USD a task needs" >&2
+  exit 1
+fi
+day=$(( 10#$(date +%j) ))
+if [ "$tonight" -lt "$count" ]; then
+  start=$(( (day * tonight) % count ))
+else
+  start=$(( day % count ))
+fi
+usd_share=$(awk -v t="$budget_usd" -v n="$tonight" 'BEGIN { printf "%.2f", t / n }')
+echo "quality_repos_night eligible=$count tonight=$tonight language=$language"
 
 failed=0 skipped=0 attempted=0
-for ((i = 0; i < count; i++)); do
+for ((i = 0; i < tonight; i++)); do
   repo=${repos[$(( (start + i) % count ))]}
   name=${repo##*/}
   echo "quality_repo_start repo=$repo budget_usd=$usd_share $(date -Is)"
@@ -59,6 +75,7 @@ for ((i = 0; i < count; i++)); do
   DESLOP_STATE_DIR="$state_root/$name" \
   DESLOP_REQUIRE_MAIN_RULESET=1 \
   DESLOP_QUALITY_MAX_PRS=1 \
+  DESLOP_QUALITY_MAX_ATTEMPTS="${DESLOP_QUALITY_REPO_ATTEMPTS:-3}" \
   DESLOP_QUALITY_BUDGET_USD="$usd_share" \
     "$runner"
   rc=$?

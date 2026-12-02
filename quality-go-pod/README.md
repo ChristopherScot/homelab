@@ -12,8 +12,8 @@ from the schoolhouse `quality` pod.
 
 | | |
 |---|---|
-| Schedule | 07:00 America/New_York (KEDA wakes the pod at 06:55, releases it at 11:15) |
-| Repos | every non-archived, non-fork Go repo the `christopherscot-quality` GitHub App is installed on (ChristopherScot → All repositories) whose `main` has a ruleset requiring a PR, except `ChristopherScot/homelab`, which runs the cluster through GitOps and must never be changed by this pod. A night works on every one of them, one PR at most each, starting one repo further along the sorted list each day |
+| Schedule | 07:00 America/New_York. KEDA wakes the pod at 06:55; the running job holds it until the night ends, and an idle pod is released after 11:15 |
+| Repos | every non-archived, non-fork Go repo the `christopherscot-quality` GitHub App is installed on (ChristopherScot → All repositories) whose `main` has a ruleset requiring a PR, except `ChristopherScot/homelab`, which runs the cluster through GitOps and must never be changed by this pod. A night takes every one of them, or as many as its $100 can give the $3 a task needs, with one PR and at most 3 tasks each; the window moves on through the sorted list each day |
 | Guard | the broker lists and serves only repos whose `main` requires a PR; the runner checks again before starting |
 | Credentials | the App's key (`kv/claude-pods/quality-go-app`, created by `bootstrap/github-app-setup.py`) is mounted only in the `github-token-broker` sidecar. The agent's container asks it, over `/run/github-broker/broker.sock`, for a one-hour token scoped to the repo being worked on; it refuses excluded repos and repos without a PR ruleset. Plus `quality-go-claude` |
 | Modules | `GOPROXY` is the cluster's Athens cache |
@@ -21,7 +21,11 @@ from the schoolhouse `quality` pod.
 | Reject a PR | add the `quality-rejected` label |
 
 A night has no time budget: it ends when every repo has had its turn. The
-CronJob's 23-hour `activeDeadlineSeconds` is only a backstop. A night can
+CronJob's 23-hour `activeDeadlineSeconds` stops a night before the next one
+is due; a long but healthy night can reach it too, and is then cut off
+mid-task, which the next night resumes. Each night logs its length
+(`quality_night_stop … elapsed_s=`). Only one night runs on a clone at a
+time: the runner holds a lock on its state directory. A night can
 therefore overlap the schoolhouse quality pod's; both pods request their
 memory, so the scheduler places them only where they fit.
 

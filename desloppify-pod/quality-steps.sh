@@ -232,8 +232,9 @@ quality_next_branch() {
 }
 
 quality_night() {
-  local published=0 attempted=0 decision reports=() report_args
-  QUALITY_NIGHT_ID="night-$(date +%s)-$$"
+  local published=0 attempted=0 started decision reports=() report_args
+  started=$(date +%s)
+  QUALITY_NIGHT_ID="night-$started-$$"
   while :; do
     report_args=()
     for r in "${reports[@]}"; do report_args+=(--report "$r"); done
@@ -243,13 +244,13 @@ quality_night() {
     case "$decision" in
       "go "*) read -r _ QUALITY_AGENT_TIMEOUT QUALITY_AGENT_MAX_COST <<<"$decision" ;;
       *)
-        echo "quality_night_stop published=$published attempted=$attempted reason=\"${decision#stop }\""
+        echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"${decision#stop }\""
         break ;;
     esac
 
     quality_prepare || return 1
     if [ -n "$QUALITY_IDLE" ]; then
-      echo "quality_night_stop published=$published attempted=$attempted reason=\"nothing left to plan\""
+      echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"nothing left to plan\""
       break
     fi
     report="$STATE_DIR/report-$(date +%Y%m%d-%H%M%S).json"

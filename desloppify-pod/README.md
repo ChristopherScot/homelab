@@ -68,7 +68,11 @@ difference is the PR's own.
 `DESLOP_QUALITY_BUDGET_USD` spend budget ($100; each task may spend what is
 left, up to $50). Every task's agent gets the same two hours; there is no
 time budget for the night. The CronJob's `activeDeadlineSeconds` (23 hours)
-is only a backstop, so a stuck night ends before the next one is due. Each task re-detects on top of the stack, so it sees the
+ends a night before the next one is due; a long but healthy night can reach
+it too and is then cut off mid-task, which the next night resumes. Each night
+logs its length (`quality_night_stop … elapsed_s=`). Only one night runs on a
+clone at a time: the runner holds a lock on its state directory and a second
+one exits with 75. Each task re-detects on top of the stack, so it sees the
 night's earlier PRs as merged.
 
 **Rejecting work:** add the `quality-rejected` label. That leaves the stack

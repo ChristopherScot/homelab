@@ -863,6 +863,9 @@ def main() -> int:
     b.add_argument("--uploaded", help="a file listing the evidence images uploaded, one asset name per line")
     b.set_defaults(fn=cmd_pr_body)
 
+    mu = sub.add_parser("min-task-usd", help="the least spend a task is started with")
+    mu.set_defaults(fn=lambda a: print(MIN_TASK_USD) or 0)
+
     nx = sub.add_parser("next")
     nx.add_argument("--published", type=int, required=True)
     nx.add_argument("--attempted", type=int, required=True)
