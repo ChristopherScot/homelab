@@ -260,6 +260,7 @@ def _evidence_section(profile: repo_profile.Profile) -> str:
         return ""
     where = config.path(profile.project_dir)
     defaults = " and ".join(f"{v['name']} {v['width']}x{v['height']}" for v in evidence.DEFAULT_VIEWPORTS)
+    ui = ", ".join(f"`{suffix}`" for suffix in evidence.UI_SUFFIXES)
     return f"""
 
 ## Before/after evidence
@@ -272,6 +273,12 @@ If your change touches anything a user sees, show it. In `{where}/` write:
 - `scenarios.json`: the pages to show and as whom, e.g.
   `[{{"name": "tutor-dashboard", "path": "/tutor", "user": "tutor"}}]`
   ({defaults} unless you list `viewports`).
+
+If your change touches UI files ({ui}) but nothing a user sees, such as
+removing unused exports or types, write only `scenarios.json` as
+`{{"not_visible": "<why nothing a user sees changes>"}}`. Your reason goes in the
+PR for a reviewer to check, so make it specific. A UI change with neither
+scenarios nor a reason is marked unverified in the PR.
 
 Run `quality-evidence-preview` to seed and render them on your change, then
 look at the screenshots it lists. Refine the seed until each page shows the

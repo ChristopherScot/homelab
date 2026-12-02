@@ -126,6 +126,9 @@ def cmd_evidence_preview(args) -> int:
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
         results = evidence.preview(Path(args.repo_dir) / profile.project_dir, config, Path(args.out))
+    except evidence.NotVisible as exc:
+        print(f"nothing to render: you judged the change not visible to users: {exc}")
+        return 0
     except (evidence.NoEvidence, evidence.Inconclusive) as exc:
         print(f"no evidence: {exc}")
         return 1
