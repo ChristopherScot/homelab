@@ -21,7 +21,8 @@ night() {
 ( exec 7>"$tmp/state/.night.lock"; flock -n 7 && exec sleep 30 ) &
 holder=$!
 sleep 1
-check "a night already running keeps a second one out" '[ "$(night)" = 75 ]'
+check "a night already running keeps a second one out, saying why" \
+  '[ "$(night)" = 75 ] && grep -q "another night already holds" "$tmp/out"'
 kill "$holder"; wait "$holder" 2>/dev/null
 check "a night that has ended leaves no lock behind" '[ "$(night)" != 75 ]'
 

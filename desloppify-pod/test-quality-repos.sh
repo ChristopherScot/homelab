@@ -9,7 +9,7 @@ check() { if eval "$2"; then :; else echo "FAIL: $1"; fail=1; fi; }
 cat > "$tmp/runner" <<'R'
 #!/usr/bin/env bash
 echo "$DESLOP_REPO $DESLOP_SOURCE $DESLOP_LANG $DESLOP_PROJECT_PATH $DESLOP_BRANCH_SLUG $DESLOP_STATE_DIR $DESLOP_REQUIRE_MAIN_RULESET $DESLOP_QUALITY_MAX_PRS $DESLOP_QUALITY_BUDGET_USD" >> "$CALLS"
-case $DESLOP_REPO in */skipme) exit 78 ;; */broken) exit 1 ;; esac
+case $DESLOP_REPO in */skipme) exit 78 ;; */locked) exit 75 ;; */broken) exit 1 ;; esac
 exit 0
 R
 chmod +x "$tmp/runner"
@@ -34,6 +34,9 @@ check "the starting repo rotates by day" 'head -1 "$tmp/calls" | grep -q "^o/$wa
 
 : > "$tmp/calls"; run "o/skipme o/ok"; rc=$?
 check "a repo without a ruleset is skipped, not failed" '[ "$rc" -eq 0 ] && grep -q "1 skipped" "$tmp/out"'
+: > "$tmp/calls"; run "o/locked o/ok"; rc=$?
+check "a repo another night holds is skipped with that reason, not failed" \
+  '[ "$rc" -eq 0 ] && grep -q "1 skipped" "$tmp/out" && grep -q "quality_repo_skipped repo=o/locked reason=" "$tmp/out"'
 : > "$tmp/calls"; run "o/broken o/ok"; rc=$?
 check "a failed repo fails the night but the rest still run" '[ "$rc" -ne 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 2 ]'
 DESLOP_QUALITY_REPOS="" bash "$HERE/quality-repos.sh" >/dev/null 2>&1

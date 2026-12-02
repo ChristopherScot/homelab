@@ -82,6 +82,9 @@ for ((i = 0; i < tonight; i++)); do
   case $rc in
     0) ;;
     78) skipped=$((skipped + 1)) ;;
+    75)
+      skipped=$((skipped + 1))
+      echo "quality_repo_skipped repo=$repo reason=\"another night holds its clone\"" ;;
     *) failed=$((failed + 1)) ;;
   esac
   echo "quality_repo_done repo=$repo rc=$rc log=$state_root/$name/quality-$(date +%Y%m%d).log"
