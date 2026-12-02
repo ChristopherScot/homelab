@@ -72,6 +72,10 @@ class SeedFailed(Exception):
         super().__init__(reason)
         self.timed_out = timed_out
 
+    def fault(self) -> Exception:
+        """Whose fault a first seed's failure is: the scenario's, unless it ran out of time."""
+        return Inconclusive(str(self)) if self.timed_out else NoEvidence(str(self))
+
 
 @dataclass(frozen=True)
 class EvidenceConfig:
@@ -487,7 +491,7 @@ def preview(project_dir: Path, config: EvidenceConfig, out: Path) -> list[dict]:
     try:
         users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, deadline)
     except SeedFailed as exc:
-        raise NoEvidence(str(exc)) from exc
+        raise exc.fault() from exc
     return capture(config, project_dir, scenarios, users, out / "change", out / "servers.log", deadline)
 
 
@@ -519,7 +523,7 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
     deadline = Deadline(DEADLINE_S)
 
     def seeded(tree: Path, name: str) -> dict[str, str]:
-        """Once a seed has run, its failing later is the pod's doing, not the agent's."""
+        """A seed that already ran once failing later cannot be pinned on the scenario: inconclusive."""
         try:
             return _seed(config, tree, out / f"users-{name}.json", wanted, deadline)
         except SeedFailed as exc:
@@ -535,14 +539,12 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
             users = _seed(config, base, out / "users-before.json", wanted, deadline)
         except SeedFailed as exc:
             if exc.timed_out:
-                raise Inconclusive(f"{exc} without the change") from exc
+                raise exc.fault() from exc
             with _placed(source, change_dir, config):
                 try:
                     users = _seed(config, change_dir, out / "users-before.json", wanted, deadline)
                 except SeedFailed as again:
-                    if again.timed_out:
-                        raise Inconclusive(str(again)) from again
-                    raise NoEvidence(str(again)) from again
+                    raise again.fault() from again
             fallback = (f"the seed does not run without the change ({exc}), so the change's code seeded "
                         "the side without it; console errors and failed requests are not compared")
         before = capture(config, base, scenarios, users, out / "before", log, deadline)

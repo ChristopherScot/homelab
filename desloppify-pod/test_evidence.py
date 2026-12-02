@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import evidence
@@ -176,6 +177,7 @@ holder = subprocess.Popen(["bash", "-c", f"trap '' TERM; exec python3 -c \"impor
 deadline = evidence.Deadline(30)
 while not evidence.accepting(port):
     deadline.left(1)
+    time.sleep(0.1)
 evidence.stop(holder, port)
 assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free, even one ignoring SIGTERM"
 
