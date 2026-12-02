@@ -111,16 +111,27 @@ quality_prepare() {
 quality_discard() {
   git -C "$dir" reset --quiet --hard "$QUALITY_BASE"
   git -C "$dir" clean -qfd
+  quality evidence-clear --repo-dir "$dir"
 }
 
 quality_upload_evidence() {
   local pr=$1 staging local_file name failed=0
   staging=$(mktemp -d)
+  : > "$QUALITY_NIGHT/uploaded"
+  if ! quality evidence-assets --gate "$QUALITY_NIGHT/gate.json" --pr "$pr" > "$staging/list"; then
+    echo "WARNING: could not list the evidence images; the PR shows none"
+    rm -rf "$staging"
+    return 0
+  fi
   while IFS=$(printf '\t') read -r local_file name; do
     [ -n "$name" ] || continue
-    cp "$local_file" "$staging/$name" && gh release upload pr-assets "$staging/$name" --repo "$REPO" --clobber \
-      >/dev/null 2>&1 || failed=$((failed + 1))
-  done < <(quality evidence-assets --gate "$QUALITY_NIGHT/gate.json" --pr "$pr")
+    if cp "$local_file" "$staging/$name" \
+        && gh release upload pr-assets "$staging/$name" --repo "$REPO" --clobber >/dev/null 2>&1; then
+      echo "$name" >> "$QUALITY_NIGHT/uploaded"
+    else
+      failed=$((failed + 1))
+    fi
+  done < "$staging/list"
   rm -rf "$staging"
   [ "$failed" -eq 0 ] || echo "WARNING: $failed evidence image(s) could not be uploaded to pr-assets"
 }
@@ -199,7 +210,7 @@ quality_publish() {
   body=$(quality pr-body --task "$QUALITY_TASK" --gate "$QUALITY_NIGHT/gate.json" \
            --trunk "$INTEGRATION_BRANCH" --report "$report" \
            --before-raw "$QUALITY_NIGHT/before" --after-raw "$QUALITY_NIGHT/after" --lang "$QUALITY_LANG" \
-           --pr "$pr" --repo "$REPO")
+           --pr "$pr" --repo "$REPO" --uploaded "$QUALITY_NIGHT/uploaded")
   gh pr edit "$pr" --repo "$REPO" --title "quality($QUALITY_CATEGORY): $subject" --body "$body" \
     >/dev/null || echo "WARNING: could not set the title and body of #$pr"
 

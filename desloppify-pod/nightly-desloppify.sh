@@ -384,6 +384,7 @@ fi
 # must not look like this run's output.
 if [ -z "$resume_branch" ]; then
   git -C "$dir" clean -qfd
+  [ "$SOURCE" != quality ] || quality evidence-clear --repo-dir "$dir"
 else
   echo "keeping $(git -C "$dir" status --porcelain | grep -c '^??') untracked file(s) from the unfinished run"
 fi

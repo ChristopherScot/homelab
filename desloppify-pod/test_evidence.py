@@ -1,6 +1,6 @@
-"""Before/after evidence: what refuses a change, what the PR shows, and that it never lands in one."""
+"""Before/after evidence: what refuses a change, what is inconclusive, what the PR shows, and that it never lands in one."""
 
-import json
+import contextlib
 import os
 import shutil
 import subprocess
@@ -9,41 +9,67 @@ from pathlib import Path
 
 import evidence
 
-CONFIG = evidence.EvidenceConfig(dir="src/__quality_evidence__", seed="true", server="true", port=3999,
-                                 user_env="DEV_FAKE_USER_ID", env={"BASE": "http://localhost:{port}"},
+CONFIG = evidence.EvidenceConfig(dir="src/__quality_evidence__", seed="true", server="true",
+                                 act_as={"env": "DEV_FAKE_USER_ID"}, env={"BASE": "http://localhost:{port}"},
                                  env_template=".env.template")
 
-assert evidence.new_messages(["GET :3100/a 404 after 812ms"], ["GET :3100/a 404 after 905ms"]) == [], \
-    "the same message with different numbers is not new"
+assert evidence.new_messages(["GET localhost:3100/a 404 after 812ms"], ["GET localhost:3999/a 404 after 905ms"]) == [], \
+    "the same message with a different port or timing is not new"
+assert evidence.new_messages(["404 GET /api/x"], ["500 GET /api/x"]) == ["500 GET /api/x"], \
+    "a different status is a different failure"
 assert evidence.new_messages(["a"], ["a", "b"]) == ["b"]
+assert evidence.new_messages(["x"], ["x"] * 5) == ["x"], "an error that fires far more often is new"
+assert evidence.new_messages(["x", "x"], ["x"] * 3) == [], "one that fires about as often is not"
+assert evidence.new_messages(["GET /chunk/a1b2c3d4e5.js"], ["GET /chunk/9f8e7d6c5b.js"]) == []
 
-shots = [evidence.Shot("ok", "desktop", "/x"),
-         evidence.Shot("errs", "desktop", "/y", new_console_errors=["TypeError: boom"]),
-         evidence.Shot("reqs", "mobile", "/z", new_failed_requests=["500 GET /api"]),
-         evidence.Shot("broke", "desktop", "/w", after_error="Timeout"),
-         evidence.Shot("both", "desktop", "/v", before_error="Timeout", after_error="Timeout"),
-         evidence.Shot("moved", "desktop", "/u", changed_ratio=0.4)]
-found = evidence.problems(shots)
+for bad, why in (({"dir": "d", "seed": "s", "server": "x"}, "act_as is required"),
+                 ({"dir": "d", "seed": "s", "server": "x", "act_as": {"cookie": "c"}}, "only env is supported")):
+    try:
+        evidence.EvidenceConfig.from_profile(bad)
+        raise AssertionError(why)
+    except ValueError:
+        pass
+assert CONFIG.ignore_line("projects/webapp") == "/projects/webapp/src/__quality_evidence__/"
+
+
+def comparison(name, **kw):
+    return evidence.Comparison(name, "desktop", f"/{name}", f"{name}-desktop", **kw)
+
+
+found = evidence.problems([comparison("ok"), comparison("errs", new_console_errors=["TypeError: boom"]),
+                           comparison("reqs", new_failed_requests=["500 GET /api"]),
+                           comparison("down", before_status=200, after_status=500),
+                           comparison("moved", changed_ratio=0.4),
+                           comparison("base-broken", before_error="Timeout", after_status=500)])
 assert len(found) == 3, found
 assert not any("moved" in f for f in found), "a visual difference is shown, not refused"
-assert not any("both" in f for f in found), "a page broken on both sides is not the change's"
+assert not any("base-broken" in f for f in found), "a page the base could not render is not compared"
+for unjudgeable, why in (([comparison("t", after_error="Timeout 300000ms exceeded")],
+                          "a page that never loads with the change says nothing about it"),
+                         ([comparison("b", before_error="x")], "with nothing compared there is no verdict")):
+    try:
+        evidence.problems(unjudgeable)
+        raise AssertionError(why)
+    except evidence.Inconclusive:
+        pass
 
 with tempfile.TemporaryDirectory() as tmp:
     project = Path(tmp)
     (project / ".env.template").write_text("PRESET=\nNEEDED=\n# comment\nlower=x\n")
     os.environ["PRESET"] = "kept"
-    env = evidence.server_env(CONFIG, project, 7)
+    env = evidence.server_env(CONFIG, project, "7", 3999)
     del os.environ["PRESET"]
     assert env["NEEDED"] == "quality-placeholder" and env["PRESET"] == "kept", \
         "template keys the environment lacks get placeholders; set ones are kept"
     assert env["BASE"] == "http://localhost:3999" and env["DEV_FAKE_USER_ID"] == "7"
     os.environ["GH_TOKEN"] = "secret"
     try:
-        assert "GH_TOKEN" not in evidence.server_env(CONFIG, project, 7), "the app under test never sees the runner's token"
+        assert "GH_TOKEN" not in evidence.server_env(CONFIG, project, "7", 1), \
+            "the app under test never sees the runner's token"
         out = subprocess.run(evidence.seed_command(evidence.EvidenceConfig(
-            dir="d", seed='printf "%s" "${GH_TOKEN:-absent}"', server="x", port=1, user_env="U")),
-            capture_output=True, text=True, check=True)
-        assert out.stdout == "absent", "nor does the seed"
+            dir="d", seed='printf "%s %s" "${GH_TOKEN:-absent}" "$QUALITY_EVIDENCE_USERS"', server="x",
+            act_as={"env": "U"}), Path("/u.json")), capture_output=True, text=True, check=True)
+        assert out.stdout == "absent /u.json", "nor does the seed, which is told where to write its users"
     finally:
         del os.environ["GH_TOKEN"]
 
@@ -53,46 +79,126 @@ with tempfile.TemporaryDirectory() as tmp:
     keep = project / "kept"
     assert evidence.stash(project, CONFIG, keep) and not evidence_dir.exists() and (keep / "seed.test.ts").exists(), \
         "the evidence leaves the tree before any check runs"
-    placed = evidence.place(keep, project, CONFIG)
-    assert (placed / "seed.test.ts").read_text() == "seed" and (keep / "seed.test.ts").exists()
+    evidence_dir.mkdir(parents=True)
+    evidence.clear(project, CONFIG)
+    assert not evidence_dir.exists(), "a reused clone loses a previous run's evidence"
 
 assert evidence.committed(["projects/webapp/src/__quality_evidence__/seed.test.ts", "projects/webapp/src/a.ts"],
                           "projects/webapp", CONFIG) == ["projects/webapp/src/__quality_evidence__/seed.test.ts"]
 assert evidence.committed(["projects/webapp/src/a.ts"], "projects/webapp", CONFIG) == []
+assert evidence.ui_files("projects/webapp", ["projects/webapp/src/A.tsx", "projects/webapp/src/a.ts",
+                                             "other/B.tsx"]) == ["projects/webapp/src/A.tsx"]
 
-summary = {"shots": [{"scenario": "tutor dashboard", "viewport": "desktop", "path": "/tutor",
-                      "before": "/x/b.png", "after": "/x/a.png", "diff": "/x/d.png", "changed_ratio": 0.0},
-                     {"scenario": "learner", "viewport": "mobile", "path": "/learn", "before": None,
-                      "after": "/x/a2.png", "diff": None, "after_error": None,
+with tempfile.TemporaryDirectory() as tmp:
+    source = Path(tmp)
+    for raw, why in (("not json", "unreadable"), ("{}", "not a list"), ('[{"name": "a", "path": "/"}]', "no user"),
+                     ('[{"name": "a", "path": "x", "user": "u"}]', "relative path"),
+                     ('[{"name": "a b", "path": "/", "user": "u"}, {"name": "a-b", "path": "/", "user": "u"}]',
+                      "two shots with one file name")):
+        (source / "scenarios.json").write_text(raw)
+        try:
+            evidence.load_scenarios(source)
+            raise AssertionError(why)
+        except evidence.NoEvidence:
+            pass
+    (source / "scenarios.json").write_text('[{"name": "Tutor home", "path": "/tutor", "user": "t"}]')
+    [loaded] = evidence.load_scenarios(source)
+    assert [v["id"] for v in loaded["viewports"]] == ["Tutor-home-desktop", "Tutor-home-mobile"], \
+        "defaults and file names are settled once, before anything renders"
+
+summary = {"status": "compared", "ui": ["projects/webapp/src/Tutor.tsx"],
+           "shots": [{"scenario": "tutor dashboard", "viewport": "desktop", "id": "tutor-dashboard-desktop",
+                      "path": "/tutor", "before": "/x/b.png", "after": "/x/a.png", "diff": "/x/d.png",
+                      "changed_ratio": 0.0, "before_error": None},
+                     {"scenario": "learner", "viewport": "mobile", "id": "learner-mobile", "path": "/learn",
+                      "before": None, "after": "/x/a2.png", "diff": None,
                       "before_error": "no capture without the change", "new_console_errors": ["boom"]}],
            "files": {"seed.test.ts": "createTutor()", "scenarios.json": "[]"}}
 names = [n for _, n in evidence.assets(summary, 17193)]
 assert names == ["pr-17193-tutor-dashboard-desktop-before.png", "pr-17193-tutor-dashboard-desktop-after.png",
                  "pr-17193-tutor-dashboard-desktop-diff.png", "pr-17193-learner-mobile-after.png"], names
-body = evidence.render_testing(summary, [], 17193, "o/r")
+body = evidence.render_testing(summary, 17193, "o/r")
 assert "https://github.com/o/r/releases/download/pr-assets/pr-17193-tutor-dashboard-desktop-after.png" in body
 assert "createTutor()" in body, "reviewers can see what the scenario was built from"
-assert "boom" in body
-none = evidence.render_testing(None, ["no before/after evidence: the seed failed: x"], 1, "o/r")
-assert "the seed failed" in none
+assert "`projects/webapp/src/Tutor.tsx`" in body and "`/tutor`" in body, \
+    "reviewers can see the UI files changed beside the pages rendered"
+partial = evidence.render_testing(summary, 17193, "o/r", uploaded={"pr-17193-tutor-dashboard-desktop-after.png"})
+assert "desktop-before.png" not in partial and "desktop-after.png" in partial, "only uploaded images are linked"
+
+
+def judged(tmp: Path, seed: str, server: str, scenarios: str = '[{"name": "home", "path": "/", "user": "u", '
+           '"viewports": [{"name": "desktop", "width": 400, "height": 300}]}]', reset: str = "true"):
+    change, base, source = tmp / "change", tmp / "base", tmp / "kept"
+    for d in (change, base, source):
+        d.mkdir(exist_ok=True)
+    (source / "scenarios.json").write_text(scenarios)
+    config = evidence.EvidenceConfig(dir="e", seed=seed, server=server, act_as={"env": "WHO"}, reset=(reset,))
+
+    @contextlib.contextmanager
+    def base_dir():
+        yield base
+
+    outcome = evidence.judge(source, change, base_dir, config, tmp / "out", ["A.tsx"])
+    assert not (change / "e").exists() and not (base / "e").exists(), "the evidence is removed on every path"
+    return outcome
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    failed = judged(t, "exit 1", "true")
+    assert failed.status == "no_evidence" and "the seed failed" in failed.reason, failed
+    assert failed.summary["status"] == "no_evidence", "the PR still says the UI change is unverified"
+    assert "Unverified UI change" in evidence.render_testing(failed.summary, 1, "o/r")
+    assert judged(t, "true", "true").status == "no_evidence", "a seed that writes no users is the agent's to fix"
+    assert judged(t, "true", "true", scenarios="{").status == "no_evidence"
+    saved = evidence.SEED_TIMEOUT_S
+    evidence.SEED_TIMEOUT_S = 1
+    try:
+        slow = judged(t, "sleep 5", "true")
+    finally:
+        evidence.SEED_TIMEOUT_S = saved
+    assert slow.status == "no_evidence" and "timed out" in slow.reason, slow
+    writes = 'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"'
+    down = judged(t, writes, "exit 3")
+    assert down.status == "inconclusive" and "exited with 3" in down.reason, \
+        "a server that never serves is the pod's fault, not a verdict"
+    reset_fails = judged(t, writes, "true", reset="exit 1")
+    assert reset_fails.status == "inconclusive", reset_fails
 
 pw = os.environ.get("EVIDENCE_NODE_PATH") or "/usr/local/lib/node_modules"
 if shutil.which("node") and Path(pw, "playwright").exists():
     with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp, "site")
+        t = Path(tmp)
+        site = t / "site"
         site.mkdir()
         (site / "index.html").write_text("<h1>hi</h1><script>console.error('boom')</script>")
-        config = evidence.EvidenceConfig(dir="e", seed="true", port=18766, user_env="WHO",
-                                         server=f"cd {site} && exec python3 -m http.server {{port}}")
-        out = Path(tmp, "out")
-        results = evidence.capture_side(config, Path(tmp), [{"name": "home", "path": "/", "user": "u",
-                                        "viewports": [{"name": "desktop", "width": 400, "height": 300}]}],
-                                        {"u": 1}, out, Path(tmp, "log"))
-        assert results[0]["screenshot"] == "u/home-desktop.png" and (out / "u" / "home-desktop.png").exists(), results
-        assert any("boom" in e for e in results[0]["consoleErrors"])
-        missing = evidence.capture_side(config, Path(tmp), [{"name": "x", "path": "/", "user": "ghost"}],
-                                        {"u": 1}, out, Path(tmp, "log"))
-        assert all("no user 'ghost'" in r["error"] for r in missing)
-        print("test_evidence: rendered a real page")
+        log = t / "order"
+        server = f"cd {site} && exec python3 -m http.server {{port}} --bind 127.0.0.1"
+        seed = f'echo "seed $(basename "$PWD")" >> {log}; echo \'{{"u": 1}}\' > "$QUALITY_EVIDENCE_USERS"'
+        outcome = judged(t, seed, server, reset=f"echo reset >> {log}")
+        assert outcome.status == "compared" and outcome.problems == [], outcome
+        assert log.read_text().split("\n")[:4] == ["reset", "seed base", "reset", "seed change"], \
+            "the base renders first, and each side starts from reset state seeded by its own tree"
+        [shot] = outcome.summary["shots"]
+        assert Path(shot["before"]).exists() and Path(shot["after"]).exists() and shot["changed_ratio"] == 0.0, shot
+
+        port = evidence.free_port()
+        process = subprocess.Popen(["bash", "-c", f"cd {site} && python3 -m http.server {port} --bind 127.0.0.1"],
+                                   start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        evidence._wait_until_serving(port, process, evidence.Deadline(30))
+        evidence.stop(process, port)
+        assert not evidence.accepting(port), "a stopped server's whole group is gone and its port is free"
+
+        (site / "index.html").write_text("<h1>hi</h1><script>console.error('boom')</script>")
+        broke = t / "broke"
+        broke.mkdir()
+        (broke / "index.html").write_text("<h1>hi</h1><script>console.error('boom'); "
+                                          "console.error('new trouble')</script>")
+        two = (f'if [ "$(basename "$PWD")" = change ]; then cd {broke}; else cd {site}; fi; '
+               "exec python3 -m http.server {port} --bind 127.0.0.1")
+        refused = judged(t, seed, two)
+        assert refused.status == "compared" and any("new trouble" in p for p in refused.problems), refused
+        assert not any("boom" in p for p in refused.problems), "an error the base also logs is not the change's"
+        print("test_evidence: judged real pages")
 
 print("test_evidence: evidence pinned")

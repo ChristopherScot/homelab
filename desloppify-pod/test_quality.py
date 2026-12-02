@@ -489,16 +489,16 @@ print("test_quality: base comparison runs beside the clone and never moves its H
 # --- the night loop's go/stop decision ---------------------------------------
 
 go = dict(published=0, attempted=0, max_prs=3, max_attempts=8, elapsed_s=0,
-          budget_s=10200, spent_usd=0.0, budget_usd=100.0)
+          budget_s=12000, spent_usd=0.0, budget_usd=100.0)
 ok, _, seconds, dollars = quality.next_step(**go)
 assert ok and seconds == quality.MAX_AGENT_S and dollars == quality.MAX_TASK_USD
 assert not quality.next_step(**{**go, "published": 3})[0], "three PRs and the night is done"
 assert not quality.next_step(**{**go, "attempted": 8})[0], \
     "a night of quick refusals stops at the attempt cap, whatever it has published"
 ok, _, seconds, _ = quality.next_step(**{**go, "elapsed_s": 6000})
-assert ok and seconds == 10200 - 6000 - quality.GATE_RESERVE_S["ts"], \
+assert ok and seconds == 12000 - 6000 - quality.GATE_RESERVE_S["ts"], \
     "a late task gets only the time left after reserving the gate's"
-assert not quality.next_step(**{**go, "elapsed_s": 10200 - quality.GATE_RESERVE_S["ts"] - 600})[0], \
+assert not quality.next_step(**{**go, "elapsed_s": 12000 - quality.GATE_RESERVE_S["ts"] - 600})[0], \
     "no task starts that cannot finish before the deadline"
 assert quality.next_step(**{**go, "budget_s": quality.min_task_seconds("go"), "lang": "go"})[0], \
     "a repo given exactly the least time a Go task needs can run one"
@@ -803,7 +803,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / ".git" / "info").mkdir(parents=True)
     with_evidence = repo_profile.Profile(project="projects/webapp", lang="ts",
                                          evidence={"dir": "src/__quality_evidence__", "seed": "s", "server": "x",
-                                                   "port": 1, "user_env": "U"})
+                                                   "act_as": {"env": "U"}})
     quality._exclude_evidence(repo, with_evidence)
     quality._exclude_evidence(repo, with_evidence)
     lines = (repo / ".git" / "info" / "exclude").read_text().splitlines()
