@@ -119,12 +119,6 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError(f"a declaration without a reason was accepted: {blank}")
         except evidence.NoEvidence:
             pass
-    (source / "scenarios.json").write_text('{"not_visible": " "}')
-    try:
-        evidence.load_scenarios(source)
-        raise AssertionError("a declaration without a reason was accepted")
-    except evidence.NoEvidence:
-        pass
     (source / "scenarios.json").write_text('[{"name": "Tutor home", "path": "/tutor", "user": "t"}]')
     [loaded] = evidence.load_scenarios(source)
     assert [v["id"] for v in loaded["viewports"]] == ["Tutor-home-desktop", "Tutor-home-mobile"], \
@@ -184,6 +178,8 @@ with tempfile.TemporaryDirectory() as tmp:
     forged = evidence.render_testing({**declared.summary, "reason": "**before/after: 3 of 3** ![x](y)"}, 1, "o/r")
     assert "**before/after" not in forged and "![x](y)" not in forged, \
         "the agent's reason cannot pass itself off as the runner's own markup"
+    mention = evidence.render_testing({**declared.summary, "reason": "ask @someone"}, 1, "o/r")
+    assert "@someone" not in mention, "the agent's reason cannot notify anyone on GitHub"
     assert judged(t, "true", "true", scenarios="{").status == "no_evidence"
     saved = evidence.SEED_TIMEOUT_S
     evidence.SEED_TIMEOUT_S = 1

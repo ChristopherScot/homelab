@@ -600,7 +600,7 @@ def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set
     lines = []
     if summary.get("status") in WITHOUT_EVIDENCE:
         lines += [f"**Unverified UI change**: {WITHOUT_EVIDENCE[summary['status']]}:", "",
-                  "> " + MARKDOWN.sub(r"\\\1", str(summary.get("reason", "")))]
+                  "> " + MARKDOWN.sub(r"\\\1", str(summary.get("reason", ""))).replace("@", "@\u200d")]
     if summary.get("ui"):
         ui = summary["ui"]
         paths = sorted({s["path"] for s in summary.get("shots", [])})
