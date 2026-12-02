@@ -68,6 +68,10 @@ class Inconclusive(Exception):
     """The two sides could not be compared, so the evidence says nothing either way."""
 
 
+class NotVisible(Exception):
+    """The agent judged that nothing a user sees changes; its reason goes in the PR for a reviewer to check."""
+
+
 class SeedFailed(Exception):
     """The seed did not run, or did not record its users. `timed_out` says nothing about the seed itself."""
 
@@ -150,13 +154,15 @@ class Comparison:
 
 @dataclass
 class Outcome:
-    """What the evidence says. status: "compared", "no_evidence", "inconclusive" or "not_applicable"."""
+    """What the evidence says. status: "compared", "not_visible", "no_evidence", "inconclusive" or "not_applicable"."""
     status: str
     reason: str = ""
     problems: list[str] = field(default_factory=list)
     summary: dict | None = None
 
     def check(self) -> str:
+        if self.status == "not_visible":
+            return f"no before/after evidence: the agent judged the change not visible to users: {self.reason}"
         if self.status != "compared":
             return f"no before/after evidence: {self.reason}"
         shots = (self.summary or {}).get("shots", [])
@@ -192,8 +198,13 @@ def load_scenarios(source: Path) -> list[dict]:
         raw = json.loads((source / "scenarios.json").read_text())
     except (OSError, ValueError) as exc:
         raise NoEvidence(f"cannot read scenarios.json: {exc}"[:300]) from exc
+    if isinstance(raw, dict) and set(raw) == {"not_visible"}:
+        reason = " ".join(str(raw["not_visible"]).split())[:500]
+        if not reason:
+            raise NoEvidence('scenarios.json says "not_visible" without saying why')
+        raise NotVisible(reason)
     if not isinstance(raw, list) or not raw:
-        raise NoEvidence("scenarios.json must be a non-empty list")
+        raise NoEvidence('scenarios.json must be a non-empty list, or {"not_visible": "<why>"}')
     scenarios, ids = [], set()
     for item in raw:
         if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k]
@@ -504,6 +515,8 @@ def judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager[
         return Outcome("not_applicable")
     try:
         return _judge(source, change_dir, base_dir, config, out, ui)
+    except NotVisible as exc:
+        return Outcome("not_visible", str(exc), summary={"status": "not_visible", "reason": str(exc), "ui": ui})
     except NoEvidence as exc:
         return Outcome("no_evidence", str(exc), summary={"status": "no_evidence", "reason": str(exc), "ui": ui})
     except Inconclusive as exc:
@@ -582,7 +595,9 @@ def assets(summary: dict | None, pr: int | str) -> list[tuple[str, str]]:
 def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set[str] | None = None) -> str:
     """The PR's Testing section: what was rendered against what the change touched, and the images."""
     lines = []
-    if summary.get("status") != "compared":
+    if summary.get("status") == "not_visible":
+        lines.append(f"**No visible change, by the agent's judgement**: {summary.get('reason')}")
+    elif summary.get("status") != "compared":
         lines.append(f"**Unverified UI change**: no before/after evidence, because {summary.get('reason')}.")
     if summary.get("ui"):
         ui = summary["ui"]

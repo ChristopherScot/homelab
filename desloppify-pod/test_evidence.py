@@ -106,6 +106,18 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError(why)
         except evidence.NoEvidence:
             pass
+    (source / "scenarios.json").write_text('{"not_visible": "  removes   unused exports only "}')
+    try:
+        evidence.load_scenarios(source)
+        raise AssertionError("a declared invisible change was taken as scenarios")
+    except evidence.NotVisible as exc:
+        assert str(exc) == "removes unused exports only"
+    (source / "scenarios.json").write_text('{"not_visible": " "}')
+    try:
+        evidence.load_scenarios(source)
+        raise AssertionError("a declaration without a reason was accepted")
+    except evidence.NoEvidence:
+        pass
     (source / "scenarios.json").write_text('[{"name": "Tutor home", "path": "/tutor", "user": "t"}]')
     [loaded] = evidence.load_scenarios(source)
     assert [v["id"] for v in loaded["viewports"]] == ["Tutor-home-desktop", "Tutor-home-mobile"], \
@@ -155,6 +167,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert failed.summary["status"] == "no_evidence", "the PR still says the UI change is unverified"
     assert "Unverified UI change" in evidence.render_testing(failed.summary, 1, "o/r")
     assert judged(t, "true", "true").status == "no_evidence", "a seed that writes no users is the agent's to fix"
+    declared = judged(t, "exit 1", "exit 1", scenarios='{"not_visible": "only removes unused exports"}')
+    assert declared.status == "not_visible" and declared.problems == [], \
+        "a change the agent judges invisible is neither seeded nor rendered, and nothing is refused"
+    shown = evidence.render_testing(declared.summary, 1, "o/r")
+    assert "only removes unused exports" in shown and "`A.tsx`" in shown, \
+        "the reviewer sees the agent's reason beside the UI files it changed"
+    assert "Unverified" not in shown
     assert judged(t, "true", "true", scenarios="{").status == "no_evidence"
     saved = evidence.SEED_TIMEOUT_S
     evidence.SEED_TIMEOUT_S = 1
