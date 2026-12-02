@@ -139,12 +139,14 @@ preflight_credential || exit 1
 
 check_github_access() {
   local out
-  if out=$(gh api "repos/$REPO" --jq .full_name 2>&1); then
+  if out=$(gh api "repos/$REPO" --jq .full_name 2>&1 >/dev/null); then
     echo "token access: ok (can read $REPO)"
     return 0
   fi
   echo "FATAL: GitHub refused this token for $REPO: $(printf '%s' "$out" | head -c 200)"
-  echo "       It has probably expired or been revoked; replace it and re-run."
+  case $out in
+    *"HTTP 401"*) echo "       The token has probably expired or been revoked; replace it and re-run." ;;
+  esac
   return 1
 }
 check_github_access || exit 1

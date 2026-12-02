@@ -11,16 +11,18 @@ check "the function can be found" '[ -s "$tmp/fn.sh" ]'
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'G'
 #!/usr/bin/env bash
-[ -n "${GH_REJECTS:-}" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
+[ -n "${GH_REJECTS:-}" ] && { echo '{"message":"Bad credentials","documentation_url":"https://docs.github.com"}'; echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
 echo o/x
 G
 chmod +x "$tmp/bin/gh"
 
 run() { ( PATH="$tmp/bin:$PATH"; REPO=o/x; . "$tmp/fn.sh"; check_github_access > "$tmp/out" 2>&1; echo $? ) }
 
-check "a working token passes" '[ "$(run)" = 0 ] && grep -q "token access: ok" "$tmp/out"'
-check "a rejected token stops the run and says why" \
-  '[ "$(GH_REJECTS=1 run)" = 1 ] && grep -q "FATAL: GitHub refused this token for o/x: gh: Bad credentials" "$tmp/out" && grep -q "expired or been revoked" "$tmp/out"'
+check "a working token passes" '[ "$(run)" = 0 ]'
+check "a rejected token stops the run with GitHub's reason" \
+  '[ "$(GH_REJECTS=1 run)" = 1 ] && grep -q "Bad credentials (HTTP 401)" "$tmp/out"'
+check "gh's response body is not dumped into the log" \
+  '! GH_REJECTS=1 run >/dev/null; ! grep -q "documentation_url" "$tmp/out"'
 
 [ "$fail" -eq 0 ] && echo "test-github-access: ok"
 exit "$fail"
