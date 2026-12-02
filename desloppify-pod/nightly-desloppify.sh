@@ -137,6 +137,20 @@ refresh_github_token || exit 1
 . "${CLAUDE_ACCOUNT_LIB:-/usr/local/share/claude-pods/lib/claude-account.sh}"
 preflight_credential || exit 1
 
+check_github_access() {
+  local out
+  if out=$(gh api "repos/$REPO" --jq .full_name 2>&1 >/dev/null); then
+    echo "token access: ok (can read $REPO)"
+    return 0
+  fi
+  echo "FATAL: GitHub refused this token for $REPO: $(printf '%s' "$out" | head -c 200)"
+  case $out in
+    *"HTTP 401"*) echo "       The token has probably expired or been revoked; replace it and re-run." ;;
+  esac
+  return 1
+}
+check_github_access || exit 1
+
 # The token must not be able to reach main even if everything else fails.
 # A fine-grained PAT without Administration cannot read protection; an
 # admin token can. Refusing to start on an over-scoped token keeps the

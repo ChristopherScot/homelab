@@ -95,6 +95,9 @@ jobs:
       - name: A Go repo without a root module is skipped, a repo without main fails
         run: desloppify-pod/test-quality-project.sh
 
+      - name: A token GitHub rejects stops the run at startup, saying why
+        run: desloppify-pod/test-github-access.sh
+
       - name: The runner refreshes its GitHub token from the broker, or a PAT file
         run: desloppify-pod/test-token-refresh.sh
 
