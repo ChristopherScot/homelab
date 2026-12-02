@@ -71,10 +71,8 @@ if ! mkdir -p "$STATE_DIR"; then
   exit 1
 fi
 
-exec 9>"$STATE_DIR/.night.lock"
-if ! flock -n 9; then
-  echo "another night already holds $STATE_DIR; not starting a second one on the same clone" >&2
-  exit 75
+if [ -z "${DESLOP_NIGHT_LOCKED:-}" ]; then
+  DESLOP_NIGHT_LOCKED=1 exec flock -n -o -E 75 "$STATE_DIR/.night.lock" "$0" "$@"
 fi
 
 # Probe that the log path actually holds writes before redirecting into

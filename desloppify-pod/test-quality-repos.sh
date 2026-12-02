@@ -84,8 +84,8 @@ check "more repos than the spend covers: a night takes as many as get the least 
   '[ "$rc" -eq 0 ] && [ "$(wc -l < "$tmp/calls")" -eq 33 ] && grep -q "eligible=40 tonight=33" "$tmp/out"'
 check "and each of them gets at least that" 'awk "{ if (\$9 + 0 < 3) bad=1 } END { exit bad }" "$tmp/calls"'
 CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner" DESLOP_QUALITY_STATE_ROOT="$tmp/state" DESLOP_QUALITY_BUDGET_USD=2 \
-  DESLOP_QUALITY_REPOS="o/a" bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1
-check "a spend budget too small for any task fails the night rather than doing nothing quietly" '[ $? -ne 0 ]'
+  DESLOP_QUALITY_REPOS="o/a" bash "$HERE/quality-repos.sh" > "$tmp/out" 2>&1; rc=$?
+check "a spend budget too small for any task fails the night rather than doing nothing quietly" '[ "$rc" -ne 0 ]'
 
 : > "$tmp/calls"
 CALLS="$tmp/calls" DESLOP_RUNNER="$tmp/runner2" DESLOP_QUALITY_STATE_ROOT="$tmp/state" \

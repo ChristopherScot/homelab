@@ -213,6 +213,6 @@ elif ! awk -v v="$val" 'BEGIN { exit !(v + 0 > 0) }' 2>/dev/null; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "PASS: the run's pod is labelled, the scaler counts that label, the set cannot hold itself up, the wake precedes the exec, and the job deadline fits inside the cron window"
+  echo "PASS: the run's pod is labelled, the scaler counts that label, the set cannot hold itself up, the wake precedes the exec, and the job ends before the next night's is due"
 fi
 exit "$fail"
