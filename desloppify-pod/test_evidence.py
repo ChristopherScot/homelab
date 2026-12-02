@@ -180,6 +180,15 @@ with tempfile.TemporaryDirectory() as tmp:
         "the agent's reason cannot pass itself off as the runner's own markup"
     mention = evidence.render_testing({**declared.summary, "reason": "ask @someone"}, 1, "o/r")
     assert "@someone" not in mention, "the agent's reason cannot notify anyone on GitHub"
+    hostile = {"status": "compared", "ui": ["a`b.tsx"], "notes": ["**3 of 3** @someone"],
+               "shots": [{"scenario": "@someone [x](y)", "viewport": "**wide**", "id": "s-wide",
+                          "path": "/a`b", "before_error": "![i](j)", "new_console_errors": ["boom ``` @someone"]}],
+               "files": {"seed.test.ts": "x\n```\n**escaped** @someone\n```\n"}}
+    page = evidence.render_testing(hostile, 1, "o/r")
+    assert "@someone [x](y)" not in page and "**wide**" not in page and "![i](j)" not in page \
+        and "**3 of 3**" not in page, "no name, error or note the agent wrote renders as markup"
+    fence = next(line for line in page.splitlines() if line.startswith("```") and line.endswith("ts"))
+    assert len(fence) - 2 > 3, "a seed file's own backticks cannot close its code block"
     checked = evidence.Outcome("not_visible", "see ![x](y) **3 of 3** @someone").check()
     assert "![x](y)" not in checked and "**3 of 3**" not in checked and "@someone" not in checked, \
         "nor through the gate's checks, which the PR lists too"

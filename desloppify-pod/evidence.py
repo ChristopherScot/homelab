@@ -181,6 +181,24 @@ def as_text(text: str) -> str:
     return MARKDOWN.sub(r"\\\1", text).replace("@", "@\u200d")
 
 
+def _longest_backtick_run(text: str) -> int:
+    return max((len(run) for run in re.findall(r"`+", text)), default=0)
+
+
+def as_code(text: str) -> str:
+    """Text someone else wrote, on one line as inline code: nothing in it renders, nor mentions anyone."""
+    text = " ".join(text.split())
+    ticks = "`" * (_longest_backtick_run(text) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+def as_code_block(text: str, language: str) -> list[str]:
+    """A file someone else wrote, as a code block its own backticks cannot close."""
+    fence = "`" * max(3, _longest_backtick_run(text) + 1)
+    return [f"{fence}{language}", text.rstrip(), fence]
+
+
 def ui_files(project: str, changed: list[str]) -> list[str]:
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
     return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
@@ -609,10 +627,10 @@ def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set
     if summary.get("ui"):
         ui = summary["ui"]
         paths = sorted({s["path"] for s in summary.get("shots", [])})
-        lines += ["", f"UI files changed: {', '.join(f'`{u}`' for u in ui[:20])}"
+        lines += ["", f"UI files changed: {', '.join(as_code(u) for u in ui[:20])}"
                   + (f" and {len(ui) - 20} more" if len(ui) > 20 else ""),
-                  f"Pages rendered: {', '.join(f'`{p}`' for p in paths) or 'none'}", ""]
-    lines += [f"- {note}" for note in summary.get("notes", [])]
+                  f"Pages rendered: {', '.join(as_code(p) for p in paths) or 'none'}", ""]
+    lines += [f"- {as_text(note)}" for note in summary.get("notes", [])]
     url = f"https://github.com/{repo}/releases/download/pr-assets/"
 
     def cell(shot: dict, kind: str) -> str:
@@ -622,25 +640,25 @@ def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set
         return "—"
 
     for shot in summary.get("shots", []):
-        title = f"**{shot['scenario']}** · {shot['viewport']} · `{shot['path']}`"
+        title = f"**{as_text(shot['scenario'])}** · {as_text(shot['viewport'])} · {as_code(shot['path'])}"
         if shot.get("changed_ratio") is not None:
             title += f" · {shot['changed_ratio']:.2%} of pixels differ"
         lines.append(title)
         if shot.get("before_error"):
-            lines.append(f"- not compared: without the change, {shot['before_error']}")
+            lines.append(f"- not compared: without the change, {as_text(shot['before_error'])}")
         lines += ["", "| Before | After | Diff |", "|---|---|---|",
                   "| " + " | ".join(cell(shot, k) for k in ("before", "after", "diff")) + " |", ""]
         for label, items in (("New console errors", shot.get("new_console_errors")),
                              ("Requests failing only with the change", shot.get("new_failed_requests"))):
             if items:
                 lines.append(f"{label}:")
-                lines += [f"- `{i[:200]}`" for i in items[:10]]
+                lines += [f"- {as_code(i[:200])}" for i in items[:10]]
                 lines.append("")
     files = summary.get("files", {})
     if files:
         lines += ["<details><summary>The scenario: what the seed created and what was shown</summary>", ""]
         for name, text in files.items():
-            fence = "ts" if name.endswith((".ts", ".tsx")) else "json"
-            lines += [f"`{name}`", "", f"```{fence}", text.rstrip(), "```", ""]
+            language = "ts" if name.endswith((".ts", ".tsx")) else "json"
+            lines += [as_code(name), "", *as_code_block(text, language), ""]
         lines.append("</details>")
     return "\n".join(lines).strip()
