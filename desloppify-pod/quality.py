@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -647,10 +648,13 @@ def cmd_gate(args) -> int:
                 if inconclusive:
                     infra = inconclusive
                 elif not problems and config:
+                    started = time.monotonic()
                     outcome = evidence.judge(kept, repo / args.project,
                                              _base_project(repo, args.base, args.project), config,
                                              Path(args.raw_dir).parent / "evidence",
                                              evidence.ui_files(args.project, stats.files))
+                    print(f"quality_evidence status={outcome.status} "
+                          f"elapsed_s={time.monotonic() - started:.0f}")
                     if outcome.status == "inconclusive":
                         infra = f"before/after evidence inconclusive: {outcome.reason}"
                     elif outcome.status != "not_applicable":

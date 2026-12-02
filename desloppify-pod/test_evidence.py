@@ -162,6 +162,14 @@ with tempfile.TemporaryDirectory() as tmp:
         evidence.SEED_TIMEOUT_S = saved
     assert slow.status == "inconclusive" and "timed out" in slow.reason, \
         "a seed that runs out of time says nothing about the seed"
+    marker = t / "late-write"
+    evidence.SEED_TIMEOUT_S = 1
+    try:
+        judged(t, f"(sleep 2; touch {marker}) & sleep 10", "true")
+    finally:
+        evidence.SEED_TIMEOUT_S = saved
+    time.sleep(3)
+    assert not marker.exists(), "nothing a timed-out seed started goes on writing after it"
     writes = 'echo \'{"u": 1}\' > "$QUALITY_EVIDENCE_USERS"'
     down = judged(t, writes, "exit 3")
     assert down.status == "inconclusive" and "exited with 3" in down.reason, \

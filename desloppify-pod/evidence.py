@@ -170,6 +170,20 @@ def ui_files(project: str, changed: list[str]) -> list[str]:
     return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
 
 
+def run_group(cmd: list[str], timeout: float, **kwargs) -> subprocess.CompletedProcess:
+    """Run a command in its own process group; on timeout kill the whole group, so nothing it started outlives it."""
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True, **kwargs)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, process.returncode, out, err)
+
+
 def scrubbed_env() -> dict[str, str]:
     """The runner's environment without its credentials: the seed and the app under test never need them."""
     return {k: v for k, v in os.environ.items() if k not in RUNNER_SECRETS}
@@ -331,14 +345,15 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
             _wait_until_serving(port, server)
             _log(log, f"{out_dir.name} as {user}: serving after {time.monotonic() - started:.0f}s")
             try:
-                subprocess.run(["node", str(HERE / "evidence" / "capture.cjs"), str(user_dir / "scenarios.json"),
-                                f"http://127.0.0.1:{port}", str(user_dir)],
-                               env={**os.environ, "NODE_PATH": NODE_MODULES},
-                               timeout=CAPTURE_TIMEOUT_S, check=True, capture_output=True)
+                done = run_group(["node", str(HERE / "evidence" / "capture.cjs"), str(user_dir / "scenarios.json"),
+                                  f"http://127.0.0.1:{port}", str(user_dir)],
+                                 CAPTURE_TIMEOUT_S, env={**os.environ, "NODE_PATH": NODE_MODULES})
+                if done.returncode != 0:
+                    raise Inconclusive(f"the capture did not complete: {done.stderr.strip()[-250:]}")
                 captured = json.loads((user_dir / "capture.json").read_text())
             except subprocess.TimeoutExpired as exc:
                 raise Inconclusive("capturing the pages ran out of time") from exc
-            except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+            except (OSError, ValueError) as exc:
                 raise Inconclusive(f"the capture did not complete: {exc}"[:300]) from exc
             _log(log, f"{out_dir.name} as {user}: captured after {time.monotonic() - started:.0f}s")
         finally:
@@ -367,10 +382,9 @@ def compare(before: list[dict], after: list[dict], diff_dir: Path) -> list[Compa
             c.new_failed_requests = new_messages(b.get("failedRequests", []), a.get("failedRequests", []))
         if c.before and c.after:
             target = diff_dir / f"{a['id']}.png"
-            out = subprocess.run(["node", str(HERE / "evidence" / "diff.cjs"), c.before, c.after, str(target)],
-                                 env={**os.environ, "NODE_PATH": NODE_MODULES}, capture_output=True, text=True,
-                                 timeout=300)
-            with contextlib.suppress(ValueError, KeyError, TypeError):
+            with contextlib.suppress(ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+                out = run_group(["node", str(HERE / "evidence" / "diff.cjs"), c.before, c.after, str(target)],
+                                300, env={**os.environ, "NODE_PATH": NODE_MODULES})
                 if out.returncode == 0:
                     stats = json.loads(out.stdout)
                     c.changed_ratio = stats["changed"] / max(stats["total"], 1)
@@ -453,9 +467,8 @@ def _placed(source: Path, project_dir: Path, config: EvidenceConfig):
 def _reset(config: EvidenceConfig, project_dir: Path) -> None:
     for command in config.reset:
         try:
-            done = subprocess.run(["bash", "-c", config.expand(command)], cwd=project_dir,
-                                  env=scrubbed_env(),
-                                  capture_output=True, text=True, timeout=RESET_TIMEOUT_S)
+            done = run_group(["bash", "-c", config.expand(command)], RESET_TIMEOUT_S, cwd=project_dir,
+                             env=scrubbed_env())
         except subprocess.TimeoutExpired as exc:
             raise Inconclusive(f"resetting state with `{command}` timed out") from exc
         if done.returncode != 0:
@@ -471,8 +484,7 @@ def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[
     started = time.monotonic()
     users_file.unlink(missing_ok=True)
     try:
-        seeded = subprocess.run(seed_command(config, users_file), cwd=seed_dir, capture_output=True,
-                                text=True, timeout=SEED_TIMEOUT_S)
+        seeded = run_group(seed_command(config, users_file), SEED_TIMEOUT_S, cwd=seed_dir)
     except subprocess.TimeoutExpired as exc:
         raise SeedFailed("the seed timed out", timed_out=True) from exc
     if seeded.returncode != 0:
