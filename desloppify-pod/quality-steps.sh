@@ -240,18 +240,17 @@ quality_night() {
     for r in "${reports[@]}"; do report_args+=(--report "$r"); done
     decision=$(quality next --published "$published" --attempted "$attempted" \
       --max-prs "${DESLOP_QUALITY_MAX_PRS:-3}" --max-attempts "${DESLOP_QUALITY_MAX_ATTEMPTS:-8}" \
-      --elapsed "$(( $(date +%s) - started ))" --budget-s "${DESLOP_QUALITY_BUDGET_S:-10200}" \
-      --budget-usd "${DESLOP_QUALITY_BUDGET_USD:-100}" --lang "${QUALITY_LANG:-ts}" "${report_args[@]}")
+      --budget-usd "${DESLOP_QUALITY_BUDGET_USD:-100}" "${report_args[@]}")
     case "$decision" in
       "go "*) read -r _ QUALITY_AGENT_TIMEOUT QUALITY_AGENT_MAX_COST <<<"$decision" ;;
       *)
-        echo "quality_night_stop published=$published attempted=$attempted reason=\"${decision#stop }\""
+        echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"${decision#stop }\""
         break ;;
     esac
 
     quality_prepare || return 1
     if [ -n "$QUALITY_IDLE" ]; then
-      echo "quality_night_stop published=$published attempted=$attempted reason=\"nothing left to plan\""
+      echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"nothing left to plan\""
       break
     fi
     report="$STATE_DIR/report-$(date +%Y%m%d-%H%M%S).json"

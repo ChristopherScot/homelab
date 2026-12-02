@@ -98,6 +98,9 @@ jobs:
       - name: A token GitHub rejects stops the run at startup, saying why
         run: desloppify-pod/test-github-access.sh
 
+      - name: A second night on the same clone refuses to start while the first runs
+        run: desloppify-pod/test-night-lock.sh
+
       - name: The runner refreshes its GitHub token from the broker, or a PAT file
         run: desloppify-pod/test-token-refresh.sh
 

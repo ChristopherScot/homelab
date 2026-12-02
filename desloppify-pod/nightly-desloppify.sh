@@ -71,6 +71,15 @@ if ! mkdir -p "$STATE_DIR"; then
   exit 1
 fi
 
+if [ "${1:-}" = --holding-night-lock ]; then
+  shift
+else
+  flock -n -o -E 75 "$STATE_DIR/.night.lock" "$0" --holding-night-lock "$@"
+  rc=$?
+  [ "$rc" -ne 75 ] || echo "another night already holds $STATE_DIR; not starting a second one on the same clone" >&2
+  exit "$rc"
+fi
+
 # Probe that the log path actually holds writes before redirecting into
 # it. On a freshly woken pod the volume's first writes can flicker: the
 # 2026-11-10 03:00 run got ENOENT opening this exact path sixteen lines

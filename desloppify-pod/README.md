@@ -64,10 +64,15 @@ night's detection and the gate's re-run, so nothing extra is scanned and every
 difference is the PR's own.
 
 **A night** repeats plan, fix, gate and publish until it has published
-`DESLOP_QUALITY_MAX_PRS` PRs (3), or reaches 8 attempts, the time budget
-(no task starts that cannot finish with its gate before the deadline), or the
+`DESLOP_QUALITY_MAX_PRS` PRs (3), or reaches 8 attempts, or the
 `DESLOP_QUALITY_BUDGET_USD` spend budget ($100; each task may spend what is
-left, up to $50). Each task re-detects on top of the stack, so it sees the
+left, up to $50). Every task's agent gets the same two hours; there is no
+time budget for the night. The CronJob's `activeDeadlineSeconds` (23 hours)
+ends a night before the next one is due; a long but healthy night can reach
+it too and is then cut off mid-task, which the next night resumes. Each night
+logs its length (`quality_night_stop … elapsed_s=`). Only one night runs on a
+clone at a time: the runner holds a lock on its state directory and a second
+one exits with 75. Each task re-detects on top of the stack, so it sees the
 night's earlier PRs as merged.
 
 **Rejecting work:** add the `quality-rejected` label. That leaves the stack

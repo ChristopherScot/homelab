@@ -164,28 +164,18 @@ elif ! [ "$deadline" -gt 0 ] 2>/dev/null; then
   echo "FAIL: activeDeadlineSeconds is $deadline; must be a positive integer"
   fail=1
 else
-  # The window-end invariant the ScaledObject comment derives:
-  #   cron end >= schedule + startingDeadlineSeconds + activeDeadlineSeconds
-  # Raising the deadline past the window end breaks it silently, so the
-  # arithmetic is checked rather than described.
-  cron_end=$(so_doc '.spec.triggers[] | select(.type == "cron") | .metadata.end')
-  end_min=${cron_end%% *}; end_hr=$(echo "$cron_end" | awk '{print $2}')
+  # A run past the cron window's end is held by the run=active workload
+  # trigger, so the window does not bound it. What does: the next day's
+  # exec. Under concurrencyPolicy Forbid a job still running then makes
+  # that night's job be skipped, so the worst-case run must end first:
+  #   startingDeadlineSeconds + activeDeadlineSeconds < 24 hours
+  # Compared in seconds, the unit the fields are written in.
   sd=${start_deadline:-0}; [ "$sd" = "null" ] && sd=0
-  if [ -n "$end_hr" ] && [ -n "$cj_hr" ]; then
-    # In seconds, not minutes. `(sd + deadline) / 60` truncated, so a
-    # sub-minute remainder was discarded: startingDeadlineSeconds 29 with
-    # activeDeadlineSeconds 12600 really ends at 06:30:29, past a 06:30
-    # window, and the gate called it fine. Both current values are
-    # multiples of 60 so it was not reachable, but comparing in the unit
-    # the fields are written in removes the class.
-    window_end=$(( (10#$end_hr * 60 + 10#$end_min) * 60 ))
-    needs=$(( exec_at * 60 + sd + deadline ))
-    if [ "$needs" -gt "$window_end" ]; then
-      echo "FAIL: the job can outlive the cron window"
-      echo "      exec $cj_sched + ${sd}s + ${deadline}s ends past $cron_end"
-      echo "      the window end must cover the whole worst-case run"
-      fail=1
-    fi
+  if [ $(( sd + deadline )) -ge 86400 ]; then
+    echo "FAIL: the job can still be running when the next night's is due"
+    echo "      ${sd}s + ${deadline}s is not under 24 hours"
+    echo "      with Forbid, the next night would be skipped"
+    fail=1
   fi
 fi
 
@@ -223,6 +213,6 @@ elif ! awk -v v="$val" 'BEGIN { exit !(v + 0 > 0) }' 2>/dev/null; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "PASS: the run's pod is labelled, the scaler counts that label, the set cannot hold itself up, the wake precedes the exec, and the job deadline fits inside the cron window"
+  echo "PASS: the run's pod is labelled, the scaler counts that label, the set cannot hold itself up, the wake precedes the exec, and the job ends before the next night's is due"
 fi
 exit "$fail"

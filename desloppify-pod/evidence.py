@@ -41,7 +41,6 @@ from procs import run_group
 
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
-TYPICAL_S = 1200
 SEED_TIMEOUT_S = 600
 RESET_TIMEOUT_S = 600
 SERVER_READY_TIMEOUT_S = 300
