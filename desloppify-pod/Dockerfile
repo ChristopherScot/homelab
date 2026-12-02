@@ -67,6 +67,15 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
          "fallow@${FALLOW_VERSION}" \
     && npm cache clean --force
 
+ARG PLAYWRIGHT_VERSION=1.55.0
+ARG PIXELMATCH_VERSION=5.3.0
+ARG PNGJS_VERSION=7.0.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npm install -g "playwright@${PLAYWRIGHT_VERSION}" "pixelmatch@${PIXELMATCH_VERSION}" "pngjs@${PNGJS_VERSION}" \
+    && playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/ms-playwright \
+    && npm cache clean --force && rm -rf /var/lib/apt/lists/*
+
 # qlty ships as a release tarball, verified against the checksum pinned above.
 RUN curl -fsSL -o /tmp/qlty.tar.xz \
       "https://github.com/qltysh/qlty/releases/download/v${QLTY_VERSION}/qlty-x86_64-unknown-linux-gnu.tar.xz" \
@@ -104,11 +113,13 @@ RUN curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.
 ENV PATH="${PATH}:/usr/local/go/bin"
 
 COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/quality-repos.sh desloppify-pod/github-app-token \
+     desloppify-pod/quality-evidence-preview \
      desloppify-pod/github-token-broker.py \
      desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
 COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \
      desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/repo_profile.py \
+     desloppify-pod/evidence.py \
      desloppify-pod/quality-steps.sh \
      desloppify-pod/fallowrc.json desloppify-pod/qlty.toml desloppify-pod/golangci.toml \
      /usr/local/share/desloppify-pod/
@@ -116,6 +127,7 @@ COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.
 # the rest of claude-pods/lib - the kubectl and Kaneo helpers there have
 # no use here.
 COPY claude-pods/lib/claude-account.sh /usr/local/share/claude-pods/lib/claude-account.sh
+COPY desloppify-pod/evidence/ /usr/local/share/desloppify-pod/evidence/
 COPY --chmod=755 desloppify-pod/git-hooks/ /usr/local/share/desloppify-pod/git-hooks/
 
 # Runs as the base image's node user. $HOME holds the Claude CLI's state

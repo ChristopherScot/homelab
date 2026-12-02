@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import evidence  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
@@ -99,8 +100,52 @@ def cmd_profile(args) -> int:
     return 0
 
 
+def _exclude_evidence(repo: Path, profile: repo_profile.Profile) -> None:
+    config = evidence.EvidenceConfig.from_profile(profile.evidence)
+    if not config:
+        return
+    line = f"/{profile.project_dir + '/' if profile.project_dir else ''}{config.dir}/"
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text().splitlines() if exclude.exists() else []
+    if line not in existing:
+        exclude.write_text("\n".join(existing + [line]) + "\n")
+
+
+def cmd_evidence_preview(args) -> int:
+    """Seed and render the agent's scenarios on the change alone, so it can look before the gate does."""
+    repo = Path(args.repo_dir)
+    profile = repo_profile.load()
+    config = evidence.EvidenceConfig.from_profile(profile.evidence)
+    if not config:
+        print("this project has no evidence configuration")
+        return 1
+    project_dir = repo / profile.project_dir
+    placed = project_dir / config.dir
+    out = Path(args.out)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    seeded = _run(evidence.seed_command(config), cwd=project_dir, timeout=1200)
+    if seeded.returncode != 0:
+        print(f"the seed failed:\n{_tail(seeded, 20)}")
+        return 1
+    try:
+        users = json.loads((placed / "users.json").read_text())
+        scenarios = json.loads((placed / "scenarios.json").read_text())
+    except (OSError, ValueError) as exc:
+        print(f"cannot read users.json or scenarios.json in {placed}: {exc}")
+        return 1
+    results = evidence.capture_side(config, project_dir, scenarios, users, out, out / "server.log")
+    for item in results:
+        if item.get("screenshot"):
+            item["screenshot"] = str(out / item["screenshot"])
+    print(json.dumps(results, indent=2))
+    return 0
+
+
 def cmd_install(args) -> int:
     repo = Path(args.repo_dir)
+    _exclude_evidence(repo, repo_profile.load())
     for command in repo_profile.load().install:
         step = _shell(command, repo, timeout=3600)
         if step.returncode != 0:
@@ -551,19 +596,80 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
     return [], checks, f"{verdict.describe()}; logs in {raw_dir}"
 
 
+def _evidence_config() -> "evidence.EvidenceConfig | None":
+    return evidence.EvidenceConfig.from_profile(repo_profile.load().evidence)
+
+
+def _touches_ui(project: str, changed: list[str]) -> bool:
+    prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
+    return any(p.startswith(prefix) and p.endswith((".tsx", ".jsx", ".css", ".scss")) for p in changed)
+
+
+def _render_evidence(repo: Path, project: str, base: str, config, kept: Path, out: Path,
+                     changed: list[str]) -> tuple[list[str], list[str], dict | None]:
+    """(problems, checks, summary): the agent's scenarios rendered without and with the change."""
+    if not kept.is_dir():
+        note = ["no before/after evidence: the change touches UI files and no scenarios were written"]
+        return [], (note if _touches_ui(project, changed) else []), None
+    project_dir = repo / project
+    placed = evidence.place(kept, project_dir, config)
+    try:
+        seeded = _run(evidence.seed_command(config), cwd=project_dir, timeout=1200)
+        if seeded.returncode != 0:
+            shutil.rmtree(placed, ignore_errors=True)
+            return [], [f"no before/after evidence: the seed failed: {_tail(seeded, 3)}"], None
+        users = json.loads((placed / "users.json").read_text())
+        scenarios = json.loads((placed / "scenarios.json").read_text())
+    except (OSError, ValueError) as exc:
+        shutil.rmtree(placed, ignore_errors=True)
+        return [], [f"no before/after evidence: {type(exc).__name__}: {exc}"[:300]], None
+    out.mkdir(parents=True, exist_ok=True)
+    log = out / "servers.log"
+    try:
+        after = evidence.capture_side(config, project_dir, scenarios, users, out / "after", log)
+    finally:
+        shutil.rmtree(placed, ignore_errors=True)
+    tree = _base_worktree(repo, base)
+    try:
+        evidence.place(kept, tree / project, config)
+        before = evidence.capture_side(config, tree / project, scenarios, users, out / "before", log)
+    finally:
+        _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+    shots = evidence.compare(before, after, out / "before", out / "after", out / "diff")
+    found = evidence.problems(shots)
+    shown = sum(1 for s in shots if s.before and s.after)
+    differ = sum(1 for s in shots if (s.changed_ratio or 0) > 0)
+    check = (f"before/after: {shown} of {len(shots)} screenshot(s) rendered on both sides, "
+             f"{differ} differ visibly")
+    if not found:
+        check += "; no new console errors or failed requests"
+    summary = {"shots": [vars(s) for s in shots], "scenarios": scenarios,
+               "files": {p.name: p.read_text(errors="replace")[:6000] for p in sorted(kept.iterdir())
+                         if p.is_file() and p.suffix in (".ts", ".tsx", ".json")}}
+    return found, [check], summary
+
+
 def cmd_gate(args) -> int:
     repo = Path(args.repo_dir)
     task = Task.from_dict(json.loads(Path(args.task).read_text()))
     before = _read_findings(Path(args.before))
     diff = _run(["git", "diff", f"{args.base}..HEAD"], cwd=repo).stdout
+    config = _evidence_config() if args.lang == "ts" else None
+    kept = Path(args.raw_dir).parent / "evidence-src"
+    if config:
+        shutil.rmtree(kept, ignore_errors=True)
+        evidence.stash(repo / args.project, config, kept)
 
     _run(["git", "checkout", "--", "."], cwd=repo)
     _run(["git", "clean", "-qfd"], cwd=repo)
     problems = gate.check_diff(diff, ("",) if args.project in ("", ".") else (args.project + "/",))
     stats = gate.parse_diff(diff)
+    if config and (committed := evidence.committed(stats.files, args.project, config)):
+        problems.append(f"commits the before/after evidence ({committed[0]}), which must stay out of the change")
     checks: list[str] = []
     after: list[Finding] | None = None
     infra = None
+    evidence_summary = None
     if not problems:
         checks.append(f"diff confined to `{args.project or '.'}`, no suppression comments, "
                       "comment share within limit; uncommitted leftovers discarded")
@@ -578,6 +684,12 @@ def cmd_gate(args) -> int:
                 checks += ran
                 if inconclusive:
                     infra = inconclusive
+                elif not problems and config:
+                    found, shown, evidence_summary = _render_evidence(
+                        repo, args.project, args.base, config, kept,
+                        Path(args.raw_dir).parent / "evidence", stats.files)
+                    problems += found
+                    checks += shown
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
@@ -587,7 +699,8 @@ def cmd_gate(args) -> int:
     passed = not problems and infra is None
     result = {"passed": passed, "problems": problems, "infra_error": infra,
               "checks": checks, "category": task.category,
-              "category_before": count(before), "category_after": count(after)}
+              "category_before": count(before), "category_after": count(after),
+              "evidence": evidence_summary}
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(f"quality_gate passed={str(passed).lower()} category={task.category} "
           f"problems={len(problems)} infra={str(infra is not None).lower()}")
@@ -624,7 +737,7 @@ def cmd_record(args) -> int:
 
 
 def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
-                   card: str = "") -> str:
+                   card: str = "", testing: str = "") -> str:
     rows = "\n".join(
         f"| `{f.path}{':' + str(f.line) if f.line else ''}` | {f.message} | "
         f"{f.detector} `{f.id}` |"
@@ -649,7 +762,7 @@ Automated quality run (`{task.category}`), stacked on the `{trunk}` trunk.
 {checks}
 
 {movement}
-
+{("### Testing" + chr(10) + chr(10) + testing + chr(10)) if testing else ""}
 {card}
 
 Draft for the month-end review. To reject it before then without breaking the
@@ -668,7 +781,19 @@ def cmd_pr_body(args) -> int:
     if args.before_raw and args.after_raw:
         card = scorecard.render(scorecard.load(Path(args.before_raw), args.lang),
                                 scorecard.load(Path(args.after_raw), args.lang), args.lang)
-    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card))
+    testing = ""
+    if gate_result.get("evidence") is not None or any(
+            c.startswith("no before/after evidence") for c in gate_result.get("checks", [])):
+        testing = evidence.render_testing(gate_result.get("evidence"), gate_result.get("checks", []),
+                                          args.pr, args.repo or "")
+    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card, testing))
+    return 0
+
+
+def cmd_evidence_assets(args) -> int:
+    gate_result = json.loads(Path(args.gate).read_text())
+    for local, name in evidence.assets(gate_result.get("evidence"), args.pr):
+        print(f"{local}\t{name}")
     return 0
 
 
@@ -778,6 +903,8 @@ def main() -> int:
     b.add_argument("--before-raw", help="the night's detector output before the change")
     b.add_argument("--after-raw", help="the gate's detector output after the change")
     b.add_argument("--lang", choices=("ts", "go"), default="ts")
+    b.add_argument("--pr", help="the PR number, for the evidence image URLs")
+    b.add_argument("--repo", help="owner/name, for the evidence image URLs")
     b.set_defaults(fn=cmd_pr_body)
 
     nx = sub.add_parser("next")
@@ -791,6 +918,16 @@ def main() -> int:
     nx.add_argument("--report", action="append", help="tonight's agent reports, to sum their cost")
     nx.add_argument("--lang", choices=("ts", "go"), default="ts")
     nx.set_defaults(fn=cmd_next)
+
+    ea = sub.add_parser("evidence-assets", help="list the images a PR shows, with their asset names")
+    ea.add_argument("--gate", required=True)
+    ea.add_argument("--pr", required=True)
+    ea.set_defaults(fn=cmd_evidence_assets)
+
+    ep = sub.add_parser("evidence-preview", help="render the agent's scenarios on the change alone")
+    ep.add_argument("--repo-dir", required=True)
+    ep.add_argument("--out", default="/tmp/quality-evidence-preview")
+    ep.set_defaults(fn=cmd_evidence_preview)
 
     pr = sub.add_parser("profile", help="print the project and language for the shell runner")
     pr.add_argument("--shell", action="store_true", required=True)

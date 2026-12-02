@@ -113,6 +113,18 @@ quality_discard() {
   git -C "$dir" clean -qfd
 }
 
+quality_upload_evidence() {
+  local pr=$1 staging local_file name failed=0
+  staging=$(mktemp -d)
+  while IFS=$(printf '\t') read -r local_file name; do
+    [ -n "$name" ] || continue
+    cp "$local_file" "$staging/$name" && gh release upload pr-assets "$staging/$name" --repo "$REPO" --clobber \
+      >/dev/null 2>&1 || failed=$((failed + 1))
+  done < <(quality evidence-assets --gate "$QUALITY_NIGHT/gate.json" --pr "$pr")
+  rm -rf "$staging"
+  [ "$failed" -eq 0 ] || echo "WARNING: $failed evidence image(s) could not be uploaded to pr-assets"
+}
+
 quality_open_pr() {
   gh pr list --repo "$REPO" --head "$branch" --state open \
     --json number --jq '.[0].number // empty' 2>/dev/null
@@ -182,10 +194,12 @@ quality_publish() {
   fi
   rm -f "$QUALITY_PENDING"
 
+  quality_upload_evidence "$pr"
   subject=$(git -C "$dir" log -1 --format=%s)
   body=$(quality pr-body --task "$QUALITY_TASK" --gate "$QUALITY_NIGHT/gate.json" \
            --trunk "$INTEGRATION_BRANCH" --report "$report" \
-           --before-raw "$QUALITY_NIGHT/before" --after-raw "$QUALITY_NIGHT/after" --lang "$QUALITY_LANG")
+           --before-raw "$QUALITY_NIGHT/before" --after-raw "$QUALITY_NIGHT/after" --lang "$QUALITY_LANG" \
+           --pr "$pr" --repo "$REPO")
   gh pr edit "$pr" --repo "$REPO" --title "quality($QUALITY_CATEGORY): $subject" --body "$body" \
     >/dev/null || echo "WARNING: could not set the title and body of #$pr"
 

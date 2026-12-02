@@ -798,4 +798,23 @@ try:
     assert repo_profile.shell_exports(repo_profile.load()) == "PROJECT_PATH=projects/webapp\nQUALITY_LANG=ts\n"
 finally:
     os.environ.pop("DESLOP_PROFILE")
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp)
+    (repo / ".git" / "info").mkdir(parents=True)
+    with_evidence = repo_profile.Profile(project="projects/webapp", lang="ts",
+                                         evidence={"dir": "src/__quality_evidence__", "seed": "s", "server": "x",
+                                                   "port": 1, "user_env": "U"})
+    quality._exclude_evidence(repo, with_evidence)
+    quality._exclude_evidence(repo, with_evidence)
+    lines = (repo / ".git" / "info" / "exclude").read_text().splitlines()
+    assert lines.count("/projects/webapp/src/__quality_evidence__/") == 1, \
+        "the evidence directory is ignored by the clone, once, so `git add -A` never stages it"
+    with tempfile.TemporaryDirectory() as tmp2:
+        bad = Path(tmp2) / "p.json"
+        bad.write_text('{"evidence": "yes"}')
+        try:
+            repo_profile.load(str(bad))
+            raise AssertionError("a non-object evidence section was accepted")
+        except ValueError:
+            pass
 print("test_quality: repository profiles pinned")
