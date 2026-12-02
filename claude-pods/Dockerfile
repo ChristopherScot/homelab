@@ -15,7 +15,7 @@
 # kustomization.yaml).
 # Built from the reviewed dispatcher source; shares its typed wire contract.
 FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=a428603262b101c27369efeffb9f3cf9a691aa3f
+ARG KANEO_WORKER_REF=93eadcbbf950fcef4d1d5cea1bfc12bc0844671e
 RUN CGO_ENABLED=0 GOBIN=/out go install github.com/ChristopherScot/kaneo-dispatcher/cmd/kaneo-worker@${KANEO_WORKER_REF}
 
 FROM node:22-trixie-slim
