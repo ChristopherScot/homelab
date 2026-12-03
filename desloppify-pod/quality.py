@@ -699,22 +699,22 @@ def cmd_gate(args) -> int:
                     started = time.monotonic()
                     status = "error"
                     try:
-                        outcome = evidence.judge(kept, repo / args.project,
+                        rendered = evidence.judge(kept, repo / args.project,
                                                  _base_project(repo, args.base, args.project), config,
                                                  Path(args.raw_dir).parent / "evidence",
                                                  evidence.ui_files(repo, args.project, stats.files))
-                        status = outcome.status
+                        status = rendered.status
                     finally:
                         print(f"quality_evidence status={status} "
                               f"elapsed_s={time.monotonic() - started:.0f}")
-                    if outcome.status == "inconclusive":
-                        infra = f"before/after evidence inconclusive: {outcome.reason}"
-                    elif outcome.status == "no_evidence":
-                        unproven.append(f"the change touches UI files: {outcome.check()}")
-                    elif outcome.status != "not_applicable":
-                        problems += outcome.problems
-                        checks.append(outcome.check())
-                        evidence_summary = outcome.summary
+                    if rendered.status == "inconclusive":
+                        infra = f"before/after evidence inconclusive: {rendered.reason}"
+                    elif rendered.status == "no_evidence":
+                        unproven.append(f"the change touches UI files: {rendered.check()}")
+                    elif rendered.status != "not_applicable":
+                        problems += rendered.problems
+                        checks.append(rendered.check())
+                        evidence_summary = rendered.summary
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 

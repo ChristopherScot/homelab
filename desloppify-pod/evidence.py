@@ -51,6 +51,8 @@ USERS_ENV = "QUALITY_EVIDENCE_USERS"
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
 UI_SUFFIXES = (".tsx", ".jsx", ".css", ".scss")
+STYLESHEETS = (".css", ".scss")
+ROUTE_ENTRY = re.compile(r"(^|/)(app/(.+/)?(page|layout|template)\.(tsx|jsx)|pages/.+\.(tsx|jsx))$")
 VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I), "<uuid>"),
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
@@ -167,9 +169,11 @@ class Outcome:
 
 
 def ui_files(repo: Path, project: str, changed: list[str]) -> list[str]:
-    """The UI files the change leaves in the tree: a deleted one has nothing left to render."""
+    """The UI files whose change a render can show. A deleted component has nothing left to
+    render, but a deleted route or stylesheet changes what the pages that had it look like."""
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
-    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES) and (repo / p).exists()]
+    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)
+            and ((repo / p).exists() or p.endswith(STYLESHEETS) or ROUTE_ENTRY.search(p))]
 
 
 def seed_command(config: EvidenceConfig, users_file: Path) -> list[str]:

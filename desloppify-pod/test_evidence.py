@@ -97,8 +97,11 @@ with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, kept).write_text("x")
     assert evidence.ui_files(Path(tmp), "projects/webapp", [
         "projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx",
-        "projects/webapp/src/Deleted.tsx"]) == ["projects/webapp/src/A.tsx"], \
-        "UI files in the project that the change leaves in the tree; a deleted one has nothing to render"
+        "projects/webapp/src/Deleted.tsx", "projects/webapp/src/app/tutor/page.tsx",
+        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css"]) == [
+        "projects/webapp/src/A.tsx", "projects/webapp/src/app/tutor/page.tsx",
+        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css"], \
+        "a deleted component has nothing to render, but a deleted route or stylesheet changes what pages show"
 
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)
