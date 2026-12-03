@@ -175,7 +175,8 @@ class Outcome:
 def ui_files(repo: Path, project: str, changed: list[str], config: EvidenceConfig) -> list[str]:
     """The UI files whose change a render can show. A deleted component has nothing left to render;
     a deleted stylesheet, or a file the profile names in render_when_deleted (a route, say), changes
-    what the pages that had it look like."""
+    what the pages that had it look like. Those are fnmatch globs relative to the project, so `*`
+    also matches across directories: `src/pages/*.tsx` covers `src/pages/admin/users.tsx`."""
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
 
     def shown(path: str) -> bool:
