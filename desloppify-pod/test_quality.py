@@ -263,6 +263,31 @@ with tempfile.TemporaryDirectory() as tmp:
     assert quality.recently_changed(clone, "origin/main", 14) == frozenset({"new.ts", "groundwork.ts"}), \
         "main's own recent changes count, dated when main took them, never the quality trunk's stacked PRs"
 
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp, "repo")
+    repo.mkdir()
+    run = lambda *a: subprocess.run(["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *a],
+                                    cwd=repo, check=True, capture_output=True, text=True)
+    run("init", "-q")
+    (repo / "out.txt").write_text("same")
+    run("add", ".")
+    run("commit", "-qm", "base")
+    base_sha = run("rev-parse", "HEAD").stdout.strip()
+    (repo / "other.txt").write_text("added")
+    run("add", ".")
+    run("commit", "-qm", "change")
+    compare = ('import os, pathlib, sys\nbase = pathlib.Path(os.environ["QUALITY_BASE_DIR"])\n'
+               'sys.exit(0 if (base / "out.txt").read_text() == pathlib.Path("out.txt").read_text() '
+               'and not (base / "other.txt").exists() else 1)')
+    report = Path(tmp, "report.json")
+    report.write_text(json.dumps({"output": {"claims": [
+        {"statement": "out.txt is unchanged", "kind": "unchanged", "program": compare}]}}))
+    [proven] = quality._prove(repo, base_sha, report)
+    assert proven.proven, f"the gate gives the proof a checkout of the base, not of the change: {proven.reason}"
+    assert not Path(tmp, ".repo-proof-base").exists(), "the gate's base checkout is removed afterwards"
+    report.write_text(json.dumps({"output": {"summary": "trust me"}}))
+    assert quality._prove(repo, base_sha, report) == [], "a report with no claims proves nothing"
+
 # --- gate: diff -----------------------------------------------------------
 
 
@@ -446,12 +471,17 @@ assert all(any(m in r for r in rules) for m in gate.SUPPRESSION_MARKERS), \
 body_task = Task(category=DEAD_FILES, findings=[finding("f1", category=DEAD_FILES)])
 body = render_pr_body(body_task, {"checks": ["`yarn lint` passes",
                                              "tests not run: no remaining TS/JS file changed"],
-                                  "category_before": 3, "category_after": 0},
-                      "Deleted an unused file.", "quality-eval")
+                                  "category_before": 3, "category_after": 0,
+                                  "proofs": [{"statement": "the bundle builds the same", "kind": "unchanged",
+                                              "program": "raise SystemExit(0)", "proven": True,
+                                              "reason": "the runner ran it and it exited 0"}]},
+                      "quality-eval")
 assert "went from 3 to 0" in body, "zero findings left is the best result, not an unknown"
 assert "tests not run" in body and "related tests pass" not in body, \
     "the body claims only the checks that actually ran"
 assert "`quality-eval`" in body
+assert "the bundle builds the same" in body and "raise SystemExit(0)" in body, \
+    "the PR says what the agent proved, with the program the runner ran"
 
 print("test_quality: review fixes pinned")
 
@@ -584,7 +614,7 @@ assert scorecard.render({}, {}, "ts") == "", "no reports, no scorecard section"
 
 body = render_pr_body(Task(category=DEAD_EXPORTS, findings=[finding("e1")]),
                       {"checks": ["`yarn lint` passes"], "category_before": 10, "category_after": 7},
-                      "Removed dead exports.", "quality-eval", card)
+                      "quality-eval", card)
 assert scorecard.START in body and body.index(scorecard.START) < body.index("Draft for the month-end review")
 
 print("test_quality: scorecard pinned")

@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import evidence  # noqa: E402
 import procs  # noqa: E402
+import proofs  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
@@ -390,8 +391,8 @@ def _at_base(repo: Path, project: str, base: str, cmd: list[str]) -> subprocess.
         _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
 
 
-def _base_worktree(repo: Path, base: str) -> Path:
-    tree = repo.parent / f".{repo.name}-gate-base"
+def _base_worktree(repo: Path, base: str, purpose: str = "gate") -> Path:
+    tree = repo.parent / f".{repo.name}-{purpose}-base"
     _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
     shutil.rmtree(tree, ignore_errors=True)
     _run(["git", "worktree", "prune"], cwd=repo)
@@ -623,6 +624,23 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+def cmd_base_tree(args) -> int:
+    """A checkout of the base beside the clone, for the agent to compare its change with."""
+    print(_base_worktree(Path(args.repo_dir), args.base, "agent"))
+    return 0
+
+
+def _prove(repo: Path, base: str, report: Path) -> list[proofs.Proof]:
+    claims = proofs.load(_json_or_none(report.read_text()) if report.exists() else None)
+    if not claims:
+        return []
+    tree = _base_worktree(repo, base, "proof")
+    try:
+        return proofs.prove(claims, repo, tree)
+    finally:
+        _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+
+
 def cmd_gate(args) -> int:
     repo = Path(args.repo_dir)
     task = Task.from_dict(json.loads(Path(args.task).read_text()))
@@ -644,6 +662,7 @@ def cmd_gate(args) -> int:
     after: list[Finding] | None = None
     infra = None
     evidence_summary = None
+    proof_results: list[dict] = []
     if not problems:
         checks.append(f"diff confined to `{args.project or '.'}`, no suppression comments, "
                       "comment share within limit; uncommitted leftovers discarded")
@@ -676,6 +695,13 @@ def cmd_gate(args) -> int:
                         problems += outcome.problems
                         checks.append(outcome.check())
                         evidence_summary = outcome.summary
+                if not problems and infra is None:
+                    proven = _prove(repo, args.base, Path(args.report))
+                    proof_results = [p.to_dict() for p in proven]
+                    problems += proofs.problems(proven)
+                    if not problems:
+                        checks.append(f"the agent's {len(proven)} claim(s) about the change are each "
+                                      "proven by a program the runner re-ran")
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
@@ -686,7 +712,7 @@ def cmd_gate(args) -> int:
     result = {"passed": passed, "problems": problems, "infra_error": infra,
               "checks": checks, "category": task.category,
               "category_before": count(before), "category_after": count(after),
-              "evidence": evidence_summary}
+              "evidence": evidence_summary, "proofs": proof_results}
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(f"quality_gate passed={str(passed).lower()} category={task.category} "
           f"problems={len(problems)} infra={str(infra is not None).lower()}")
@@ -722,7 +748,7 @@ def cmd_record(args) -> int:
     return 0
 
 
-def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
+def render_pr_body(task: Task, gate_result: dict, trunk: str,
                    card: str = "", testing: str = "") -> str:
     rows = "\n".join(
         f"| `{f.path}{':' + str(f.line) if f.line else ''}` | {f.message} | "
@@ -735,7 +761,11 @@ def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
     return f"""\
 Automated quality run (`{task.category}`), stacked on the `{trunk}` trunk.
 
-{summary.strip() or "No summary from the agent."}
+### What the agent proved
+
+Each claim below holds because the runner ran its command against this change and it exited 0.
+
+{proofs.render(gate_result.get("proofs", [])) or "Nothing."}
 
 ### Findings addressed
 
@@ -759,10 +789,6 @@ stack, add the `quality-rejected` label; its findings will not be attempted agai
 def cmd_pr_body(args) -> int:
     task = Task.from_dict(json.loads(Path(args.task).read_text()))
     gate_result = json.loads(Path(args.gate).read_text())
-    summary = ""
-    if args.report and Path(args.report).exists():
-        report = _json_or_none(Path(args.report).read_text()) or {}
-        summary = (report.get("output") or {}).get("summary", "")
     card = ""
     if args.before_raw and args.after_raw:
         card = scorecard.render(scorecard.load(Path(args.before_raw), args.lang),
@@ -771,7 +797,7 @@ def cmd_pr_body(args) -> int:
     if gate_result.get("evidence"):
         uploaded = set(Path(args.uploaded).read_text().split()) if args.uploaded else None
         testing = evidence.render_testing(gate_result["evidence"], args.pr, args.repo or "", uploaded)
-    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card, testing))
+    sys.stdout.write(render_pr_body(task, gate_result, args.trunk, card, testing))
     return 0
 
 
@@ -858,7 +884,13 @@ def main() -> int:
     g.add_argument("--raw-dir", required=True)
     g.add_argument("--out", required=True)
     g.add_argument("--lang", choices=("ts", "go"), default="ts")
+    g.add_argument("--report", required=True, help="the agent's report, whose claims the gate proves")
     g.set_defaults(fn=cmd_gate)
+
+    bt = sub.add_parser("base-tree", help="check out the base beside the clone and print its path")
+    bt.add_argument("--repo-dir", required=True)
+    bt.add_argument("--base", required=True)
+    bt.set_defaults(fn=cmd_base_tree)
 
     rec = sub.add_parser("record")
     rec.add_argument("--ledger", required=True)
@@ -876,7 +908,6 @@ def main() -> int:
     b.add_argument("--task", required=True)
     b.add_argument("--gate", required=True)
     b.add_argument("--trunk", required=True)
-    b.add_argument("--report")
     b.add_argument("--before-raw", help="the night's detector output before the change")
     b.add_argument("--after-raw", help="the gate's detector output after the change")
     b.add_argument("--lang", choices=("ts", "go"), default="ts")
