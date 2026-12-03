@@ -499,19 +499,19 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         if stranded:
             return stranded[:3], checks, None
         checks.append("no removed symbol is referenced from a build-constrained or platform file")
-    build, vet = (list(c) for c in gate.GO_CHECKS)
+    build, vet = list(gate.GO_BUILD), list(gate.GO_VET)
     built = _run(build, cwd=root, timeout=1800)
     if built.returncode != 0:
         base_built = _at_base(repo, project, base, build)
         if base_built.returncode != 0:
-            return [], checks, (f"`{gate.command(gate.GO_CHECKS[0])}` fails both with and without the change, so its "
+            return [], checks, (f"`{gate.command(gate.GO_BUILD)}` fails both with and without the change, so its "
                                 f"diagnostics say nothing about the change: {_tail(built, 3)}")
-        return [f"`{gate.command(gate.GO_CHECKS[0])}` fails: {_tail(built)}"], checks, None
-    checks.append(f"`{gate.command(gate.GO_CHECKS[0])}` passes")
+        return [f"`{gate.command(gate.GO_BUILD)}` fails: {_tail(built)}"], checks, None
+    checks.append(f"`{gate.command(gate.GO_BUILD)}` passes")
 
     vetted = _run(vet, cwd=root, timeout=1800)
     if vetted.returncode == 0:
-        checks.append(f"`{gate.command(gate.GO_CHECKS[1])}` passes")
+        checks.append(f"`{gate.command(gate.GO_VET)}` passes")
     else:
         if _at_base(repo, project, base, build).returncode != 0:
             return [], checks, "the code does not compile without the change, so `go vet` cannot be compared"
@@ -519,16 +519,16 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         before = base_vetted.stdout + base_vetted.stderr if base_vetted.returncode != 0 else ""
         if base_vetted.returncode != 0 and not any(d.file for d in gate.parse_go_diagnostics(before)):
             if gate.looks_like_toolchain_failure(before):
-                raise InfraError(f"`{gate.command(gate.GO_CHECKS[1])}` could not run without the change: {_tail(base_vetted, 3)}")
-            return [], checks, (f"`{gate.command(gate.GO_CHECKS[1])}` fails without the change, with nothing a change "
+                raise InfraError(f"`{gate.command(gate.GO_VET)}` could not run without the change: {_tail(base_vetted, 3)}")
+            return [], checks, (f"`{gate.command(gate.GO_VET)}` fails without the change, with nothing a change "
                                 f"could be compared against: {_tail(base_vetted, 3)}")
         diff = _run(["git", "diff", "-U0", f"{base}..HEAD", "--", "*.go"], cwd=repo).stdout
         prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
         added = gate.new_go_diagnostics(vetted.stdout + vetted.stderr, before,
                                         gate.diff_hunks(diff, prefix))
         if added:
-            return [f"`{gate.command(gate.GO_CHECKS[1])}` fails: {'; '.join(added[:3])}"], checks, None
-        checks.append(f"`{gate.command(gate.GO_CHECKS[1])}` reports only what it already reports without the change "
+            return [f"`{gate.command(gate.GO_VET)}` fails: {'; '.join(added[:3])}"], checks, None
+        checks.append(f"`{gate.command(gate.GO_VET)}` reports only what it already reports without the change "
                       f"({len(gate.parse_go_diagnostics(before))}), none on a line the change wrote")
 
     files = _go_files(project, changed)

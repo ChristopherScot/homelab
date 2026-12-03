@@ -28,7 +28,9 @@ SUPPRESSION = re.compile("|".join(re.escape(m).replace(r"\ ", r"\s*")
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
-GO_CHECKS = (("go", "build", "./..."), ("go", "vet", "./..."))
+GO_BUILD = ("go", "build", "./...")
+GO_VET = ("go", "vet", "./...")
+GO_CHECKS = (GO_BUILD, GO_VET)
 GO_TEST = ("go", "test", "-vet=off", "-race")
 VITEST_RELATED = ("related", "--run")
 
@@ -208,7 +210,7 @@ def describe_rules(project: str, lang: str = "ts", checks: tuple[str, ...] = ())
     markers = ", ".join(f"`{m}`" for m in SUPPRESSION_MARKERS)
     named = (", ".join(f"`{c}`" for c in checks) + " pass, ") if checks else ""
     if lang == "go":
-        checks_rule = (named + f"`{command(GO_CHECKS[0])}` passes, `{command(GO_CHECKS[1])}` reports nothing it does not already "
+        checks_rule = (named + f"`{command(GO_BUILD)}` passes, `{command(GO_VET)}` reports nothing it does not already "
                   "report without the change and nothing on a line the change wrote, every line "
                   "the change wrote is gofmt-formatted, and no test in the module "
                   f"(`{command(GO_TEST)} ./...`) fails because of the change")
