@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import evidence  # noqa: E402
 import procs  # noqa: E402
+import proofs  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import scorecard  # noqa: E402
@@ -127,9 +128,6 @@ def cmd_evidence_preview(args) -> int:
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
         results = evidence.preview(Path(args.repo_dir) / profile.project_dir, config, Path(args.out))
-    except evidence.NotVisible as exc:
-        print(f"nothing to render: you judged the change not visible to users: {exc}")
-        return 0
     except (evidence.NoEvidence, evidence.Inconclusive) as exc:
         print(f"no evidence: {exc}")
         return 1
@@ -390,8 +388,8 @@ def _at_base(repo: Path, project: str, base: str, cmd: list[str]) -> subprocess.
         _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
 
 
-def _base_worktree(repo: Path, base: str) -> Path:
-    tree = repo.parent / f".{repo.name}-gate-base"
+def _base_worktree(repo: Path, base: str, purpose: str = "gate") -> Path:
+    tree = repo.parent / f".{repo.name}-{purpose}-base"
     _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
     shutil.rmtree(tree, ignore_errors=True)
     _run(["git", "worktree", "prune"], cwd=repo)
@@ -623,6 +621,35 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+def gate_verdict(problems: list[str], infra: str | None, unproven: list[str]) -> tuple[str, str]:
+    """(outcome, reason). A definite problem with the change outweighs a step that could not run,
+    which outweighs claims the agent did not prove."""
+    if problems:
+        return "failed", problems[0]
+    if infra:
+        return "interrupted", infra
+    if unproven:
+        return "unproven", unproven[0]
+    return "passed", ""
+
+
+def cmd_base_tree(args) -> int:
+    """A checkout of the base beside the clone, for the agent to compare its change with."""
+    print(_base_worktree(Path(args.repo_dir), args.base, "agent"))
+    return 0
+
+
+def _prove(repo: Path, base: str, report: Path) -> list[proofs.Proof]:
+    claims = proofs.load(_json_or_none(report.read_text()) if report.exists() else None)
+    if not claims:
+        return []
+    tree = _base_worktree(repo, base, "proof")
+    try:
+        return proofs.prove(claims, repo, tree)
+    finally:
+        _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+
+
 def cmd_gate(args) -> int:
     repo = Path(args.repo_dir)
     task = Task.from_dict(json.loads(Path(args.task).read_text()))
@@ -644,6 +671,8 @@ def cmd_gate(args) -> int:
     after: list[Finding] | None = None
     infra = None
     evidence_summary = None
+    proof_results: list[dict] = []
+    unproven: list[str] = []
     if not problems:
         checks.append(f"diff confined to `{args.project or '.'}`, no suppression comments, "
                       "comment share within limit; uncommitted leftovers discarded")
@@ -658,35 +687,48 @@ def cmd_gate(args) -> int:
                 checks += ran
                 if inconclusive:
                     infra = inconclusive
-                elif not problems and config:
+                if not problems and infra is None:
+                    proven = _prove(repo, args.base, Path(args.report))
+                    proof_results = [p.to_dict() for p in proven if p.proven]
+                    infra = proofs.inconclusive(proven)
+                    unproven = proofs.unproven(proven) if infra is None else []
+                    if not unproven and infra is None:
+                        checks.append(f"each of the agent's {len(proven)} claim(s) is backed by a program "
+                                      "the runner ran against the change")
+                if not problems and infra is None and not unproven and config:
                     started = time.monotonic()
                     status = "error"
                     try:
-                        outcome = evidence.judge(kept, repo / args.project,
+                        rendered = evidence.judge(kept, repo / args.project,
                                                  _base_project(repo, args.base, args.project), config,
                                                  Path(args.raw_dir).parent / "evidence",
-                                                 evidence.ui_files(args.project, stats.files))
-                        status = outcome.status
+                                                 evidence.ui_files(repo, args.project, stats.files, config))
+                        status = rendered.status
                     finally:
                         print(f"quality_evidence status={status} "
                               f"elapsed_s={time.monotonic() - started:.0f}")
-                    if outcome.status == "inconclusive":
-                        infra = f"before/after evidence inconclusive: {outcome.reason}"
-                    elif outcome.status != "not_applicable":
-                        problems += outcome.problems
-                        checks.append(outcome.check())
-                        evidence_summary = outcome.summary
+                    if rendered.status == "inconclusive":
+                        infra = f"before/after evidence inconclusive: {rendered.reason}"
+                    elif rendered.status == "no_evidence":
+                        unproven.append(f"the change touches UI files: {rendered.check()}")
+                    elif rendered.status != "not_applicable":
+                        problems += rendered.problems
+                        checks.append(rendered.check())
+                        evidence_summary = rendered.summary
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
     def count(fs: list[Finding] | None) -> int | None:
         return None if fs is None else sum(1 for f in fs if f.category == task.category)
 
-    passed = not problems and infra is None
-    result = {"passed": passed, "problems": problems, "infra_error": infra,
+    outcome, reason = gate_verdict(problems, infra, unproven)
+    passed = outcome == "passed"
+    result = {"passed": passed, "outcome": outcome, "reason": reason,
+              "problems": problems, "infra_error": infra,
+              "unproven": unproven,
               "checks": checks, "category": task.category,
               "category_before": count(before), "category_after": count(after),
-              "evidence": evidence_summary}
+              "evidence": evidence_summary, "proofs": proof_results}
     Path(args.out).write_text(json.dumps(result, indent=2))
     print(f"quality_gate passed={str(passed).lower()} category={task.category} "
           f"problems={len(problems)} infra={str(infra is not None).lower()}")
@@ -694,7 +736,9 @@ def cmd_gate(args) -> int:
         print(f"quality_gate_problem detail={json.dumps(p)}")
     if infra:
         print(f"quality_gate_infra detail={json.dumps(infra)}")
-    return 0 if passed else (2 if infra else 1)
+    for u in unproven:
+        print(f"quality_gate_unproven detail={json.dumps(u)}")
+    return 0 if passed else 1
 
 
 def cmd_record(args) -> int:
@@ -708,6 +752,9 @@ def cmd_record(args) -> int:
     elif args.outcome == "failed":
         ledger.fail(task.ids, branch=args.branch, category=task.category,
                     date=today, reason=reason)
+    elif args.outcome == "unproven":
+        ledger.unproven(task.ids, branch=args.branch, category=task.category,
+                        date=today, reason=reason)
     else:
         ledger.interrupt(task.ids if args.inconclusive else [], branch=args.branch,
                          category=task.category, date=today, reason=reason)
@@ -722,7 +769,7 @@ def cmd_record(args) -> int:
     return 0
 
 
-def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
+def render_pr_body(task: Task, gate_result: dict, trunk: str,
                    card: str = "", testing: str = "") -> str:
     rows = "\n".join(
         f"| `{f.path}{':' + str(f.line) if f.line else ''}` | {f.message} | "
@@ -735,7 +782,9 @@ def render_pr_body(task: Task, gate_result: dict, summary: str, trunk: str,
     return f"""\
 Automated quality run (`{task.category}`), stacked on the `{trunk}` trunk.
 
-{summary.strip() or "No summary from the agent."}
+### What the agent proved
+
+{proofs.render(gate_result.get("proofs", []))}
 
 ### Findings addressed
 
@@ -759,10 +808,6 @@ stack, add the `quality-rejected` label; its findings will not be attempted agai
 def cmd_pr_body(args) -> int:
     task = Task.from_dict(json.loads(Path(args.task).read_text()))
     gate_result = json.loads(Path(args.gate).read_text())
-    summary = ""
-    if args.report and Path(args.report).exists():
-        report = _json_or_none(Path(args.report).read_text()) or {}
-        summary = (report.get("output") or {}).get("summary", "")
     card = ""
     if args.before_raw and args.after_raw:
         card = scorecard.render(scorecard.load(Path(args.before_raw), args.lang),
@@ -771,7 +816,7 @@ def cmd_pr_body(args) -> int:
     if gate_result.get("evidence"):
         uploaded = set(Path(args.uploaded).read_text().split()) if args.uploaded else None
         testing = evidence.render_testing(gate_result["evidence"], args.pr, args.repo or "", uploaded)
-    sys.stdout.write(render_pr_body(task, gate_result, summary, args.trunk, card, testing))
+    sys.stdout.write(render_pr_body(task, gate_result, args.trunk, card, testing))
     return 0
 
 
@@ -858,13 +903,19 @@ def main() -> int:
     g.add_argument("--raw-dir", required=True)
     g.add_argument("--out", required=True)
     g.add_argument("--lang", choices=("ts", "go"), default="ts")
+    g.add_argument("--report", required=True, help="the agent's report, whose claims the gate proves")
     g.set_defaults(fn=cmd_gate)
+
+    bt = sub.add_parser("base-tree", help="check out the base beside the clone and print its path")
+    bt.add_argument("--repo-dir", required=True)
+    bt.add_argument("--base", required=True)
+    bt.set_defaults(fn=cmd_base_tree)
 
     rec = sub.add_parser("record")
     rec.add_argument("--ledger", required=True)
     rec.add_argument("--task", required=True)
     rec.add_argument("--branch", required=True)
-    rec.add_argument("--outcome", choices=("claimed", "failed", "interrupted"), required=True)
+    rec.add_argument("--outcome", choices=("claimed", "failed", "interrupted", "unproven"), required=True)
     rec.add_argument("--reason")
     rec.add_argument("--inconclusive", action="store_true",
                      help="the gate judged the change and could not decide; counts toward parking")
@@ -876,7 +927,6 @@ def main() -> int:
     b.add_argument("--task", required=True)
     b.add_argument("--gate", required=True)
     b.add_argument("--trunk", required=True)
-    b.add_argument("--report")
     b.add_argument("--before-raw", help="the night's detector output before the change")
     b.add_argument("--after-raw", help="the gate's detector output after the change")
     b.add_argument("--lang", choices=("ts", "go"), default="ts")

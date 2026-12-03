@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import fnmatch
 import json
 import os
 import re
@@ -37,7 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, ContextManager
 
-from procs import run_group
+from procs import RUNNER_SECRETS, run_group, scrubbed_env
+from untrusted import as_code, as_code_block, as_text
 
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
@@ -47,13 +49,11 @@ SERVER_READY_TIMEOUT_S = 300
 CAPTURE_TIMEOUT_S = 900
 STOP_GRACE_S = 15
 USERS_ENV = "QUALITY_EVIDENCE_USERS"
-RUNNER_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
-UI_SUFFIXES = (".tsx", ".jsx", ".css", ".scss")
-WITHOUT_EVIDENCE = {"not_visible": "the agent states nothing a user sees changes",
-                    "no_evidence": "nothing was rendered"}
-MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+\-.!<>|~])")
+COMPONENTS = (".tsx", ".jsx")
+STYLESHEETS = (".css", ".scss")
+UI_SUFFIXES = COMPONENTS + STYLESHEETS
 VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I), "<uuid>"),
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
@@ -68,10 +68,6 @@ class NoEvidence(Exception):
 
 class Inconclusive(Exception):
     """The two sides could not be compared, so the evidence says nothing either way."""
-
-
-class NotVisible(Exception):
-    """The agent judged that nothing a user sees changes; its reason goes in the PR for a reviewer to check."""
 
 
 class SeedFailed(Exception):
@@ -98,6 +94,7 @@ class EvidenceConfig:
     reset: tuple[str, ...] = ()
     hide: str = ""
     ignore_requests: tuple[str, ...] = ()
+    render_when_deleted: tuple[str, ...] = ()
     agent_notes: str = ""
 
     @classmethod
@@ -113,7 +110,9 @@ class EvidenceConfig:
                    act_as=dict(data["act_as"]), env=dict(data.get("env", {})),
                    env_template=data.get("env_template", ""), reset=tuple(data.get("reset", ())),
                    hide=", ".join(data.get("hide_selectors", ())),
-                   ignore_requests=tuple(data.get("ignore_requests", ())), agent_notes=data.get("agent_notes", ""))
+                   ignore_requests=tuple(data.get("ignore_requests", ())),
+                   render_when_deleted=tuple(data.get("render_when_deleted", ())),
+                   agent_notes=data.get("agent_notes", ""))
 
     def expand(self, command: str, port: int | None = None) -> str:
         """A profile command or value with its {dir} and, when given, {port} filled in."""
@@ -156,17 +155,15 @@ class Comparison:
 
 @dataclass
 class Outcome:
-    """What the evidence says. status: "compared", "not_visible", "no_evidence", "inconclusive" or "not_applicable"."""
+    """What the evidence says. status: "compared", "no_evidence", "inconclusive" or "not_applicable"."""
     status: str
     reason: str = ""
     problems: list[str] = field(default_factory=list)
     summary: dict | None = None
 
     def check(self) -> str:
-        if self.status in WITHOUT_EVIDENCE:
-            return f"no before/after evidence: {WITHOUT_EVIDENCE[self.status]}: {as_text(self.reason)}"
         if self.status != "compared":
-            return f"no before/after evidence: {self.reason}"
+            return f"no before/after evidence: {as_text(self.reason)}"
         shots = (self.summary or {}).get("shots", [])
         compared = [s for s in shots if s["before_error"] is None]
         differ = sum(1 for s in compared if (s.get("changed_ratio") or 0) > 0)
@@ -175,37 +172,17 @@ class Outcome:
         return line + ("" if self.problems else "; no new console errors or failed requests")
 
 
-def as_text(text: str) -> str:
-    """Text someone else wrote, safe to put in a PR: no markup, no links or images, no mentions."""
-    return MARKDOWN.sub(r"\\\1", text).replace("@", "@\u200d")
-
-
-def _longest_backtick_run(text: str) -> int:
-    return max((len(run) for run in re.findall(r"`+", text)), default=0)
-
-
-def as_code(text: str) -> str:
-    """Text someone else wrote, on one line as inline code: nothing in it renders, nor mentions anyone."""
-    text = " ".join(text.split())
-    ticks = "`" * (_longest_backtick_run(text) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{ticks}{pad}{text}{pad}{ticks}"
-
-
-def as_code_block(text: str, language: str) -> list[str]:
-    """A file someone else wrote, as a code block its own backticks cannot close."""
-    fence = "`" * max(3, _longest_backtick_run(text) + 1)
-    return [f"{fence}{language}", text.rstrip(), fence]
-
-
-def ui_files(project: str, changed: list[str]) -> list[str]:
+def ui_files(repo: Path, project: str, changed: list[str], config: EvidenceConfig) -> list[str]:
+    """The UI files whose change a render can show. A deleted component has nothing left to render;
+    a deleted stylesheet, or a file the profile names in render_when_deleted (a route, say), changes
+    what the pages that had it look like. Those are fnmatch globs relative to the project, so `*`
+    also matches across directories: `src/pages/*.tsx` covers `src/pages/admin/users.tsx`."""
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
-    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
 
-
-def scrubbed_env() -> dict[str, str]:
-    """The runner's environment without its credentials: the seed and the app under test never need them."""
-    return {k: v for k, v in os.environ.items() if k not in RUNNER_SECRETS}
+    def shown(path: str) -> bool:
+        return ((repo / path).exists() or path.endswith(STYLESHEETS)
+                or any(fnmatch.fnmatch(path[len(prefix):], g) for g in config.render_when_deleted))
+    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES) and shown(p)]
 
 
 def seed_command(config: EvidenceConfig, users_file: Path) -> list[str]:
@@ -223,13 +200,8 @@ def load_scenarios(source: Path) -> list[dict]:
         raw = json.loads((source / "scenarios.json").read_text())
     except (OSError, ValueError) as exc:
         raise NoEvidence(f"cannot read scenarios.json: {exc}"[:300]) from exc
-    if isinstance(raw, dict) and set(raw) == {"not_visible"}:
-        reason = " ".join(raw["not_visible"].split())[:500] if isinstance(raw["not_visible"], str) else ""
-        if not reason:
-            raise NoEvidence('scenarios.json says "not_visible" without saying why')
-        raise NotVisible(reason)
     if not isinstance(raw, list) or not raw:
-        raise NoEvidence('scenarios.json must be a non-empty list, or {"not_visible": "<why>"}')
+        raise NoEvidence("scenarios.json must be a non-empty list: every UI change is rendered")
     scenarios, ids = [], set()
     for item in raw:
         if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k]
@@ -540,10 +512,8 @@ def judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager[
         return Outcome("not_applicable")
     try:
         return _judge(source, change_dir, base_dir, config, out, ui)
-    except NotVisible as exc:
-        return Outcome("not_visible", str(exc), summary={"status": "not_visible", "reason": str(exc), "ui": ui})
     except NoEvidence as exc:
-        return Outcome("no_evidence", str(exc), summary={"status": "no_evidence", "reason": str(exc), "ui": ui})
+        return Outcome("no_evidence", str(exc))
     except Inconclusive as exc:
         return Outcome("inconclusive", str(exc))
 
@@ -620,9 +590,6 @@ def assets(summary: dict | None, pr: int | str) -> list[tuple[str, str]]:
 def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set[str] | None = None) -> str:
     """The PR's Testing section: what was rendered against what the change touched, and the images."""
     lines = []
-    if summary.get("status") in WITHOUT_EVIDENCE:
-        lines += [f"**Unverified UI change**: {WITHOUT_EVIDENCE[summary['status']]}:", "",
-                  "> " + as_text(str(summary.get("reason", "")))]
     if summary.get("ui"):
         ui = summary["ui"]
         paths = sorted({s["path"] for s in summary.get("shots", [])})

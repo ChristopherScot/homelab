@@ -43,6 +43,7 @@ import evidence  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import policy  # noqa: E402
+import proofs  # noqa: E402
 import report as report_mod  # noqa: E402
 
 PROJECT_PATH = os.environ.get("DESLOP_PROJECT_PATH", "projects/webapp")
@@ -90,6 +91,23 @@ REPORT_SCHEMA = {
                 "description": "Findings you deliberately left, and why.",
             },
             "summary": {"type": "string"},
+            "claims": {
+                "type": "array",
+                "description": (
+                    "What you claim about your change, each proven by a command the runner "
+                    "re-runs in its gate."
+                ),
+                "items": {
+                    "type": "object",
+                    "required": ["statement", "kind", "program"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "statement": {"type": "string"},
+                        "kind": {"type": "string", "enum": list(proofs.KINDS)},
+                        "program": {"type": "string", "description": "a Python 3 program; exit 0 means proven"},
+                    },
+                },
+            },
         },
     },
 }
@@ -274,11 +292,10 @@ If your change touches anything a user sees, show it. In `{where}/` write:
   `[{{"name": "tutor-dashboard", "path": "/tutor", "user": "tutor"}}]`
   ({defaults} unless you list `viewports`).
 
-If your change touches UI files ({ui}) but nothing a user sees, such as
-removing unused exports or types, write only `scenarios.json` as
-`{{"not_visible": "<why nothing a user sees changes>"}}`. Your reason goes in the
-PR for a reviewer to check, so make it specific. A UI change with neither
-scenarios nor a reason is marked unverified in the PR.
+Every change that touches UI files ({ui}) is rendered, even one you expect
+nothing a user sees to change, such as removing unused exports or types:
+render the pages that use those files, and a diff showing no change is the
+proof. A UI change without scenarios that render gets no PR.
 
 Run `quality-evidence-preview` to seed and render them on your change, then
 look at the screenshots it lists. Refine the seed until each page shows the
@@ -388,8 +405,18 @@ after its checks pass. Leave `pr_numbers` empty in your report.
 
 Report PROGRESS when the commit is made, BLOCKED if you could not fix the
 findings without breaking the rules above (say which), and NOTHING_TO_DO
-if they turn out already fixed. Put a short plain-language summary of the
-change in `summary`; it opens the PR body.
+if they turn out already fixed.
+
+## Prove your work
+
+The PR says only what you prove. List each thing you claim about your change in
+`claims`: a statement, a kind, and a Python 3 program that proves it. A checkout
+of the base is ready for you at `${proofs.BASE_ENV}`.
+
+{proofs.rules()}
+
+Write each program to a file under /tmp and run it with `python3` yourself
+before you finish; claim nothing you have not seen pass.
 """
 
 

@@ -91,8 +91,23 @@ with tempfile.TemporaryDirectory() as tmp:
 assert evidence.committed(["projects/webapp/src/__quality_evidence__/seed.test.ts", "projects/webapp/src/a.ts"],
                           "projects/webapp", CONFIG) == ["projects/webapp/src/__quality_evidence__/seed.test.ts"]
 assert evidence.committed(["projects/webapp/src/a.ts"], "projects/webapp", CONFIG) == []
-assert evidence.ui_files("projects/webapp", ["projects/webapp/src/A.tsx", "projects/webapp/src/a.ts",
-                                             "other/B.tsx"]) == ["projects/webapp/src/A.tsx"]
+with tempfile.TemporaryDirectory() as tmp:
+    for kept in ("projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx"):
+        Path(tmp, kept).parent.mkdir(parents=True, exist_ok=True)
+        Path(tmp, kept).write_text("x")
+    routes = evidence.EvidenceConfig(dir="d", seed="s", server="x", act_as={"env": "U"},
+                                     render_when_deleted=("src/app/*/page.tsx", "src/pages/*.tsx"))
+    assert evidence.ui_files(Path(tmp), "projects/webapp", [
+        "projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx",
+        "projects/webapp/src/Deleted.tsx", "projects/webapp/src/app/tutor/page.tsx",
+        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css",
+        "projects/webapp/src/app/a/b/page.tsx", "projects/webapp/src/pages/admin/users.tsx"], routes) == [
+        "projects/webapp/src/A.tsx", "projects/webapp/src/app/tutor/page.tsx",
+        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css",
+        "projects/webapp/src/app/a/b/page.tsx", "projects/webapp/src/pages/admin/users.tsx"], \
+        "a deleted component has nothing to render, but a deleted route or stylesheet changes what pages show"
+    assert evidence.ui_files(Path(tmp), "projects/webapp", ["projects/webapp/src/app/tutor/page.tsx"], CONFIG) == [], \
+        "which deleted files are routes is the profile's to say"
 
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)
@@ -106,19 +121,12 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError(why)
         except evidence.NoEvidence:
             pass
-    (source / "scenarios.json").write_text('{"not_visible": "  removes   unused exports only "}')
+    (source / "scenarios.json").write_text('{"not_visible": "removes unused exports only"}')
     try:
         evidence.load_scenarios(source)
-        raise AssertionError("a declared invisible change was taken as scenarios")
-    except evidence.NotVisible as exc:
-        assert str(exc) == "removes unused exports only"
-    for blank in ('{"not_visible": " "}', '{"not_visible": true}'):
-        (source / "scenarios.json").write_text(blank)
-        try:
-            evidence.load_scenarios(source)
-            raise AssertionError(f"a declaration without a reason was accepted: {blank}")
-        except evidence.NoEvidence:
-            pass
+        raise AssertionError("a declaration in place of scenarios was accepted")
+    except evidence.NoEvidence:
+        pass
     (source / "scenarios.json").write_text('[{"name": "Tutor home", "path": "/tutor", "user": "t"}]')
     [loaded] = evidence.load_scenarios(source)
     assert [v["id"] for v in loaded["viewports"]] == ["Tutor-home-desktop", "Tutor-home-mobile"], \
@@ -165,21 +173,6 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     failed = judged(t, "exit 1", "true")
     assert failed.status == "no_evidence" and "the seed failed" in failed.reason, failed
-    assert failed.summary["status"] == "no_evidence", "the PR still says the UI change is unverified"
-    assert "Unverified UI change" in evidence.render_testing(failed.summary, 1, "o/r")
-    assert judged(t, "true", "true").status == "no_evidence", "a seed that writes no users is the agent's to fix"
-    declared = judged(t, "exit 1", "exit 1", scenarios='{"not_visible": "only removes unused exports"}')
-    assert declared.status == "not_visible" and declared.problems == [], \
-        "a change the agent judges invisible is neither seeded nor rendered, and nothing is refused"
-    shown = evidence.render_testing(declared.summary, 1, "o/r")
-    assert "only removes unused exports" in shown and "`A.tsx`" in shown, \
-        "the reviewer sees the agent's reason beside the UI files it changed"
-    assert "Unverified UI change" in shown, "a claim is still marked unverified"
-    forged = evidence.render_testing({**declared.summary, "reason": "**before/after: 3 of 3** ![x](y)"}, 1, "o/r")
-    assert "**before/after" not in forged and "![x](y)" not in forged, \
-        "the agent's reason cannot pass itself off as the runner's own markup"
-    mention = evidence.render_testing({**declared.summary, "reason": "ask @someone"}, 1, "o/r")
-    assert "@someone" not in mention, "the agent's reason cannot notify anyone on GitHub"
     hostile = {"status": "compared", "ui": ["a`b.tsx"], "notes": ["**3 of 3** @someone"],
                "shots": [{"scenario": "@someone [x](y)", "viewport": "**wide**", "id": "s-wide",
                           "path": "/a`b", "before_error": "![i](j)", "new_console_errors": ["boom ``` @someone"]}],
@@ -189,7 +182,7 @@ with tempfile.TemporaryDirectory() as tmp:
         and "**3 of 3**" not in page, "no name, error or note the agent wrote renders as markup"
     fence = next(line for line in page.splitlines() if line.startswith("```") and line.endswith("ts"))
     assert len(fence) - 2 > 3, "a seed file's own backticks cannot close its code block"
-    checked = evidence.Outcome("not_visible", "see ![x](y) **3 of 3** @someone").check()
+    checked = evidence.Outcome("no_evidence", "see ![x](y) **3 of 3** @someone").check()
     assert "![x](y)" not in checked and "**3 of 3**" not in checked and "@someone" not in checked, \
         "nor through the gate's checks, which the PR lists too"
     assert judged(t, "true", "true", scenarios="{").status == "no_evidence"

@@ -105,6 +105,10 @@ jobs:
         run: desloppify-pod/test-token-refresh.sh
 
 
+      - name: A change's claims count only when the runner's own run of their proofs passes
+        working-directory: desloppify-pod
+        run: python3 test_proofs.py
+
       - name: The GitHub token broker serves only eligible repos and never logs tokens
         working-directory: desloppify-pod
         run: python3 test_broker.py

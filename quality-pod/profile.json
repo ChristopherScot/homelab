@@ -39,6 +39,25 @@
       "\\.hot-update\\.",
       "/__nextjs_"
     ],
+    "render_when_deleted": [
+      "src/app/page.tsx",
+      "src/app/*/page.tsx",
+      "src/app/layout.tsx",
+      "src/app/*/layout.tsx",
+      "src/app/template.tsx",
+      "src/app/*/template.tsx",
+      "src/app/loading.tsx",
+      "src/app/*/loading.tsx",
+      "src/app/error.tsx",
+      "src/app/*/error.tsx",
+      "src/app/not-found.tsx",
+      "src/app/*/not-found.tsx",
+      "src/app/default.tsx",
+      "src/app/*/default.tsx",
+      "src/app/global-error.tsx",
+      "src/app/*/global-error.tsx",
+      "src/pages/*.tsx"
+    ],
     "env_template": ".env.template.base",
     "env": {
       "SHW_ENV": "development",

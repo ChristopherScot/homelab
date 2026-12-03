@@ -109,6 +109,8 @@ quality_prepare() {
   cp "$QUALITY_TASK" "$QUALITY_PENDING" || return 1
   QUALITY_BASE=$(git -C "$dir" rev-parse HEAD) || return 1
   QUALITY_CATEGORY=$(jq -r '.category' "$QUALITY_TASK")
+  QUALITY_BASE_DIR=$(quality base-tree --repo-dir "$dir" --base "$QUALITY_BASE") || return 1
+  export QUALITY_BASE_DIR
 }
 
 quality_discard() {
@@ -180,15 +182,16 @@ quality_publish() {
 
   quality gate --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" --task "$QUALITY_TASK" \
     --before "$QUALITY_NIGHT/findings.json" --base "$QUALITY_BASE" \
-    --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json"
+    --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report"
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    reason=$(jq -r '.infra_error // .problems[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
-    if [ "$rc" -eq 2 ]; then
-      quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive
-    else
-      quality_record failed "${reason:-gate failed}"
-    fi
+    verdict=$(jq -r '.outcome // "failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
+    reason=$(jq -r '.reason // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
+    case "${verdict:-failed}" in
+      interrupted) quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive ;;
+      unproven) quality_record unproven "${reason:-the agent did not prove its change}" ;;
+      *) quality_record failed "${reason:-gate failed}" ;;
+    esac
     quality_discard
     echo "--- quality task done (gate refused the change) $(date -Is)"
     return 0
@@ -211,7 +214,7 @@ quality_publish() {
   quality_upload_evidence "$pr"
   subject=$(git -C "$dir" log -1 --format=%s)
   body=$(quality pr-body --task "$QUALITY_TASK" --gate "$QUALITY_NIGHT/gate.json" \
-           --trunk "$INTEGRATION_BRANCH" --report "$report" \
+           --trunk "$INTEGRATION_BRANCH" \
            --before-raw "$QUALITY_NIGHT/before" --after-raw "$QUALITY_NIGHT/after" --lang "$QUALITY_LANG" \
            --pr "$pr" --repo "$REPO" --uploaded "$QUALITY_NIGHT/uploaded")
   gh pr edit "$pr" --repo "$REPO" --title "quality($QUALITY_CATEGORY): $subject" --body "$body" \
