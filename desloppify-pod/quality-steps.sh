@@ -185,14 +185,13 @@ quality_publish() {
     --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report"
   rc=$?
   if [ "$rc" -ne 0 ]; then
+    verdict=$(jq -r '.outcome // "failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
     reason=$(jq -r '.infra_error // .problems[0] // .unproven[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
-    if [ "$rc" -eq 2 ]; then
-      quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive
-    elif [ "$rc" -eq 4 ]; then
-      quality_record unproven "${reason:-the agent did not prove its change}"
-    else
-      quality_record failed "${reason:-gate failed}"
-    fi
+    case "${verdict:-failed}" in
+      interrupted) quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive ;;
+      unproven) quality_record unproven "${reason:-the agent did not prove its change}" ;;
+      *) quality_record failed "${reason:-gate failed}" ;;
+    esac
     quality_discard
     echo "--- quality task done (gate refused the change) $(date -Is)"
     return 0

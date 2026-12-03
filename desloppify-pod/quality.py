@@ -624,9 +624,6 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
-UNPROVEN_EXIT = 4
-
-
 def cmd_base_tree(args) -> int:
     """A checkout of the base beside the clone, for the agent to compare its change with."""
     print(_base_worktree(Path(args.repo_dir), args.base, "agent"))
@@ -714,7 +711,10 @@ def cmd_gate(args) -> int:
         return None if fs is None else sum(1 for f in fs if f.category == task.category)
 
     passed = not problems and infra is None and not unproven
-    result = {"passed": passed, "problems": problems, "infra_error": infra, "unproven": unproven,
+    outcome = ("passed" if passed else "failed" if problems
+               else "interrupted" if infra else "unproven")
+    result = {"passed": passed, "outcome": outcome, "problems": problems, "infra_error": infra,
+              "unproven": unproven,
               "checks": checks, "category": task.category,
               "category_before": count(before), "category_after": count(after),
               "evidence": evidence_summary, "proofs": proof_results}
@@ -727,9 +727,7 @@ def cmd_gate(args) -> int:
         print(f"quality_gate_infra detail={json.dumps(infra)}")
     for u in unproven:
         print(f"quality_gate_unproven detail={json.dumps(u)}")
-    if passed:
-        return 0
-    return 1 if problems else (2 if infra else UNPROVEN_EXIT)
+    return 0 if passed else 1
 
 
 def cmd_record(args) -> int:

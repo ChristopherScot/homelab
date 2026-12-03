@@ -54,10 +54,7 @@ def rules() -> str:
     return f"""\
 A claim is proven only when all of these hold:
 1. it comes with one Python 3 program, which the runner writes to a file and
-   runs with `python3` from the repository root. It may run anything through
-   `subprocess`: the project's test runner, the build, `go run`, `node`, `diff`.
-   Use the highest-fidelity check there is: run the real thing, not a reading
-   of the source;
+   runs with `python3` from the repository root;
 2. the runner's own run of it, in its gate, exits 0 within {PROOF_TIMEOUT_S} seconds, with
    no credentials, and leaves the repository exactly as it found it: the same
    files, the same HEAD, branch and stash (write scratch files under /tmp).
@@ -71,13 +68,17 @@ A claim is proven only when all of these hold:
    - `improved`: a measure got better. Measure it on `{BASE_ENV}` and on the
      change, and assert the change is better. The runner also runs it with
      `{BASE_ENV}` pointing at the change itself, and it must fail there;
-   - `other`: anything else, held to rules 1 and 2.
-   Both sides use the change's installed dependencies (node_modules, the module
-   cache), so a comparison says nothing about a dependency change.
+   - `other`: anything else, held to rules 1 and 2;
+4. there are at most {MAX_CLAIMS} claims.
 
-At most {MAX_CLAIMS} claims. Do not claim what the runner already checks: that the
-findings are gone, that the diff stays in scope, that the checks and tests
-pass. If any claim is not proven, or there is none, there is no PR."""
+Advice, which the runner does not check: use the highest-fidelity check there
+is, running the real thing rather than reading the source. A program may run
+anything through `subprocess`: the project's test runner, the build, `go run`,
+`node`, `diff`. Both sides use the change's installed dependencies (node_modules,
+the module cache), so a comparison says nothing about a dependency change.
+
+Do not claim what the runner already checks: that the findings are gone,
+that the diff stays in scope, that the checks and tests pass. If any claim is not proven, or there is none, there is no PR."""
 
 
 def load(report: dict | None) -> list[Claim]:
