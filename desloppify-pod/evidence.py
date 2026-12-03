@@ -166,9 +166,10 @@ class Outcome:
         return line + ("" if self.problems else "; no new console errors or failed requests")
 
 
-def ui_files(project: str, changed: list[str]) -> list[str]:
+def ui_files(repo: Path, project: str, changed: list[str]) -> list[str]:
+    """The UI files the change leaves in the tree: a deleted one has nothing left to render."""
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
-    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
+    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES) and (repo / p).exists()]
 
 
 def seed_command(config: EvidenceConfig, users_file: Path) -> list[str]:

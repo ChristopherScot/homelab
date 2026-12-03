@@ -702,7 +702,7 @@ def cmd_gate(args) -> int:
                         outcome = evidence.judge(kept, repo / args.project,
                                                  _base_project(repo, args.base, args.project), config,
                                                  Path(args.raw_dir).parent / "evidence",
-                                                 evidence.ui_files(args.project, stats.files))
+                                                 evidence.ui_files(repo, args.project, stats.files))
                         status = outcome.status
                     finally:
                         print(f"quality_evidence status={status} "

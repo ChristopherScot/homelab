@@ -91,8 +91,14 @@ with tempfile.TemporaryDirectory() as tmp:
 assert evidence.committed(["projects/webapp/src/__quality_evidence__/seed.test.ts", "projects/webapp/src/a.ts"],
                           "projects/webapp", CONFIG) == ["projects/webapp/src/__quality_evidence__/seed.test.ts"]
 assert evidence.committed(["projects/webapp/src/a.ts"], "projects/webapp", CONFIG) == []
-assert evidence.ui_files("projects/webapp", ["projects/webapp/src/A.tsx", "projects/webapp/src/a.ts",
-                                             "other/B.tsx"]) == ["projects/webapp/src/A.tsx"]
+with tempfile.TemporaryDirectory() as tmp:
+    for kept in ("projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx"):
+        Path(tmp, kept).parent.mkdir(parents=True, exist_ok=True)
+        Path(tmp, kept).write_text("x")
+    assert evidence.ui_files(Path(tmp), "projects/webapp", [
+        "projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx",
+        "projects/webapp/src/Deleted.tsx"]) == ["projects/webapp/src/A.tsx"], \
+        "UI files in the project that the change leaves in the tree; a deleted one has nothing to render"
 
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)
