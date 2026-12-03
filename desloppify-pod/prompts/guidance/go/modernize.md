@@ -1,0 +1,1 @@
+Each finding is an older idiom with a direct modern replacement (the `min`/`max` builtins, `slices` and `maps`, `range` over an int, `strings.Cut`, and so on). Apply the replacement the finding names. Do not change the `go` line in go.mod.

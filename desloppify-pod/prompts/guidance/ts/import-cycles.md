@@ -1,0 +1,1 @@
+Break the one cycle listed, at its real edge: usually a type or constant that belongs in a module of its own, or an import that should point at a leaf rather than a barrel. Do not introduce a new cycle elsewhere to do it.

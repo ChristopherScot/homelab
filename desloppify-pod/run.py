@@ -43,6 +43,7 @@ import evidence  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
 import policy  # noqa: E402
+import prompts  # noqa: E402
 import proofs  # noqa: E402
 import report as report_mod  # noqa: E402
 
@@ -179,179 +180,50 @@ def build_prompt(args: argparse.Namespace) -> str:
     return build_desloppify_prompt(args)
 
 
-TS_GUIDANCE = {
-    "dead-exports": (
-        "Each finding is an export nothing imports. Remove the `export` keyword when the "
-        "symbol is used inside its own file, and delete the declaration when it is not "
-        "used at all. A dead re-export in a barrel is deleted from the barrel. Confirm one "
-        "you doubt with `fallow dead-code --trace <file>:<export>` from `{project}`."
-    ),
-    "dead-files": (
-        "Each finding is a file nothing reachable imports. Confirm with "
-        "`fallow dead-code --trace <file>` from `{project}`, then delete it. Anything it was "
-        "the only importer of may become dead too; leave that for a later night."
-    ),
-    "import-cycles": (
-        "Break the one cycle listed, at its real edge: usually a type or constant that "
-        "belongs in a module of its own, or an import that should point at a leaf rather "
-        "than a barrel. Do not introduce a new cycle elsewhere to do it."
-    ),
-    "duplication": (
-        "The listed block is duplicated across the files named. Extract it once, where the "
-        "repo's conventions put shared logic (`src/client/services/` or "
-        "`src/server/services/`), and call it from each copy. Do not merge code that only "
-        "looks alike but means different things; if that is what you find, report BLOCKED "
-        "and say so."
-    ),
-    "complexity": (
-        "Reduce the complexity of the one function listed: extract well-named helpers, "
-        "flatten nesting with early returns, replace branching on a type with a lookup. "
-        "Behaviour must not change. The extracted helpers must not themselves be complex."
-    ),
-}
-
-GO_GUIDANCE = {
-    "dead-code": (
-        "Each finding is code nothing uses: an unused function, method, type, field or "
-        "constant, or a function unreachable from any `main` or test. The detectors only see "
-        "this platform's default build, so first search the repository for the name: if a "
-        "file with a `//go:build` line, a platform suffix (`_windows.go`, `_darwin.go`, ...), "
-        "a `//go:linkname` or an `//export` mentions it, it is not dead; report BLOCKED. "
-        "Otherwise delete it, and delete tests that exist only to exercise it. When you delete "
-        "a whole file, keep any `init` function or package-level registration it holds. "
-        "Anything it was the only user of may become dead too; delete that only if it is in a "
-        "file you are already changing."
-    ),
-    "static-analysis": (
-        "Each finding is a staticcheck report. Fix what it reports with the smallest change "
-        "that keeps behaviour. If you are sure a finding is wrong, report BLOCKED and say "
-        "why rather than working around it."
-    ),
-    "error-handling": (
-        "`errorlint` findings: compare errors with `errors.Is` instead of `==`, and use "
-        "`errors.As` instead of a type assertion or type switch on an error. Pass a pointer "
-        "to `errors.As`. Do not change how errors are formatted with `fmt.Errorf`. "
-        "`nilerr` findings return nil after an error was found. Read the callers and tests "
-        "to decide what was intended: return the error when the function is plainly meant "
-        "to fail. If ignoring the error is deliberate, report BLOCKED and say why rather "
-        "than restructuring the code to hide it from the linter. If you cannot tell which "
-        "was intended, report BLOCKED."
-    ),
-    "modernize": (
-        "Each finding is an older idiom with a direct modern replacement (the `min`/`max` "
-        "builtins, `slices` and `maps`, `range` over an int, `strings.Cut`, and so on). "
-        "Apply the replacement the finding names. Do not change the `go` line in go.mod."
-    ),
-    "duplication": (
-        "The listed block is duplicated across the files named. Extract it once, in the "
-        "package that already owns that responsibility, and call it from each copy. Do not "
-        "create a `util`, `common` or `helper` package for it, and do not export an "
-        "identifier only so another package can share it. Do not merge code that only looks "
-        "alike but means different things; if that is what you find, report BLOCKED and say "
-        "so."
-    ),
-    "complexity": (
-        "Reduce the complexity of the one function or block listed: return early instead "
-        "of nesting, extract well-named helpers, and replace long `if`/`else` chains with a "
-        "`switch` or a table. Behaviour must not change: a `break` that ends a loop from "
-        "inside an `if` ends only the `switch` once that `if` becomes a `case`, and a `defer` "
-        "moved into an extracted helper runs when the helper returns. The extracted helpers "
-        "must not themselves be complex."
-    ),
-}
+def _sections(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
 
 
 def _ts_verification(profile: repo_profile.Profile) -> str:
     where = profile.project_dir or "the repo root"
-    checks = "\n".join(f"    {c}" for c in profile.checks) or "    (no checks configured)"
-    setup = "".join(f"    {c:<44} # from {where}, once\n" for c in profile.setup)
-    return _commit_first(
-        f"these checks pass, run one at a time from the repo root:\n\n{checks}",
-        f"""\
-{setup}    yarn vitest related --run <changed files>    # from {where}""",
-        profile.agent_notes + _evidence_section(profile))
+    checks = [(c, "") for c in profile.checks] or [("(no checks configured)", "")]
+    tests = [(c, f"from {where}, once") for c in profile.setup] + \
+        [(f"yarn vitest {gate.command(gate.VITEST_RELATED)} <changed files>", f"from {where}")]
+    return _sections(
+        prompts.render("commit-first", checks_note=prompts.render("notes-ts"),
+                       checks=prompts.commands(checks), tests=prompts.commands(tests)),
+        profile.agent_notes, *_evidence_sections(profile))
 
 
-def _evidence_section(profile: repo_profile.Profile) -> str:
+def _evidence_sections(profile: repo_profile.Profile) -> list[str]:
     config = evidence.EvidenceConfig.from_profile(profile.evidence)
     if not config:
-        return ""
-    where = config.path(profile.project_dir)
-    defaults = " and ".join(f"{v['name']} {v['width']}x{v['height']}" for v in evidence.DEFAULT_VIEWPORTS)
-    ui = ", ".join(f"`{suffix}`" for suffix in evidence.UI_SUFFIXES)
-    return f"""
-
-## Before/after evidence
-
-If your change touches anything a user sees, show it. In `{where}/` write:
-
-- `seed.test.ts`: a test that creates exactly the data your change's pages need,
-  run with `{config.seed_line()}`. It writes the users it made, as
-  {{"name": id}}, to the file `${evidence.USERS_ENV}` names;
-- `scenarios.json`: the pages to show and as whom, e.g.
-  `[{{"name": "tutor-dashboard", "path": "/tutor", "user": "tutor"}}]`
-  ({defaults} unless you list `viewports`).
-
-Every change that touches UI files ({ui}) is rendered, even one you expect
-nothing a user sees to change, such as removing unused exports or types:
-render the pages that use those files, and a diff showing no change is the
-proof. A UI change without scenarios that render gets no PR.
-
-Run `quality-evidence-preview` to seed and render them on your change, then
-look at the screenshots it lists. Refine the seed until each page shows the
-state your change affects, not an empty page, an onboarding screen or a
-modal. Render every page your change touches. The runner seeds and renders
-the same scenarios without your change and with it: a page your change
-breaks, or a console error or failed request it adds, is refused. The PR
-shows the before, after and diff images, and lists the UI files you changed
-beside the pages you rendered.
-
-That directory is never committed: it is ignored, the runner moves it out
-before its checks, and a commit that includes it is refused. Your own type
-and lint checks do see it, so keep the seed type-correct rather than changing
-app code to satisfy it.
-{chr(10) + config.agent_notes if config.agent_notes else ""}"""
+        return []
+    return [prompts.render(
+        "evidence", where=config.path(profile.project_dir), seed=config.seed_line(),
+        users_env=evidence.USERS_ENV,
+        defaults=" and ".join(f"{v['name']} {v['width']}x{v['height']}" for v in evidence.DEFAULT_VIEWPORTS),
+        ui=", ".join(f"`{suffix}`" for suffix in evidence.UI_SUFFIXES)), config.agent_notes]
 
 
 def _go_verification(profile: repo_profile.Profile) -> str:
     where = f"`{profile.project_dir}`" if profile.project_dir else "the repo root"
-    checks = "".join(f"    {c:<44} # from the repo root\n" for c in profile.checks)
-    setup = "".join(f"    {c:<44} # once, before the tests\n" for c in profile.setup)
-    notes = f"""\
-The Go commands run from {where}. golangci-lint is the detector that reported
-the findings, so it also tells you whether they are gone."""
-    if profile.agent_notes:
-        notes += "\n\n" + profile.agent_notes
-    return _commit_first(
-        f"""\
-these pass:
-
-{checks}    gofmt -d <changed files>             # must change nothing you wrote
-    go build ./... && go vet ./...
-    golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...""",
-        f"{setup}    go test -vet=off -race ./...",
-        notes)
+    checks = [(c, "from the repo root") for c in profile.checks] + [
+        ("gofmt -d <changed files>", "must change nothing you wrote"),
+        (" && ".join(gate.command(check) for check in gate.GO_CHECKS), ""),
+        (f"golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...", "")]
+    tests = [(c, "once, before the tests") for c in profile.setup] + [(f"{gate.command(gate.GO_TEST)} ./...", "")]
+    return _sections(
+        prompts.render("commit-first", checks_note=prompts.render("notes-go", where=where),
+                       checks=prompts.commands(checks), tests=prompts.commands(tests)),
+        prompts.render("detector-go"), profile.agent_notes)
 
 
-def _commit_first(before_commit: str, tests: str, notes: str) -> str:
-    return f"""\
-Commit as soon as the change is made and {before_commit}
-
-Then run the tests and fix what they find, folding each fix into the same
-commit with `git commit --amend --no-edit`:
-
-{tests}
-
-Your run has a time limit. When it ends, the runner judges whatever is
-committed, and an uncommitted change is thrown away however close it was.
-The runner also runs the related tests itself, so a commit you could not
-finish testing is still checked.
-
-{notes}"""
-
-
-GUIDANCE = {"ts": TS_GUIDANCE, "go": GO_GUIDANCE}
 VERIFICATION = {"ts": _ts_verification, "go": _go_verification}
+
+
+def _guidance(lang: str, category: str, project: str) -> str:
+    return prompts.render(f"guidance/{lang}/{category}", {"project": project})
 
 
 def build_quality_prompt(args: argparse.Namespace) -> str:
@@ -360,202 +232,20 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
         f"- `{f['path']}{':' + str(f['line']) if f.get('line') else ''}` - {f['message']}"
         for f in task["findings"])
     profile = repo_profile.load()
-    guidance = GUIDANCE[profile.lang].get(task["category"], "").format(project=profile.project)
     rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(profile.project, profile.lang,
                                                                     profile.checks))
-    return f"""\
-You are fixing a specific set of findings in {args.repo}, checked out at
-{args.dir} on branch `{args.branch}`.
-
-## The task
-
-Category: `{task["category"]}`. A detector reported each of these, and
-fixing exactly these is the whole job:
-
-{listing}
-
-{guidance}
-
-Do not fix anything else you notice, however tempting. Unrelated changes
-make this PR harder to judge and are rejected.
-
-## Rules that the runner checks after you
-
-When you finish, the runner checks your commit and discards it unless:
-
-{rules}
-
-Do not add comments explaining the change; the PR body does that.
-
-Follow the repository's own CLAUDE.md conventions.
-
-## Commit first, then verify
-
-{VERIFICATION[profile.lang](profile)}
-
-## Shell calls
-
-{policy.SHELL_CONTRACT}
-
-## Finishing
-
-Leave exactly one commit on `{args.branch}`, with a one-line message
-saying what changed. Do not push, and do not use `gh` at all: the runner opens the PR
-after its checks pass. Leave `pr_numbers` empty in your report.
-
-Report PROGRESS when the commit is made, BLOCKED if you could not fix the
-findings without breaking the rules above (say which), and NOTHING_TO_DO
-if they turn out already fixed.
-
-## Prove your work
-
-The PR says only what you prove. List each thing you claim about your change in
-`claims`: a statement, a kind, and a Python 3 program that proves it. A checkout
-of the base is ready for you at `${proofs.BASE_ENV}`.
-
-{proofs.rules()}
-
-Write each program to a file under /tmp and run it with `python3` yourself
-before you finish; claim nothing you have not seen pass.
-"""
+    return prompts.render(
+        "quality", repo=args.repo, dir=args.dir, branch=args.branch, category=task["category"],
+        listing=listing, guidance=_guidance(profile.lang, task["category"], profile.project),
+        rules=rules, verification=VERIFICATION[profile.lang](profile),
+        shell_contract=policy.SHELL_CONTRACT, base_env=proofs.BASE_ENV, proof_rules=proofs.rules())
 
 
 def build_desloppify_prompt(args: argparse.Namespace) -> str:
-    return f"""\
-You are running desloppify against `{PROJECT_PATH}` in {args.repo}, checked
-out at {args.dir} on branch `{args.branch}`.
-
-This is a monorepo. Scan ONLY `{PROJECT_PATH}` — scanning the repository
-root mixes state across unrelated projects and produces unreliable results.
-
-## State
-
-desloppify's state lives at {args.state_dir}, symlinked into the clone as
-`.desloppify`. It persists across runs, so the queue you see is a
-continuation of previous sessions, not a fresh start. Do not delete it.
-
-## The loop
-
-    desloppify scan --path {PROJECT_PATH}    # only if the queue is empty or stale
-    desloppify next                          # what to fix now
-    # ... fix it in code ...
-    desloppify resolve <id> ...              # exactly as `next` prints it
-    desloppify next                          # again
-
-Follow the scan output's INSTRUCTIONS FOR AGENTS. Don't substitute your own
-analysis for the queue, and don't rescan mid-queue.
-
-Do large refactors and small fixes with equal energy. Fix things properly,
-not minimally. But stop when you have a coherent batch — you have a budget,
-and a reviewable PR beats an exhaustive one.
-
-## Shell calls
-
-{policy.SHELL_CONTRACT}
-
-Denied calls still consume turns, and turns are the budget that runs out
-first: the 2026-11-10 run spent 34 turns on refused compounds and was
-then killed by max_turns six seconds before finishing.
-
-## Committing
-
-You are on `{args.branch}`, the top of a gh-stack whose trunk is
-`{args.integration_branch}`. Open one PR per cluster rather than one for
-everything: a cluster is one systemic change, which is the unit a reviewer
-can hold in their head. Twenty mixed fixes in one diff is not.
-
-    desloppify plan cluster list          # what clusters exist
-    desloppify plan queue --cluster NAME  # the findings in one
-
-Work a cluster to completion, then commit it alone. For the next cluster:
-
-    gh stack add {args.branch}-<cluster-slug>
-
-which branches from the one you are on, so the chain stays in order.
-Keep that exact prefix: the runner verifies your PRs by searching for
-branches that extend `{args.branch}`, and a branch named anything else
-is invisible to it. A run killed before its bookkeeping then reports
-work it actually did as lost.
-When you are done with all of them, once:
-
-    gh stack submit
-
-That pushes every branch and opens or updates every PR in one call. Do
-not use `gh pr create` -- a PR made that way is not part of the stack,
-so nothing retargets it when the PR below it merges, and GitHub will not
-let it merge once its base closes.
-
-If you amend or add commits after submitting, push them with:
-
-    gh stack sync
-
-which fetches, cascade-rebases the stack onto its updated parents, and
-pushes every branch atomically. `git push` is not available to you --
-these two are the only ways work reaches the remote.
-
-If `gh stack sync` hits a rebase conflict it restores every branch and
-stops. You cannot resolve that yourself: `gh stack rebase` and
-`git rebase --continue` are both refused, deliberately. Report BLOCKED
-and name the branches that conflicted, so a human can untangle it.
-
-These open as drafts, deliberately. A non-interactive terminal -- which
-this pod is -- makes `gh stack submit` behave as `--auto`, and with
-`--auto` new PRs are created as drafts unless `--open` is passed. Do not
-pass `--open`; the policy refuses it. A reviewer marks each one ready,
-and nothing merges from a draft, which is the point: overnight work
-waits for a human to read it.
-
-Title each PR after its cluster. The body should say what findings it
-resolved, what the score did, and anything deliberately deferred.
-The runner adds the scorecard after you finish; do not edit its marked section.
-
-A cluster of hundreds of items is not reviewable. Carve off a coherent
-subset, say in the body which part you took, and leave the rest queued.
-
-## Tests
-
-Postgres, Redis and Hasura run beside you in this pod, on the ports
-`src/tests/.envs/.env.test.local` names.
-
-Do not run `yarn test`. It is `test:setup && vitest`, and `test:setup`
-begins with `test:containers-up`, which calls `docker compose` - there is
-no Docker here, so the chain short-circuits before vitest ever starts.
-Run the two steps that work, skipping only the compose one:
-
-    yarn test:db:migrate    # sequelize, against the Postgres beside you
-    yarn vitest --run
-
-The migration is not optional: the database starts empty, and a suite run
-against an unmigrated one fails in a way that reads as a broken refactor.
-
-A refactor verified only by typecheck and lint has not been verified:
-neither catches a behavioural regression, which is most of what a
-refactor can break.
-
-## Dependencies
-
-If you change `package.json`, run `yarn install` afterwards and commit the
-resulting `yarn.lock`. CI runs `yarn --immutable`, which fails the whole
-build - before any linting or typechecking - if the lockfile does not
-match. Verifying with a `node_modules` installed before your edit proves
-nothing about it.
-
-Treat a "zero importers" finding on a dependency with suspicion: a
-package with no imports in `src` may still be a peer dependency that
-something else requires. `grep <name> yarn.lock` before removing it.
-
-## Boundaries
-
-`{args.integration_branch}` is the ONLY branch you may target. main is off
-limits — not by convention, by policy: pushes to it, PRs against it, and
-changes to its protection are all refused before they execute. Do not try
-to work around a refusal. If something genuinely requires crossing that
-line, stop and report BLOCKED with the reason.
-
-Do not merge your own PR. The runner decides that after its own checks.
-
-Report your result as the structured output you have been given.
-"""
+    return prompts.render(
+        "desloppify", project=PROJECT_PATH, repo=args.repo, dir=args.dir, branch=args.branch,
+        state_dir=args.state_dir, shell_contract=policy.SHELL_CONTRACT,
+        integration_branch=args.integration_branch)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -566,6 +256,14 @@ async def run(args: argparse.Namespace) -> int:
     if not os.environ.get("GH_TOKEN"):
         print("FATAL: GH_TOKEN is not set", file=sys.stderr)
         return 2
+
+    try:
+        prompt = build_prompt(args)
+    except (OSError, ValueError, KeyError) as exc:
+        print(json.dumps({"repo": args.repo, "branch": args.branch, "outcome": "BLOCKED",
+                          "stop_reason": "prompt_error", "error": f"{type(exc).__name__}: {exc}",
+                          "cost_usd": 0, "turns": 0, "elapsed_s": 0, "output": {}}, indent=2))
+        return 1
 
     audit = Audit(Path(args.audit) if args.audit else None)
 
@@ -603,7 +301,7 @@ async def run(args: argparse.Namespace) -> int:
 
     async def drive(client):
         nonlocal result, rate_limit
-        await client.query(build_prompt(args))
+        await client.query(prompt)
         async for message in client.receive_response():
             if isinstance(message, AssistantMessage) and args.verbose:
                 for block in message.content:

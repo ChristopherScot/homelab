@@ -417,7 +417,7 @@ def _test_without_change(repo: Path, project: str, base: str, vitest: str,
             sources = _related_sources(tree, project, changed)
             if not sources:
                 return None
-            args = ["related", "--run", "--passWithNoTests", *sources]
+            args = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
         else:
             return None
         return _run_tests(vitest, tree / project, args, log)
@@ -482,7 +482,7 @@ def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:
 
 
 def _go_test(workdir: Path, packages: list[str], log: Path) -> gate.TestRun:
-    proc = _run(["go", "test", "-vet=off", "-race", "-json", *packages], cwd=workdir, timeout=3600)
+    proc = _run([*gate.GO_TEST, "-json", *packages], cwd=workdir, timeout=3600)
     log.write_text(proc.stdout + proc.stderr)
     return gate.TestRun.from_go_test(proc.returncode == 0, proc.stdout)
 
@@ -499,19 +499,19 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         if stranded:
             return stranded[:3], checks, None
         checks.append("no removed symbol is referenced from a build-constrained or platform file")
-    build, vet = (list(c) for c in gate.GO_CHECKS)
+    build, vet = list(gate.GO_BUILD), list(gate.GO_VET)
     built = _run(build, cwd=root, timeout=1800)
     if built.returncode != 0:
         base_built = _at_base(repo, project, base, build)
         if base_built.returncode != 0:
-            return [], checks, ("`go build ./...` fails both with and without the change, so its "
+            return [], checks, (f"`{gate.command(gate.GO_BUILD)}` fails both with and without the change, so its "
                                 f"diagnostics say nothing about the change: {_tail(built, 3)}")
-        return [f"`go build ./...` fails: {_tail(built)}"], checks, None
-    checks.append("`go build ./...` passes")
+        return [f"`{gate.command(gate.GO_BUILD)}` fails: {_tail(built)}"], checks, None
+    checks.append(f"`{gate.command(gate.GO_BUILD)}` passes")
 
     vetted = _run(vet, cwd=root, timeout=1800)
     if vetted.returncode == 0:
-        checks.append("`go vet ./...` passes")
+        checks.append(f"`{gate.command(gate.GO_VET)}` passes")
     else:
         if _at_base(repo, project, base, build).returncode != 0:
             return [], checks, "the code does not compile without the change, so `go vet` cannot be compared"
@@ -519,16 +519,16 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
         before = base_vetted.stdout + base_vetted.stderr if base_vetted.returncode != 0 else ""
         if base_vetted.returncode != 0 and not any(d.file for d in gate.parse_go_diagnostics(before)):
             if gate.looks_like_toolchain_failure(before):
-                raise InfraError(f"`go vet ./...` could not run without the change: {_tail(base_vetted, 3)}")
-            return [], checks, ("`go vet ./...` fails without the change, with nothing a change "
+                raise InfraError(f"`{gate.command(gate.GO_VET)}` could not run without the change: {_tail(base_vetted, 3)}")
+            return [], checks, (f"`{gate.command(gate.GO_VET)}` fails without the change, with nothing a change "
                                 f"could be compared against: {_tail(base_vetted, 3)}")
         diff = _run(["git", "diff", "-U0", f"{base}..HEAD", "--", "*.go"], cwd=repo).stdout
         prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
         added = gate.new_go_diagnostics(vetted.stdout + vetted.stderr, before,
                                         gate.diff_hunks(diff, prefix))
         if added:
-            return [f"`go vet ./...` fails: {'; '.join(added[:3])}"], checks, None
-        checks.append(f"`go vet ./...` reports only what it already reports without the change "
+            return [f"`{gate.command(gate.GO_VET)}` fails: {'; '.join(added[:3])}"], checks, None
+        checks.append(f"`{gate.command(gate.GO_VET)}` reports only what it already reports without the change "
                       f"({len(gate.parse_go_diagnostics(before))}), none on a line the change wrote")
 
     files = _go_files(project, changed)
@@ -546,7 +546,7 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
     raw_dir.mkdir(parents=True, exist_ok=True)
     first = _go_test(root, packages, raw_dir / "tests-change.log")
     if first.ok:
-        checks.append("`go test -vet=off -race ./...` passes for the whole module" if first.passed
+        checks.append(f"`{gate.command(gate.GO_TEST)} ./...` passes for the whole module" if first.passed
                       else "no test ran: the module has none, or every one was skipped")
         return [], checks, None
     again = _go_test(root, packages, raw_dir / "tests-change-rerun.log")
@@ -588,7 +588,7 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     vitest = _vitest(repo / project)
-    related = ["related", "--run", "--passWithNoTests", *sources]
+    related = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
     first = _run_tests(vitest, repo / project, related, raw_dir / "tests-change.log")
     if first.ok:
         checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")

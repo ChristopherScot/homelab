@@ -1,0 +1,1 @@
+The listed block is duplicated across the files named. Extract it once, where the repo's conventions put shared logic (`src/client/services/` or `src/server/services/`), and call it from each copy. Do not merge code that only looks alike but means different things; if that is what you find, report BLOCKED and say so.

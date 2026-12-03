@@ -119,7 +119,7 @@ COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/quality-rep
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/
 COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \
      desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/repo_profile.py \
-     desloppify-pod/evidence.py desloppify-pod/procs.py desloppify-pod/proofs.py desloppify-pod/untrusted.py \
+     desloppify-pod/evidence.py desloppify-pod/procs.py desloppify-pod/proofs.py desloppify-pod/untrusted.py desloppify-pod/prompts.py \
      desloppify-pod/quality-steps.sh \
      desloppify-pod/fallowrc.json desloppify-pod/qlty.toml desloppify-pod/golangci.toml \
      /usr/local/share/desloppify-pod/
@@ -128,6 +128,7 @@ COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.
 # no use here.
 COPY claude-pods/lib/claude-account.sh /usr/local/share/claude-pods/lib/claude-account.sh
 COPY desloppify-pod/evidence/ /usr/local/share/desloppify-pod/evidence/
+COPY desloppify-pod/prompts/ /usr/local/share/desloppify-pod/prompts/
 COPY --chmod=755 desloppify-pod/git-hooks/ /usr/local/share/desloppify-pod/git-hooks/
 
 # Runs as the base image's node user. $HOME holds the Claude CLI's state
