@@ -29,6 +29,8 @@ COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
 MAX_COMMENT_SHARE = 0.25
 COMMENT_SHARE_MIN_LINES = 8
 GO_CHECKS = (("go", "build", "./..."), ("go", "vet", "./..."))
+GO_TEST = ("go", "test", "-vet=off", "-race")
+VITEST_RELATED = ("related", "--run")
 GO_BUILD_CONSTRAINT = re.compile(r"^//go:build |^//go:linkname |^//export ", re.M)
 GO_PLATFORM_FILE = re.compile(
     r"_(aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|"
@@ -204,7 +206,7 @@ def describe_rules(project: str, lang: str = "ts", checks: tuple[str, ...] = ())
         checks_rule = (named + "`go build ./...` passes, `go vet ./...` reports nothing it does not already "
                   "report without the change and nothing on a line the change wrote, every line "
                   "the change wrote is gofmt-formatted, and no test in the module "
-                  "(`go test -vet=off -race ./...`) fails because of the change")
+                  f"(`{' '.join(GO_TEST)} ./...`) fails because of the change")
     else:
         tests_rule = "no test related to the changed files fails because of the change"
         checks_rule = named + "and " + tests_rule if checks else tests_rule

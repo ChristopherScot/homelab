@@ -417,7 +417,7 @@ def _test_without_change(repo: Path, project: str, base: str, vitest: str,
             sources = _related_sources(tree, project, changed)
             if not sources:
                 return None
-            args = ["related", "--run", "--passWithNoTests", *sources]
+            args = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
         else:
             return None
         return _run_tests(vitest, tree / project, args, log)
@@ -482,7 +482,7 @@ def _constrained_references(repo: Path, project: str, task: Task) -> list[str]:
 
 
 def _go_test(workdir: Path, packages: list[str], log: Path) -> gate.TestRun:
-    proc = _run(["go", "test", "-vet=off", "-race", "-json", *packages], cwd=workdir, timeout=3600)
+    proc = _run([*gate.GO_TEST, "-json", *packages], cwd=workdir, timeout=3600)
     log.write_text(proc.stdout + proc.stderr)
     return gate.TestRun.from_go_test(proc.returncode == 0, proc.stdout)
 
@@ -546,7 +546,7 @@ def _verify_go(repo: Path, project: str, changed: list[str], base: str,
     raw_dir.mkdir(parents=True, exist_ok=True)
     first = _go_test(root, packages, raw_dir / "tests-change.log")
     if first.ok:
-        checks.append("`go test -vet=off -race ./...` passes for the whole module" if first.passed
+        checks.append(f"`{' '.join(gate.GO_TEST)} ./...` passes for the whole module" if first.passed
                       else "no test ran: the module has none, or every one was skipped")
         return [], checks, None
     again = _go_test(root, packages, raw_dir / "tests-change-rerun.log")
@@ -588,7 +588,7 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     vitest = _vitest(repo / project)
-    related = ["related", "--run", "--passWithNoTests", *sources]
+    related = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
     first = _run_tests(vitest, repo / project, related, raw_dir / "tests-change.log")
     if first.ok:
         checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")

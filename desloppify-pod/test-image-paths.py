@@ -1,6 +1,5 @@
 """Every file the Dockerfile copies is under a path that rebuilds the image when it changes."""
 
-import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -8,6 +7,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 dockerfile = (ROOT / "desloppify-pod/Dockerfile").read_text().replace("\\\n", " ")
 workflow = (ROOT / ".github/workflows/desloppify-image.yml").read_text()
+
+def github_glob(pattern: str) -> re.Pattern:
+    """A path filter as GitHub reads it: `**` crosses directories, `*` and `?` do not."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out)
+
+
+assert github_glob("desloppify-pod/*.py").fullmatch("desloppify-pod/run.py")
+assert not github_glob("desloppify-pod/*.py").fullmatch("desloppify-pod/lib/x.py"), \
+    "GitHub's `*` stops at `/`, so a nested file needs its own `/**` pattern"
+assert github_glob("desloppify-pod/prompts/**").fullmatch("desloppify-pod/prompts/guidance/ts/x.md")
 
 sources = []
 for line in dockerfile.splitlines():
@@ -35,7 +54,7 @@ for trigger in ("push", "pull_request"):
         files = [p.relative_to(ROOT).as_posix() for p in (ROOT / source).rglob("*") if p.is_file()] \
             if (ROOT / source).is_dir() else [source]
         for f in files:
-            if not any(fnmatch.fnmatch(f, p) for p in patterns):
+            if not any(github_glob(p).fullmatch(f) for p in patterns):
                 print(f"FAIL: {f} is copied into the image, but changing it does not rebuild it ({trigger})")
                 failed = True
 if failed:
