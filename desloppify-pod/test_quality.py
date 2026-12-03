@@ -21,6 +21,7 @@ from findings import (
     from_zizmor,
 )
 from ledger import MERGED, REJECTED, Ledger, PullRequest
+import planner
 from planner import Task, plan
 import quality
 
@@ -225,12 +226,11 @@ tonight.mark_tried(["e1"], "night-1")
 assert tonight.findings["e1"]["attempts"] == 1 and "e1" in tonight.tried_in("night-1")
 
 fresh = frozenset({"projects/webapp/src/a/x.ts", "projects/webapp/src/a/y.ts"})
-task = plan(pool, Ledger(), enabled, fresh=fresh)
+task = plan(pool, Ledger(), enabled, held=frozenset(f.id for f in planner.settling(pool, fresh)))
 assert task.category == DEAD_EXPORTS and task.ids == ["e3"], \
     "unused code in files main changed recently may be groundwork, so it is left for now"
-settled = plan(pool + [finding("c9", category=IMPORT_CYCLES, path="projects/webapp/src/a/x.ts")],
-               Ledger(), (IMPORT_CYCLES,), fresh=fresh)
-assert settled.category == IMPORT_CYCLES, "only unused-code findings wait for a file to settle"
+cycle_in_fresh = finding("c9", category=IMPORT_CYCLES, path="projects/webapp/src/a/x.ts")
+assert planner.settling([cycle_in_fresh], fresh) == [], "only unused-code findings wait for a file to settle"
 
 with tempfile.TemporaryDirectory() as tmp:
     upstream, clone = Path(tmp, "upstream"), Path(tmp, "clone")
@@ -254,7 +254,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (clone / "trunk.ts").write_text("the quality trunk's own change")
     git(clone, "add", "trunk.ts")
     git(clone, "commit", "-qm", "quality pr")
-    assert quality.recently_changed_on_main(clone, 14) == frozenset({"new.ts"}), \
+    assert quality.recently_changed(clone, "origin/main", 14) == frozenset({"new.ts"}), \
         "only main's own recent changes count, never the quality trunk's stacked PRs"
 
 # --- gate: diff -----------------------------------------------------------

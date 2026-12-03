@@ -109,9 +109,9 @@ def settling(findings: list[Finding], fresh: frozenset[str]) -> list[Finding]:
 
 
 def plan(findings: list[Finding], ledger: Ledger, enabled: tuple[str, ...],
-         tried_in: str | None = None, fresh: frozenset[str] = frozenset()) -> Task | None:
-    skip = ledger.excluded() | (ledger.tried_in(tried_in) if tried_in else set())
-    skip |= {f.id for f in settling(findings, fresh)}
+         tried_in: str | None = None, held: frozenset[str] = frozenset()) -> Task | None:
+    """`held` is finding ids not to offer tonight, such as settling()'s."""
+    skip = ledger.excluded() | (ledger.tried_in(tried_in) if tried_in else set()) | held
     candidates: dict[str, list[Finding]] = defaultdict(list)
     for f in findings:
         if f.category in enabled and f.id not in skip:

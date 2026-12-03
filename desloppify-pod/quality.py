@@ -330,24 +330,24 @@ def cmd_refresh(args) -> int:
     return 0
 
 
-def recently_changed_on_main(repo: Path, days: int) -> frozenset[str]:
-    """Files main's own commits added or changed in the last `days` days, never the quality trunk's."""
-    log = _run(["git", "log", "origin/main", f"--since={days} days ago", "--name-only", "--format="], cwd=repo)
+def recently_changed(repo: Path, upstream: str, days: int) -> frozenset[str]:
+    """Files the upstream branch's own commits added or changed in the last `days` days, never the quality trunk's."""
+    log = _run(["git", "log", upstream, f"--since={days} days ago", "--name-only", "--format="], cwd=repo)
     if log.returncode != 0:
-        raise InfraError(f"cannot read main's recent history: {_tail(log, 3)}")
+        raise InfraError(f"cannot read {upstream}'s recent history: {_tail(log, 3)}")
     return frozenset(line for line in log.stdout.splitlines() if line)
 
 
 def cmd_plan(args) -> int:
     ledger = Ledger.load(Path(args.ledger))
     findings = _read_findings(Path(args.findings))
-    fresh = recently_changed_on_main(Path(args.repo_dir), planner.FRESH_DAYS) if args.repo_dir else frozenset()
-    held = planner.settling(findings, fresh)
-    if held:
-        print(f"quality_plan_settling findings={len(held)} files={len({f.path for f in held})} "
+    settling = planner.settling(findings, recently_changed(Path(args.repo_dir), args.upstream,
+                                                         planner.FRESH_DAYS))
+    if settling:
+        print(f"quality_plan_settling findings={len(settling)} files={len({f.path for f in settling})} "
               f"days={planner.FRESH_DAYS}")
     task = plan(findings, ledger, ENABLED_BY_LANG[args.lang],
-                tried_in=args.skip_tried_in, fresh=fresh)
+                tried_in=args.skip_tried_in, held=frozenset(f.id for f in settling))
     if task is None:
         print("quality_plan outcome=nothing_to_do")
         return NOTHING_TO_PLAN
@@ -843,7 +843,9 @@ def main() -> int:
     pl.add_argument("--skip-tried-in",
                     help="a night's id; findings that night already tried are not planned")
     pl.add_argument("--lang", choices=("ts", "go"), default="ts")
-    pl.add_argument("--repo-dir", help="the clone, to leave alone unused code main changed recently")
+    pl.add_argument("--repo-dir", required=True, help="the clone whose upstream history is read")
+    pl.add_argument("--upstream", required=True,
+                    help="the branch whose recent changes may be groundwork, e.g. origin/main")
     pl.set_defaults(fn=cmd_plan)
 
     g = sub.add_parser("gate")
