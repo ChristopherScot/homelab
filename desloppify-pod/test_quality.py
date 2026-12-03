@@ -247,6 +247,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (upstream / "new.ts").write_text("new")
     git(upstream, "add", "new.ts")
     git(upstream, "commit", "-qm", "new")
+    git(upstream, "checkout", "-qb", "feature", "HEAD~1")
+    (upstream / "groundwork.ts").write_text("written long ago, merged today")
+    git(upstream, "add", "groundwork.ts")
+    git(upstream, "commit", "-qm", "groundwork", date="2020-02-01T00:00:00")
+    git(upstream, "checkout", "-q", "main")
+    git(upstream, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
     git(Path(tmp), "clone", "-q", str(upstream), str(clone))
     git(clone, "config", "user.email", "t@example.invalid")
     git(clone, "config", "user.name", "t")
@@ -254,8 +260,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (clone / "trunk.ts").write_text("the quality trunk's own change")
     git(clone, "add", "trunk.ts")
     git(clone, "commit", "-qm", "quality pr")
-    assert quality.recently_changed(clone, "origin/main", 14) == frozenset({"new.ts"}), \
-        "only main's own recent changes count, never the quality trunk's stacked PRs"
+    assert quality.recently_changed(clone, "origin/main", 14) == frozenset({"new.ts", "groundwork.ts"}), \
+        "main's own recent changes count, dated when main took them, never the quality trunk's stacked PRs"
 
 # --- gate: diff -----------------------------------------------------------
 

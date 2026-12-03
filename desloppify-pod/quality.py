@@ -332,7 +332,8 @@ def cmd_refresh(args) -> int:
 
 def recently_changed(repo: Path, upstream: str, days: int) -> frozenset[str]:
     """Files the upstream branch's own commits added or changed in the last `days` days, never the quality trunk's."""
-    log = _run(["git", "log", upstream, f"--since={days} days ago", "--name-only", "--format="], cwd=repo)
+    log = _run(["git", "log", upstream, "--first-parent", "--diff-merges=first-parent",
+                f"--since={days} days ago", "--name-only", "--format="], cwd=repo)
     if log.returncode != 0:
         raise InfraError(f"cannot read {upstream}'s recent history: {_tail(log, 3)}")
     return frozenset(line for line in log.stdout.splitlines() if line)
