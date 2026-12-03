@@ -95,13 +95,17 @@ with tempfile.TemporaryDirectory() as tmp:
     for kept in ("projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx"):
         Path(tmp, kept).parent.mkdir(parents=True, exist_ok=True)
         Path(tmp, kept).write_text("x")
+    routes = evidence.EvidenceConfig(dir="d", seed="s", server="x", act_as={"env": "U"},
+                                     render_when_deleted=("src/app/*/page.tsx", "src/pages/*.tsx"))
     assert evidence.ui_files(Path(tmp), "projects/webapp", [
         "projects/webapp/src/A.tsx", "projects/webapp/src/a.ts", "other/B.tsx",
         "projects/webapp/src/Deleted.tsx", "projects/webapp/src/app/tutor/page.tsx",
-        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css"]) == [
+        "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css"], routes) == [
         "projects/webapp/src/A.tsx", "projects/webapp/src/app/tutor/page.tsx",
         "projects/webapp/src/pages/old.tsx", "projects/webapp/src/gone.css"], \
         "a deleted component has nothing to render, but a deleted route or stylesheet changes what pages show"
+    assert evidence.ui_files(Path(tmp), "projects/webapp", ["projects/webapp/src/app/tutor/page.tsx"], CONFIG) == [], \
+        "which deleted files are routes is the profile's to say"
 
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp)

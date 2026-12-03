@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import fnmatch
 import json
 import os
 import re
@@ -50,9 +51,9 @@ STOP_GRACE_S = 15
 USERS_ENV = "QUALITY_EVIDENCE_USERS"
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
-UI_SUFFIXES = (".tsx", ".jsx", ".css", ".scss")
+COMPONENTS = (".tsx", ".jsx")
 STYLESHEETS = (".css", ".scss")
-ROUTE_ENTRY = re.compile(r"(^|/)(app/(.+/)?(page|layout|template)\.(tsx|jsx)|pages/.+\.(tsx|jsx))$")
+UI_SUFFIXES = COMPONENTS + STYLESHEETS
 VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I), "<uuid>"),
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
@@ -93,6 +94,7 @@ class EvidenceConfig:
     reset: tuple[str, ...] = ()
     hide: str = ""
     ignore_requests: tuple[str, ...] = ()
+    render_when_deleted: tuple[str, ...] = ()
     agent_notes: str = ""
 
     @classmethod
@@ -108,7 +110,9 @@ class EvidenceConfig:
                    act_as=dict(data["act_as"]), env=dict(data.get("env", {})),
                    env_template=data.get("env_template", ""), reset=tuple(data.get("reset", ())),
                    hide=", ".join(data.get("hide_selectors", ())),
-                   ignore_requests=tuple(data.get("ignore_requests", ())), agent_notes=data.get("agent_notes", ""))
+                   ignore_requests=tuple(data.get("ignore_requests", ())),
+                   render_when_deleted=tuple(data.get("render_when_deleted", ())),
+                   agent_notes=data.get("agent_notes", ""))
 
     def expand(self, command: str, port: int | None = None) -> str:
         """A profile command or value with its {dir} and, when given, {port} filled in."""
@@ -168,12 +172,16 @@ class Outcome:
         return line + ("" if self.problems else "; no new console errors or failed requests")
 
 
-def ui_files(repo: Path, project: str, changed: list[str]) -> list[str]:
-    """The UI files whose change a render can show. A deleted component has nothing left to
-    render, but a deleted route or stylesheet changes what the pages that had it look like."""
+def ui_files(repo: Path, project: str, changed: list[str], config: EvidenceConfig) -> list[str]:
+    """The UI files whose change a render can show. A deleted component has nothing left to render;
+    a deleted stylesheet, or a file the profile names in render_when_deleted (a route, say), changes
+    what the pages that had it look like."""
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
-    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)
-            and ((repo / p).exists() or p.endswith(STYLESHEETS) or ROUTE_ENTRY.search(p))]
+
+    def shown(path: str) -> bool:
+        return ((repo / path).exists() or path.endswith(STYLESHEETS)
+                or any(fnmatch.fnmatch(path[len(prefix):], g) for g in config.render_when_deleted))
+    return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES) and shown(p)]
 
 
 def seed_command(config: EvidenceConfig, users_file: Path) -> list[str]:
