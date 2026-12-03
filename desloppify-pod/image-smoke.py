@@ -39,6 +39,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 integration_branch="t"))
             assert "Before/after evidence" in prompt or lang != "ts", "the app's prompt carries the evidence section"
             rendered.append(f"{lang}/{category}")
-    assert run.build_prompt(argparse.Namespace(source="desloppify", repo="o/r", dir="/w", branch="b",
-                                               state_dir="/s", integration_branch="t"))
+    told = run.build_prompt(argparse.Namespace(source="desloppify", repo="o/r", dir="/w",
+                                               branch="desloppify/webapp-1", state_dir="/s",
+                                               integration_branch="t"))
+    assert "gh stack add desloppify/webapp-1-" in told, \
+        "the agent's cluster branches extend the run branch, or the runner cannot find their PRs"
 print(f"rendered the quality prompt for {', '.join(rendered)}, and the desloppify prompt")
