@@ -103,7 +103,7 @@ REPORT_SCHEMA = {
                     "additionalProperties": False,
                     "properties": {
                         "statement": {"type": "string"},
-                        "kind": {"type": "string", "enum": ["unchanged", "improved", "other"]},
+                        "kind": {"type": "string", "enum": list(proofs.KINDS)},
                         "program": {"type": "string", "description": "a Python 3 program; exit 0 means proven"},
                     },
                 },
@@ -411,31 +411,13 @@ if they turn out already fixed.
 ## Prove your work
 
 The PR says only what you prove. List each thing you claim about your change in
-`claims`: a statement, a kind, and a Python 3 program that proves it. The
-runner writes each program to a file and runs it with `python3` from the
-repository root, in its gate. If any claim is not proven, or you prove nothing,
-there is no PR.
+`claims`: a statement, a kind, and a Python 3 program that proves it. A checkout
+of the base is ready for you at `${proofs.BASE_ENV}`.
 
-A claim is proven only when:
-1. its program asserts: exit 0 means the claim holds, any other exit that it
-   does not. A program that only prints something proves nothing;
-2. the runner's own run of it exits 0, within {proofs.PROOF_TIMEOUT_S} seconds,
-   with no credentials, and leaves the tree exactly as it found it (write
-   scratch files under /tmp). The program may run anything through
-   `subprocess`: the build, a test, `go run`, `node`, `diff`;
-3. it is the right kind:
-   - `unchanged`: this behaves, outputs or exposes the same as before. Compare
-     the base with your change: a checkout of the base is at the path in the
-     `{proofs.BASE_ENV}` environment variable (set for you now, and by the
-     runner in its gate);
-   - `improved`: a measure got better. Measure it on both `{proofs.BASE_ENV}`
-     and your change, and assert yours is better;
-   - `other`: anything else, held to rules 1 and 2.
+{proofs.rules()}
 
-Do not claim what the runner already checks: that the findings are gone,
-that the diff stays in scope, that the checks and tests pass. Write each
-program to a file under /tmp and run it with `python3` yourself before you
-finish; claim nothing you have not seen pass.
+Write each program to a file under /tmp and run it with `python3` yourself
+before you finish; claim nothing you have not seen pass.
 """
 
 

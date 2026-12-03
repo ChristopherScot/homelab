@@ -23,6 +23,7 @@ FAILED = "failed"
 
 MAX_FAILED_ATTEMPTS = 2
 MAX_INTERRUPTS = 3
+MAX_UNPROVEN = 4
 UNPUBLISHED_CLAIM_DAYS = 3
 REJECTED_LABEL = "quality-rejected"
 
@@ -62,6 +63,7 @@ class Ledger:
             or (entry["status"] == FAILED
                 and entry.get("attempts", 0) >= MAX_FAILED_ATTEMPTS)
             or entry.get("interrupts", 0) >= MAX_INTERRUPTS
+            or entry.get("unproven", 0) >= MAX_UNPROVEN
         }
 
     def mark_tried(self, ids: list[str], night: str) -> None:
@@ -102,6 +104,17 @@ class Ledger:
             entry["last_interrupt"] = reason
         self.history.append({"date": date, "category": category, "branch": branch,
                              "outcome": "interrupted", "reason": reason})
+
+    def unproven(self, ids: list[str], *, branch: str, category: str, date: str,
+                 reason: str) -> None:
+        """The change passed its checks but the agent did not prove its claims: costs no attempt,
+        but is counted, so a finding the agent keeps failing to prove is eventually left alone."""
+        for fid in ids:
+            entry = self.findings.setdefault(fid, {"status": "open"})
+            entry["unproven"] = entry.get("unproven", 0) + 1
+            entry["last_unproven"] = reason
+        self.history.append({"date": date, "category": category, "branch": branch,
+                             "outcome": "unproven", "reason": reason, "findings": len(ids)})
 
     def reconcile(self, prs_by_branch: dict[str, PullRequest], today: str) -> list[str]:
         """Fold GitHub's view of each claimed branch back in. Returns ids rejected now."""

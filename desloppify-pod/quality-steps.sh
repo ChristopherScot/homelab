@@ -185,9 +185,11 @@ quality_publish() {
     --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report"
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    reason=$(jq -r '.infra_error // .problems[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
+    reason=$(jq -r '.infra_error // .problems[0] // .unproven[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
     if [ "$rc" -eq 2 ]; then
       quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive
+    elif [ "$rc" -eq 4 ]; then
+      quality_record unproven "${reason:-the agent did not prove its change}"
     else
       quality_record failed "${reason:-gate failed}"
     fi

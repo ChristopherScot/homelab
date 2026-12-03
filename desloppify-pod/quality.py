@@ -624,6 +624,9 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+UNPROVEN_EXIT = 4
+
+
 def cmd_base_tree(args) -> int:
     """A checkout of the base beside the clone, for the agent to compare its change with."""
     print(_base_worktree(Path(args.repo_dir), args.base, "agent"))
@@ -663,6 +666,7 @@ def cmd_gate(args) -> int:
     infra = None
     evidence_summary = None
     proof_results: list[dict] = []
+    unproven: list[str] = []
     if not problems:
         checks.append(f"diff confined to `{args.project or '.'}`, no suppression comments, "
                       "comment share within limit; uncommitted leftovers discarded")
@@ -677,7 +681,15 @@ def cmd_gate(args) -> int:
                 checks += ran
                 if inconclusive:
                     infra = inconclusive
-                elif not problems and config:
+                if not problems and infra is None:
+                    proven = _prove(repo, args.base, Path(args.report))
+                    proof_results = [p.to_dict() for p in proven if p.proven]
+                    infra = proofs.inconclusive(proven)
+                    unproven = proofs.unproven(proven) if infra is None else []
+                    if not unproven and infra is None:
+                        checks.append(f"each of the agent's {len(proven)} claim(s) is backed by a program "
+                                      "the runner ran against the change")
+                if not problems and infra is None and not unproven and config:
                     started = time.monotonic()
                     status = "error"
                     try:
@@ -695,21 +707,14 @@ def cmd_gate(args) -> int:
                         problems += outcome.problems
                         checks.append(outcome.check())
                         evidence_summary = outcome.summary
-                if not problems and infra is None:
-                    proven = _prove(repo, args.base, Path(args.report))
-                    proof_results = [p.to_dict() for p in proven]
-                    problems += proofs.problems(proven)
-                    if not problems:
-                        checks.append(f"the agent's {len(proven)} claim(s) about the change are each "
-                                      "proven by a program the runner re-ran")
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
     def count(fs: list[Finding] | None) -> int | None:
         return None if fs is None else sum(1 for f in fs if f.category == task.category)
 
-    passed = not problems and infra is None
-    result = {"passed": passed, "problems": problems, "infra_error": infra,
+    passed = not problems and infra is None and not unproven
+    result = {"passed": passed, "problems": problems, "infra_error": infra, "unproven": unproven,
               "checks": checks, "category": task.category,
               "category_before": count(before), "category_after": count(after),
               "evidence": evidence_summary, "proofs": proof_results}
@@ -720,7 +725,11 @@ def cmd_gate(args) -> int:
         print(f"quality_gate_problem detail={json.dumps(p)}")
     if infra:
         print(f"quality_gate_infra detail={json.dumps(infra)}")
-    return 0 if passed else (2 if infra else 1)
+    for u in unproven:
+        print(f"quality_gate_unproven detail={json.dumps(u)}")
+    if passed:
+        return 0
+    return 1 if problems else (2 if infra else UNPROVEN_EXIT)
 
 
 def cmd_record(args) -> int:
@@ -734,6 +743,9 @@ def cmd_record(args) -> int:
     elif args.outcome == "failed":
         ledger.fail(task.ids, branch=args.branch, category=task.category,
                     date=today, reason=reason)
+    elif args.outcome == "unproven":
+        ledger.unproven(task.ids, branch=args.branch, category=task.category,
+                        date=today, reason=reason)
     else:
         ledger.interrupt(task.ids if args.inconclusive else [], branch=args.branch,
                          category=task.category, date=today, reason=reason)
@@ -763,9 +775,7 @@ Automated quality run (`{task.category}`), stacked on the `{trunk}` trunk.
 
 ### What the agent proved
 
-Each claim below holds because the runner ran its command against this change and it exited 0.
-
-{proofs.render(gate_result.get("proofs", [])) or "Nothing."}
+{proofs.render(gate_result.get("proofs", []))}
 
 ### Findings addressed
 
@@ -896,7 +906,7 @@ def main() -> int:
     rec.add_argument("--ledger", required=True)
     rec.add_argument("--task", required=True)
     rec.add_argument("--branch", required=True)
-    rec.add_argument("--outcome", choices=("claimed", "failed", "interrupted"), required=True)
+    rec.add_argument("--outcome", choices=("claimed", "failed", "interrupted", "unproven"), required=True)
     rec.add_argument("--reason")
     rec.add_argument("--inconclusive", action="store_true",
                      help="the gate judged the change and could not decide; counts toward parking")

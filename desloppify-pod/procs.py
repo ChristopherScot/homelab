@@ -7,6 +7,13 @@ import os
 import signal
 import subprocess
 
+RUNNER_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+
+
+def scrubbed_env() -> dict[str, str]:
+    """The runner's environment without its credentials: nothing it runs on the agent's behalf needs them."""
+    return {k: v for k, v in os.environ.items() if k not in RUNNER_SECRETS}
+
 
 def run_group(cmd: list[str], timeout: float, **kwargs) -> subprocess.CompletedProcess:
     """Run a command in its own process group; if it times out or is interrupted, kill the whole group, so nothing it started outlives it."""

@@ -37,7 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, ContextManager
 
-from procs import run_group
+from procs import RUNNER_SECRETS, run_group, scrubbed_env
+from untrusted import as_code, as_code_block, as_text
 
 HERE = Path(__file__).parent
 NODE_MODULES = os.environ.get("EVIDENCE_NODE_PATH", "/usr/local/lib/node_modules")
@@ -47,13 +48,11 @@ SERVER_READY_TIMEOUT_S = 300
 CAPTURE_TIMEOUT_S = 900
 STOP_GRACE_S = 15
 USERS_ENV = "QUALITY_EVIDENCE_USERS"
-RUNNER_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
 UI_SUFFIXES = (".tsx", ".jsx", ".css", ".scss")
 WITHOUT_EVIDENCE = {"not_visible": "the agent states nothing a user sees changes",
                     "no_evidence": "nothing was rendered"}
-MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+\-.!<>|~])")
 VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I), "<uuid>"),
            (re.compile(r"(localhost|127\.0\.0\.1):\d+"), r"\1:<port>"),
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
@@ -175,37 +174,9 @@ class Outcome:
         return line + ("" if self.problems else "; no new console errors or failed requests")
 
 
-def as_text(text: str) -> str:
-    """Text someone else wrote, safe to put in a PR: no markup, no links or images, no mentions."""
-    return MARKDOWN.sub(r"\\\1", text).replace("@", "@\u200d")
-
-
-def _longest_backtick_run(text: str) -> int:
-    return max((len(run) for run in re.findall(r"`+", text)), default=0)
-
-
-def as_code(text: str) -> str:
-    """Text someone else wrote, on one line as inline code: nothing in it renders, nor mentions anyone."""
-    text = " ".join(text.split())
-    ticks = "`" * (_longest_backtick_run(text) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{ticks}{pad}{text}{pad}{ticks}"
-
-
-def as_code_block(text: str, language: str) -> list[str]:
-    """A file someone else wrote, as a code block its own backticks cannot close."""
-    fence = "`" * max(3, _longest_backtick_run(text) + 1)
-    return [f"{fence}{language}", text.rstrip(), fence]
-
-
 def ui_files(project: str, changed: list[str]) -> list[str]:
     prefix = "" if project in ("", ".") else project.rstrip("/") + "/"
     return [p for p in changed if p.startswith(prefix) and p.endswith(UI_SUFFIXES)]
-
-
-def scrubbed_env() -> dict[str, str]:
-    """The runner's environment without its credentials: the seed and the app under test never need them."""
-    return {k: v for k, v in os.environ.items() if k not in RUNNER_SECRETS}
 
 
 def seed_command(config: EvidenceConfig, users_file: Path) -> list[str]:

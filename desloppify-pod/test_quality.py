@@ -174,6 +174,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert again.findings == ledger.findings and again.history == ledger.history
     assert Ledger.load(Path(tmp) / "missing.json").findings == {}
 
+import ledger as ledger_module  # noqa: E402
+
+unproved = Ledger()
+for night in range(2):
+    unproved.unproven(["u1"], branch="b", category=DEAD_EXPORTS, date="2026-12-03", reason="no claim")
+assert "u1" not in unproved.excluded() and unproved.findings["u1"].get("attempts") is None, \
+    "a change the agent did not prove is not a refused change: it costs no attempt"
+for night in range(ledger_module.MAX_UNPROVEN - 2):
+    unproved.unproven(["u1"], branch="b", category=DEAD_EXPORTS, date="2026-12-04", reason="no claim")
+assert "u1" in unproved.excluded(), "a finding the agent keeps failing to prove is left alone eventually"
+
 # --- planner --------------------------------------------------------------
 
 pool = [
