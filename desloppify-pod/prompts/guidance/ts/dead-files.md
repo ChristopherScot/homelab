@@ -1,0 +1,1 @@
+Each finding is a file nothing reachable imports. Confirm with `fallow dead-code --trace <file>` from `{{project}}`, then delete it. Anything it was the only importer of may become dead too; leave that for a later night.

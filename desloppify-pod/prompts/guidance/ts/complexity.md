@@ -1,0 +1,1 @@
+Reduce the complexity of the one function listed: extract well-named helpers, flatten nesting with early returns, replace branching on a type with a lookup. Behaviour must not change. The extracted helpers must not themselves be complex.

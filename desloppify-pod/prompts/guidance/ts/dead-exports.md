@@ -1,0 +1,1 @@
+Each finding is an export nothing imports. Remove the `export` keyword when the symbol is used inside its own file, and delete the declaration when it is not used at all. A dead re-export in a barrel is deleted from the barrel. Confirm one you doubt with `fallow dead-code --trace <file>:<export>` from `{{project}}`.

@@ -105,6 +105,10 @@ jobs:
         run: desloppify-pod/test-token-refresh.sh
 
 
+      - name: A prompt with a missing or unused placeholder fails instead of dropping text
+        working-directory: desloppify-pod
+        run: python3 test_prompts.py
+
       - name: A change's claims count only when the runner's own run of their proofs passes
         working-directory: desloppify-pod
         run: python3 test_proofs.py
