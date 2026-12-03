@@ -188,7 +188,7 @@ def _ts_verification(profile: repo_profile.Profile) -> str:
     where = profile.project_dir or "the repo root"
     checks = [(c, "") for c in profile.checks] or [("(no checks configured)", "")]
     tests = [(c, f"from {where}, once") for c in profile.setup] + \
-        [(f"yarn vitest {' '.join(gate.VITEST_RELATED)} <changed files>", f"from {where}")]
+        [(f"yarn vitest {gate.command(gate.VITEST_RELATED)} <changed files>", f"from {where}")]
     return _sections(
         prompts.render("commit-first", checks_note=prompts.render("notes-ts"),
                        checks=prompts.commands(checks), tests=prompts.commands(tests)),
@@ -210,9 +210,9 @@ def _go_verification(profile: repo_profile.Profile) -> str:
     where = f"`{profile.project_dir}`" if profile.project_dir else "the repo root"
     checks = [(c, "from the repo root") for c in profile.checks] + [
         ("gofmt -d <changed files>", "must change nothing you wrote"),
-        (" && ".join(" ".join(check) for check in gate.GO_CHECKS), ""),
+        (" && ".join(gate.command(check) for check in gate.GO_CHECKS), ""),
         (f"golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...", "")]
-    tests = [(c, "once, before the tests") for c in profile.setup] + [(f"{' '.join(gate.GO_TEST)} ./...", "")]
+    tests = [(c, "once, before the tests") for c in profile.setup] + [(f"{gate.command(gate.GO_TEST)} ./...", "")]
     return _sections(
         prompts.render("commit-first", checks_note=prompts.render("notes-go", where=where),
                        checks=prompts.commands(checks), tests=prompts.commands(tests)),
