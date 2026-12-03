@@ -710,8 +710,7 @@ def cmd_gate(args) -> int:
                     if outcome.status == "inconclusive":
                         infra = f"before/after evidence inconclusive: {outcome.reason}"
                     elif outcome.status == "no_evidence":
-                        unproven.append(f"the change touches UI files and was not rendered before and "
-                                        f"after: {outcome.reason}")
+                        unproven.append(f"the change touches UI files: {outcome.check()}")
                     elif outcome.status != "not_applicable":
                         problems += outcome.problems
                         checks.append(outcome.check())
@@ -722,8 +721,8 @@ def cmd_gate(args) -> int:
     def count(fs: list[Finding] | None) -> int | None:
         return None if fs is None else sum(1 for f in fs if f.category == task.category)
 
-    passed = not problems and infra is None and not unproven
     outcome, reason = gate_verdict(problems, infra, unproven)
+    passed = outcome == "passed"
     result = {"passed": passed, "outcome": outcome, "reason": reason,
               "problems": problems, "infra_error": infra,
               "unproven": unproven,
