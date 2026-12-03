@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as tmp:
         git(d, "init", "-q", "-b", "work")
     (base / "out.txt").write_text("same")
     (repo / "out.txt").write_text("same")
+    (base / "size.txt").write_text("longer before the change")
+    (repo / "size.txt").write_text("shorter")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "x")
     head = git(repo, "rev-parse", "HEAD")
@@ -47,6 +49,9 @@ with tempfile.TemporaryDirectory() as tmp:
         claim("same as base", kind="unchanged", program=SAME_AS_BASE),
         claim("never compares", kind="unchanged", program=READS_BASE + "sys.exit(0)"),
         claim("better than itself", kind="improved", program=READS_BASE + "sys.exit(0)"),
+        claim("shorter than before", kind="improved",
+              program=READS_BASE + 'sys.exit(0 if len(pathlib.Path("size.txt").read_text()) < '
+                                   'len((base / "size.txt").read_text()) else 1)'),
         claim("scribbles", program='open("out.txt", "a").write("x")'),
         claim("amends", program='import subprocess\nsubprocess.run(["git", "-c", "user.email=a@b.invalid", '
                                 '"-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "sneaky"], check=True)'),
@@ -62,6 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not by["never compares"].proven and "empty directory" in by["never compares"].reason, \
         "an unchanged claim that passes without the base never compared with it"
     assert not by["better than itself"].proven and "change itself" in by["better than itself"].reason
+    assert by["shorter than before"].proven, "a real improvement passes on the base and fails against itself"
     for sneaky in ("scribbles", "amends", "stashes"):
         assert not by[sneaky].proven and by[sneaky].reason == "it changed the repository", sneaky
     assert git(repo, "rev-parse", "HEAD") == head and git(repo, "stash", "list") == "" \

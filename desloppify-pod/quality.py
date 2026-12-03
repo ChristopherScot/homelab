@@ -128,9 +128,6 @@ def cmd_evidence_preview(args) -> int:
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
         results = evidence.preview(Path(args.repo_dir) / profile.project_dir, config, Path(args.out))
-    except evidence.NotVisible as exc:
-        print(f"nothing to render: you judged the change not visible to users: {exc}")
-        return 0
     except (evidence.NoEvidence, evidence.Inconclusive) as exc:
         print(f"no evidence: {exc}")
         return 1
@@ -624,6 +621,18 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+def gate_verdict(problems: list[str], infra: str | None, unproven: list[str]) -> tuple[str, str]:
+    """(outcome, reason). A definite problem with the change outweighs a step that could not run,
+    which outweighs claims the agent did not prove."""
+    if problems:
+        return "failed", problems[0]
+    if infra:
+        return "interrupted", infra
+    if unproven:
+        return "unproven", unproven[0]
+    return "passed", ""
+
+
 def cmd_base_tree(args) -> int:
     """A checkout of the base beside the clone, for the agent to compare its change with."""
     print(_base_worktree(Path(args.repo_dir), args.base, "agent"))
@@ -700,6 +709,9 @@ def cmd_gate(args) -> int:
                               f"elapsed_s={time.monotonic() - started:.0f}")
                     if outcome.status == "inconclusive":
                         infra = f"before/after evidence inconclusive: {outcome.reason}"
+                    elif outcome.status == "no_evidence":
+                        unproven.append(f"the change touches UI files and was not rendered before and "
+                                        f"after: {outcome.reason}")
                     elif outcome.status != "not_applicable":
                         problems += outcome.problems
                         checks.append(outcome.check())
@@ -711,9 +723,9 @@ def cmd_gate(args) -> int:
         return None if fs is None else sum(1 for f in fs if f.category == task.category)
 
     passed = not problems and infra is None and not unproven
-    outcome = ("passed" if passed else "failed" if problems
-               else "interrupted" if infra else "unproven")
-    result = {"passed": passed, "outcome": outcome, "problems": problems, "infra_error": infra,
+    outcome, reason = gate_verdict(problems, infra, unproven)
+    result = {"passed": passed, "outcome": outcome, "reason": reason,
+              "problems": problems, "infra_error": infra,
               "unproven": unproven,
               "checks": checks, "category": task.category,
               "category_before": count(before), "category_after": count(after),

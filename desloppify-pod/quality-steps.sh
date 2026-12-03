@@ -186,7 +186,7 @@ quality_publish() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
     verdict=$(jq -r '.outcome // "failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
-    reason=$(jq -r '.infra_error // .problems[0] // .unproven[0] // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
+    reason=$(jq -r '.reason // "gate failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
     case "${verdict:-failed}" in
       interrupted) quality_record interrupted "${reason:-gate could not run}" "$QUALITY_TASK" --inconclusive ;;
       unproven) quality_record unproven "${reason:-the agent did not prove its change}" ;;

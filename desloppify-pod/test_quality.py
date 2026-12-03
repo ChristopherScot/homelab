@@ -185,6 +185,12 @@ for night in range(ledger_module.MAX_UNPROVEN - 2):
     unproved.unproven(["u1"], branch="b", category=DEAD_EXPORTS, date="2026-12-04", reason="no claim")
 assert "u1" in unproved.excluded(), "a finding the agent keeps failing to prove is left alone eventually"
 
+assert quality.gate_verdict(["lint fails"], "proof timed out", ["no claim"]) == ("failed", "lint fails"), \
+    "a definite problem with the change is not hidden by a step that could not run"
+assert quality.gate_verdict([], "proof timed out", ["no claim"]) == ("interrupted", "proof timed out")
+assert quality.gate_verdict([], None, ["no claim"]) == ("unproven", "no claim")
+assert quality.gate_verdict([], None, []) == ("passed", "")
+
 # --- planner --------------------------------------------------------------
 
 pool = [

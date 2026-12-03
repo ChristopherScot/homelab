@@ -292,11 +292,10 @@ If your change touches anything a user sees, show it. In `{where}/` write:
   `[{{"name": "tutor-dashboard", "path": "/tutor", "user": "tutor"}}]`
   ({defaults} unless you list `viewports`).
 
-If your change touches UI files ({ui}) but nothing a user sees, such as
-removing unused exports or types, write only `scenarios.json` as
-`{{"not_visible": "<why nothing a user sees changes>"}}`. Your reason goes in the
-PR for a reviewer to check, so make it specific. A UI change with neither
-scenarios nor a reason is marked unverified in the PR.
+Every change that touches UI files ({ui}) is rendered, even one you expect
+nothing a user sees to change, such as removing unused exports or types:
+render the pages that use those files, and a diff showing no change is the
+proof. A UI change without scenarios that render gets no PR.
 
 Run `quality-evidence-preview` to seed and render them on your change, then
 look at the screenshots it lists. Refine the seed until each page shows the

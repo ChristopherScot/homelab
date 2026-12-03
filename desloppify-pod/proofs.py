@@ -52,6 +52,7 @@ class Proof:
 def rules() -> str:
     """What counts as proven, as the agent is told it and the gate below enforces it."""
     return f"""\
+If any claim is not proven, or there is none, there is no PR.
 A claim is proven only when all of these hold:
 1. it comes with one Python 3 program, which the runner writes to a file and
    runs with `python3` from the repository root;
@@ -78,7 +79,7 @@ anything through `subprocess`: the project's test runner, the build, `go run`,
 the module cache), so a comparison says nothing about a dependency change.
 
 Do not claim what the runner already checks: that the findings are gone,
-that the diff stays in scope, that the checks and tests pass. If any claim is not proven, or there is none, there is no PR."""
+that the diff stays in scope, that the checks and tests pass."""
 
 
 def load(report: dict | None) -> list[Claim]:
