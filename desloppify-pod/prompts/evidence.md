@@ -27,4 +27,3 @@ That directory is never committed: it is ignored, the runner moves it out
 before its checks, and a commit that includes it is refused. Your own type
 and lint checks do see it, so keep the seed type-correct rather than changing
 app code to satisfy it.
-{{agent_notes}}

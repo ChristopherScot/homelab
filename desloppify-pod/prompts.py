@@ -28,6 +28,13 @@ def render(prompt: str, shared: dict[str, object] | None = None, /, **values: ob
     return PLACEHOLDER.sub(lambda m: str(offered[m.group(1)]), text)
 
 
+def commands(lines: list[tuple[str, str]]) -> str:
+    """A block of shell commands as the prompts show them: indented, each with its comment aligned."""
+    width = max((len(command) for command, _ in lines), default=0)
+    return "\n".join(f"    {command:<{width}}  # {comment}" if comment else f"    {command}"
+                     for command, comment in lines)
+
+
 def exists(name: str) -> bool:
     return (DIR / f"{name}.md").is_file()
 

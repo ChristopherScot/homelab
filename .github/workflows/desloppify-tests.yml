@@ -105,6 +105,9 @@ jobs:
         run: desloppify-pod/test-token-refresh.sh
 
 
+      - name: Everything the image copies rebuilds the image when it changes
+        run: python3 desloppify-pod/test-image-paths.py
+
       - name: A prompt with a missing or unused placeholder fails instead of dropping text
         working-directory: desloppify-pod
         run: python3 test_prompts.py

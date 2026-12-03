@@ -21,18 +21,23 @@ subprocess.run([sys.executable, str(LIB / "quality.py"), "--help"], check=True, 
 print("the quality CLI starts")
 
 run = importlib.import_module("run")
+quality = importlib.import_module("quality")
 rendered = []
 with tempfile.TemporaryDirectory() as tmp:
     task, profile = pathlib.Path(tmp, "task.json"), pathlib.Path(tmp, "profile.json")
-    for lang, categories in (("ts", ["dead-exports", "dead-files", "import-cycles", "duplication", "complexity"]),
-                             ("go", ["dead-code", "static-analysis", "error-handling", "modernize", "complexity"])):
-        profile.write_text(json.dumps({"project": "app", "lang": lang, "checks": ["check"], "setup": ["setup"]}))
+    evidence_section = {"dir": "e", "seed": "s {dir}", "server": "x {port}", "act_as": {"env": "U"},
+                        "agent_notes": "notes"}
+    for lang, categories in quality.ENABLED_BY_LANG.items():
+        profile.write_text(json.dumps({"project": "app", "lang": lang, "checks": ["check"], "setup": ["setup"],
+                                       "agent_notes": "notes",
+                                       **({"evidence": evidence_section} if lang == "ts" else {})}))
         os.environ["DESLOP_PROFILE"] = str(profile)
         for category in categories:
             task.write_text(json.dumps({"category": category, "findings": [{"path": "app/a", "message": "m"}]}))
-            assert run.build_prompt(argparse.Namespace(
+            prompt = run.build_prompt(argparse.Namespace(
                 source="quality", repo="o/r", dir="/w", branch="b", task=str(task), state_dir="/s",
                 integration_branch="t"))
+            assert "Before/after evidence" in prompt or lang != "ts", "the app's prompt carries the evidence section"
             rendered.append(f"{lang}/{category}")
     assert run.build_prompt(argparse.Namespace(source="desloppify", repo="o/r", dir="/w", branch="b",
                                                state_dir="/s", integration_branch="t"))

@@ -180,46 +180,50 @@ def build_prompt(args: argparse.Namespace) -> str:
     return build_desloppify_prompt(args)
 
 
+def _sections(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
+
+
 def _ts_verification(profile: repo_profile.Profile) -> str:
     where = profile.project_dir or "the repo root"
-    setup = "".join(f"    {c:<44} # from {where}, once\n" for c in profile.setup)
-    checks = "\n".join(f"    {c}" for c in profile.checks) or "    (no checks configured)"
-    return prompts.render(
-        "commit-first", before_commit=prompts.render("checks-ts", checks=checks),
-        tests=prompts.render("tests-ts", setup=setup, where=where),
-        notes=profile.agent_notes + _evidence_section(profile))
+    checks = [(c, "") for c in profile.checks] or [("(no checks configured)", "")]
+    tests = [(c, f"from {where}, once") for c in profile.setup] + \
+        [("yarn vitest related --run <changed files>", f"from {where}")]
+    return _sections(
+        prompts.render("commit-first", checks_note=prompts.render("notes-ts"),
+                       checks=prompts.commands(checks), tests=prompts.commands(tests)),
+        profile.agent_notes, *_evidence_sections(profile))
 
 
-def _evidence_section(profile: repo_profile.Profile) -> str:
+def _evidence_sections(profile: repo_profile.Profile) -> list[str]:
     config = evidence.EvidenceConfig.from_profile(profile.evidence)
     if not config:
-        return ""
-    return "\n\n" + prompts.render(
+        return []
+    return [prompts.render(
         "evidence", where=config.path(profile.project_dir), seed=config.seed_line(),
         users_env=evidence.USERS_ENV,
         defaults=" and ".join(f"{v['name']} {v['width']}x{v['height']}" for v in evidence.DEFAULT_VIEWPORTS),
-        ui=", ".join(f"`{suffix}`" for suffix in evidence.UI_SUFFIXES),
-        agent_notes="\n" + config.agent_notes if config.agent_notes else "")
+        ui=", ".join(f"`{suffix}`" for suffix in evidence.UI_SUFFIXES)), config.agent_notes]
 
 
 def _go_verification(profile: repo_profile.Profile) -> str:
     where = f"`{profile.project_dir}`" if profile.project_dir else "the repo root"
-    checks = "".join(f"    {c:<44} # from the repo root\n" for c in profile.checks)
-    setup = "".join(f"    {c:<44} # once, before the tests\n" for c in profile.setup)
-    notes = prompts.render("notes-go", where=where)
-    if profile.agent_notes:
-        notes += "\n\n" + profile.agent_notes
-    return prompts.render(
-        "commit-first", before_commit=prompts.render("checks-go", checks=checks, golangci_config=gate.GOLANGCI_CONFIG),
-        tests=prompts.render("tests-go", setup=setup), notes=notes)
+    checks = [(c, "from the repo root") for c in profile.checks] + [
+        ("gofmt -d <changed files>", "must change nothing you wrote"),
+        ("go build ./... && go vet ./...", ""),
+        (f"golangci-lint run -c {gate.GOLANGCI_CONFIG} ./...", "")]
+    tests = [(c, "once, before the tests") for c in profile.setup] + [("go test -vet=off -race ./...", "")]
+    return _sections(
+        prompts.render("commit-first", checks_note=prompts.render("notes-go", where=where),
+                       checks=prompts.commands(checks), tests=prompts.commands(tests)),
+        prompts.render("detector-go"), profile.agent_notes)
 
 
 VERIFICATION = {"ts": _ts_verification, "go": _go_verification}
 
 
 def _guidance(lang: str, category: str, project: str) -> str:
-    name = f"guidance/{lang}/{category}"
-    return prompts.render(name, {"project": project}) if prompts.exists(name) else ""
+    return prompts.render(f"guidance/{lang}/{category}", {"project": project})
 
 
 def build_quality_prompt(args: argparse.Namespace) -> str:
@@ -252,6 +256,14 @@ async def run(args: argparse.Namespace) -> int:
     if not os.environ.get("GH_TOKEN"):
         print("FATAL: GH_TOKEN is not set", file=sys.stderr)
         return 2
+
+    try:
+        prompt = build_prompt(args)
+    except (OSError, ValueError, KeyError) as exc:
+        print(json.dumps({"repo": args.repo, "branch": args.branch, "outcome": "BLOCKED",
+                          "stop_reason": "prompt_error", "error": f"{type(exc).__name__}: {exc}",
+                          "cost_usd": 0, "turns": 0, "elapsed_s": 0, "output": {}}, indent=2))
+        return 1
 
     audit = Audit(Path(args.audit) if args.audit else None)
 
@@ -289,7 +301,7 @@ async def run(args: argparse.Namespace) -> int:
 
     async def drive(client):
         nonlocal result, rate_limit
-        await client.query(build_prompt(args))
+        await client.query(prompt)
         async for message in client.receive_response():
             if isinstance(message, AssistantMessage) and args.verbose:
                 for block in message.content:
