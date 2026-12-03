@@ -93,7 +93,10 @@ quality_prepare() {
   quality detect --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" \
     --raw-dir "$QUALITY_NIGHT/before" --out "$QUALITY_NIGHT/findings.json" || return 1
 
+  git -C "$dir" fetch --quiet origin main \
+    || echo "WARNING: could not fetch main; code it gained since the night began is not yet held back as recent"
   quality plan --findings "$QUALITY_NIGHT/findings.json" --ledger "$QUALITY_LEDGER" --lang "$QUALITY_LANG" \
+    --repo-dir "$dir" --upstream origin/main \
     ${QUALITY_NIGHT_ID:+--skip-tried-in "$QUALITY_NIGHT_ID"} \
     --out "$QUALITY_NIGHT/task.json"
   case $? in
