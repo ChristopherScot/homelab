@@ -40,7 +40,8 @@ The dispatcher owns the Markdown templates and deterministic fresh/rework/resume
 selection, including the rework cap. Workers substitute only workspace and verdict
 paths; ticket/comment text is appended literally and never interpolated against
 environment variables. Tool permissions and Claude runtime selection stay local.
-The assigned timeout comes from the snapshot.
+Current workers accept the legacy timing fields in a snapshot. Authoring, testing,
+specialist review and final verification run until completion or cancellation.
 
 Each run archives `command.json`, exact `payload.json`, rendered `prompt.txt` and
 `provenance.json` under `$STATE_DIR/commands/<command-id>/` before execution. The
@@ -71,8 +72,7 @@ Application ahead of that retarget.
 
 The Go worker owns the typed protocol, prompt admission/archive, pod lock,
 checkout preparation, Claude account/model selection, result parsing and reports.
-Git, `gh` and Claude remain subprocesses. One Claude deadline spans probing and
-account fallback. Each tool inherits the held pod lock, preserving busy status
+Git, `gh` and Claude remain subprocesses. The model availability probe is bounded. Each tool inherits the held pod lock, preserving busy status
 if the worker is killed while that tool survives; normal completion and
 cancellation clean up the tool process group before releasing the lock.
 

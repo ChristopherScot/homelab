@@ -113,16 +113,18 @@ What one attempt looks like:
   a failed attempt stays failed and visible, and the dispatcher's own
   retry timers (15 minutes unclaimed, 4 hours stale) decide what happens
   next. A second pod on the same branch would overlap the first, so no
-  Kubernetes retry may create one. `activeDeadlineSeconds` sits above
-  every budget the worker gives itself and is a backstop against a
-  wedged worker, not a retry; the termination grace is the one job.yaml
-  derives from the worker's shutdown budgets. Finished Jobs keep their
-  log for a day.
+  Kubernetes retry may create one. When replacing an old command, the dispatcher
+  checks its named Job and waits for a terminal condition. A running Job continues until completion
+  or explicit cancellation. Pod termination gives the worker time to checkpoint.
+  Finished Jobs keep their log for a day. Inspect and delete a Job that cannot
+  start (for example, a permanent image pull failure) before retrying. To cancel
+  a single Job, run `kubectl delete job <name> -n claude-pods --cascade=foreground`.
+  This keeps the Job visible to reconciliation until its pod finishes checkpointing.
 - **Distinct labels, narrow cleanup.** `app=kaneo-worker` plus
   `kaneo/stage`, `kaneo/task` and `kaneo/command`. session-sleep selects
   `app=claude-session` and the pool StatefulSet `app=claude-task`, so
   nothing counts, sleeps or adopts a worker Job. Cleanup is
-  `kubectl delete jobs -n claude-pods -l app=kaneo-worker`, which
+  `kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker`, which
   matches nothing else in the namespace.
 
 The ServiceAccount is the session pods' `claude-session`
@@ -156,8 +158,7 @@ never issued, so the worker had to stop at its first authenticated call.
   log, and nothing on the board moved. The log showed the line twice,
   which is the known duplication below.
 - The task image's pull took 34 minutes on that node, which was pulling
-  the session image at the same time. A cold node is a cold node; the
-  Job's deadline leaves room for it.
+  the session image at the same time.
 
 Not verified, and why:
 

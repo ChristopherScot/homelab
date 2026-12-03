@@ -15,7 +15,7 @@
 # kustomization.yaml).
 # Built from the reviewed dispatcher source; shares its typed wire contract.
 FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=893c0268afb3ec2a010ca4026fbecafc70934bd2
+ARG KANEO_WORKER_REF=274dc3bfcbd293667ae45cebb72f2f792e885382
 WORKDIR /src
 RUN git init -q \
     && git fetch --depth=1 https://github.com/ChristopherScot/kaneo-dispatcher.git "${KANEO_WORKER_REF}" \

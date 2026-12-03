@@ -43,18 +43,12 @@ metadata:
     # Not app=claude-session (session-sleep's pod selection) and not
     # app=claude-task (the pool StatefulSet's selector): a worker Job
     # must never be counted, slept or adopted as either. Cleanup is
-    # scoped the same way: kubectl delete jobs -n claude-pods -l app=kaneo-worker
+    # scoped the same way: kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker
     app: kaneo-worker
 spec:
   backoffLimit: 0
   completions: 1
   parallelism: 1
-  # A backstop above every budget the worker gives itself: up to 4 hours
-  # of Claude, 2 minutes per tool, 20 minutes of post-merge CI watching,
-  # plus the shutdown budgets below. Reaching it means a wedged worker.
-  # Kubernetes then deletes the pod gracefully, which is the same SIGTERM
-  # path, not a retry.
-  activeDeadlineSeconds: 18000
   # A finished Job keeps its pod, and so its log, for a day. The result
   # itself lives on the card and the pull request, not here.
   ttlSecondsAfterFinished: 86400
@@ -233,8 +227,7 @@ spec:
         # optional, like the session pods: a pod that starts before an
         # ExternalSecret has synced should come up and fail the worker's
         # own credential check with a clear message, and so fail the Job,
-        # rather than sit in CreateContainerConfigError until
-        # activeDeadlineSeconds.
+        # instead of waiting in CreateContainerConfigError.
         - name: kaneo-api
           secret:
             secretName: kaneo-api
