@@ -92,7 +92,10 @@ with mock.patch.object(report.subprocess, "run",
 # Read run.py as text rather than importing it: run.py pulls in
 # claude_agent_sdk, which is not installed where these tests run.
 _run_src = (pathlib.Path(__file__).parent / "run.py").read_text()
-assert "gh stack add {args.branch}-" in _run_src, (
+import prompts  # noqa: E402
+_told = prompts.render("desloppify", project="projects/webapp", repo="o/r", dir="/w", branch=RUN_BRANCH,
+                       state_dir="/s", shell_contract="", integration_branch="quality-eval")
+assert f"gh stack add {RUN_BRANCH}-" in _told and "branch=args.branch" in _run_src, (
     "the prompt must derive cluster branch names from args.branch. A "
     "hardcoded prefix produces siblings of the run branch, and head: "
     "matches extensions only - so prs_for_run would find nothing and a "
