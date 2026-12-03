@@ -3,6 +3,10 @@
 Categories rotate least-recently-attempted first, so no single detector fills
 the month. Within a category the batch is one coherent change: a
 directory's dead exports, one cycle, one duplicated block, one function.
+
+Code that main added or changed in the last FRESH_DAYS is often groundwork
+for something not wired up yet, so it is not offered as dead code until it
+has sat unused for that long.
 """
 
 from __future__ import annotations
@@ -28,6 +32,9 @@ from ledger import Ledger
 
 PRIORITY = (ERROR_HANDLING, DEAD_EXPORTS, DEAD_CODE, IMPORT_CYCLES, DEAD_FILES, STATIC_ANALYSIS,
             MODERNIZE, DUPLICATION, COMPLEXITY, WORKFLOW_HARDENING)
+
+FRESH_DAYS = 14
+UNUSED_UNTIL_SETTLED = (DEAD_EXPORTS, DEAD_FILES, DEAD_CODE)
 
 BATCH_LIMIT = {
     DEAD_EXPORTS: 30,
@@ -96,9 +103,15 @@ def batch(category: str, findings: list[Finding]) -> list[Finding]:
     return _heaviest(findings)
 
 
-def plan(findings: list[Finding], ledger: Ledger,
-         enabled: tuple[str, ...], tried_in: str | None = None) -> Task | None:
+def settling(findings: list[Finding], fresh: frozenset[str]) -> list[Finding]:
+    """Unused-code findings in files main touched within FRESH_DAYS: possibly groundwork, so left alone."""
+    return [f for f in findings if f.category in UNUSED_UNTIL_SETTLED and f.path in fresh]
+
+
+def plan(findings: list[Finding], ledger: Ledger, enabled: tuple[str, ...],
+         tried_in: str | None = None, fresh: frozenset[str] = frozenset()) -> Task | None:
     skip = ledger.excluded() | (ledger.tried_in(tried_in) if tried_in else set())
+    skip |= {f.id for f in settling(findings, fresh)}
     candidates: dict[str, list[Finding]] = defaultdict(list)
     for f in findings:
         if f.category in enabled and f.id not in skip:

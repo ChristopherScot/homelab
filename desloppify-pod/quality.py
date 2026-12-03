@@ -50,6 +50,7 @@ from findings import (  # noqa: E402
 )
 import ledger as ledger_mod  # noqa: E402
 from ledger import Ledger, PullRequest  # noqa: E402
+import planner  # noqa: E402
 from planner import Task, plan  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -329,10 +330,24 @@ def cmd_refresh(args) -> int:
     return 0
 
 
+def recently_changed_on_main(repo: Path, days: int) -> frozenset[str]:
+    """Files main's own commits added or changed in the last `days` days, never the quality trunk's."""
+    log = _run(["git", "log", "origin/main", f"--since={days} days ago", "--name-only", "--format="], cwd=repo)
+    if log.returncode != 0:
+        raise InfraError(f"cannot read main's recent history: {_tail(log, 3)}")
+    return frozenset(line for line in log.stdout.splitlines() if line)
+
+
 def cmd_plan(args) -> int:
     ledger = Ledger.load(Path(args.ledger))
-    task = plan(_read_findings(Path(args.findings)), ledger, ENABLED_BY_LANG[args.lang],
-                tried_in=args.skip_tried_in)
+    findings = _read_findings(Path(args.findings))
+    fresh = recently_changed_on_main(Path(args.repo_dir), planner.FRESH_DAYS) if args.repo_dir else frozenset()
+    held = planner.settling(findings, fresh)
+    if held:
+        print(f"quality_plan_settling findings={len(held)} files={len({f.path for f in held})} "
+              f"days={planner.FRESH_DAYS}")
+    task = plan(findings, ledger, ENABLED_BY_LANG[args.lang],
+                tried_in=args.skip_tried_in, fresh=fresh)
     if task is None:
         print("quality_plan outcome=nothing_to_do")
         return NOTHING_TO_PLAN
@@ -828,6 +843,7 @@ def main() -> int:
     pl.add_argument("--skip-tried-in",
                     help="a night's id; findings that night already tried are not planned")
     pl.add_argument("--lang", choices=("ts", "go"), default="ts")
+    pl.add_argument("--repo-dir", help="the clone, to leave alone unused code main changed recently")
     pl.set_defaults(fn=cmd_plan)
 
     g = sub.add_parser("gate")

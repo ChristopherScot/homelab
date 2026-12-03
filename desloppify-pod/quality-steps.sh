@@ -94,6 +94,7 @@ quality_prepare() {
     --raw-dir "$QUALITY_NIGHT/before" --out "$QUALITY_NIGHT/findings.json" || return 1
 
   quality plan --findings "$QUALITY_NIGHT/findings.json" --ledger "$QUALITY_LEDGER" --lang "$QUALITY_LANG" \
+    --repo-dir "$dir" \
     ${QUALITY_NIGHT_ID:+--skip-tried-in "$QUALITY_NIGHT_ID"} \
     --out "$QUALITY_NIGHT/task.json"
   case $? in
