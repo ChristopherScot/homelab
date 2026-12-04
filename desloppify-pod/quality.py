@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import date
 from pathlib import Path
@@ -124,39 +125,35 @@ def cmd_evidence_preview(args) -> int:
     if not config:
         print("this project has no evidence configuration")
         return 1
-    base = os.environ.get(proofs.BASE_ENV)
-    if not base:
-        print(f"{proofs.BASE_ENV} is not set: there is no checkout of the base to compare with")
+    base, out = os.environ.get(proofs.BASE_ENV), os.environ.get(evidence.PREVIEW_ENV)
+    if not base or not out:
+        print(f"{proofs.BASE_ENV} and {evidence.PREVIEW_ENV} must be set: the runner sets them for each run")
         return 1
+    repo = Path(args.repo_dir)
     signal.signal(signal.SIGTERM, _exit_on_signal)
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
-        rendered = evidence.preview(Path(args.repo_dir) / profile.project_dir, Path(base) / profile.project_dir,
-                                    config, Path(args.out))
-    except (evidence.NoEvidence, evidence.Inconclusive) as exc:
+        rendered = evidence.preview(repo / profile.project_dir, Path(base) / profile.project_dir,
+                                    config, Path(out), _working_tree(repo))
+    except (evidence.NoEvidence, evidence.Inconclusive, InfraError) as exc:
         print(f"no evidence: {exc}")
         return 1
     if rendered.status != "compared":
         print(f"no evidence: {rendered.reason}")
         return 1
-    for shot in rendered.summary["shots"]:
-        print(f"\n{shot['id']}: {shot['path']} ({shot['viewport']})")
-        if shot.get("before_error"):
-            print(f"  not compared: without the change, {shot['before_error']}")
-        if shot.get("changed_ratio") is not None:
-            print(f"  {shot['changed_ratio']:.2%} of pixels differ"
-                  + ("" if evidence.visibly_changed(shot["changed_ratio"]) else " (no visible change)"))
-        for kind in ("before", "after", "diff"):
-            if shot.get(kind):
-                print(f"  {kind}: {shot[kind]}")
-        for label, items in (("new console errors", shot.get("new_console_errors")),
-                             ("requests failing only with the change", shot.get("new_failed_requests"))):
-            for item in items or []:
-                print(f"  {label}: {item}")
-    for problem in rendered.problems:
-        print(f"\nthe gate would refuse this: {problem}")
-    print("\nOpen every image listed above with the Read tool before you report what you saw.")
+    print(evidence.describe_preview(rendered))
     return 0
+
+
+def _working_tree(repo: Path) -> str:
+    """The git tree of the checkout as it stands, uncommitted and untracked files included, ignored ones not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp, "index"))}
+        for cmd in (["git", "read-tree", "HEAD"], ["git", "add", "-A"], ["git", "write-tree"]):
+            step = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=300)
+            if step.returncode != 0:
+                raise InfraError(f"{' '.join(cmd)} failed: {step.stderr.strip()[-300:]}")
+    return step.stdout.strip()
 
 
 def _exit_on_signal(signum, _frame):
@@ -657,16 +654,11 @@ def opened_files(audit: Path) -> set[str]:
     return opened
 
 
-def _screens_unproven(summary: dict, report: Path, audit: Path) -> list[str]:
-    output = ((_json_or_none(report.read_text()) if report.exists() else None) or {}).get("output") or {}
-    screens = output.get("screens") if isinstance(output.get("screens"), list) else []
-    manifest_path = evidence.PREVIEW_DIR / "shots.json"
-    manifest = _json_or_none(manifest_path.read_text()) if manifest_path.exists() else None
-    said = {s.get("shot"): s.get("saw") for s in screens if isinstance(s, dict)}
-    for shot in summary["shots"]:
-        if isinstance(said.get(shot["id"]), str):
-            shot["saw"] = said[shot["id"]]
-    return evidence.screens_problems(summary["shots"], screens, opened_files(audit), manifest)
+def _committed_tree(repo: Path) -> str:
+    tree = _run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo)
+    if tree.returncode != 0:
+        raise InfraError(f"cannot read the committed tree: {_tail(tree, 3)}")
+    return tree.stdout.strip()
 
 
 def gate_verdict(problems: list[str], infra: str | None, unproven: list[str]) -> tuple[str, str]:
@@ -763,11 +755,19 @@ def cmd_gate(args) -> int:
                         problems += rendered.problems
                         checks.append(rendered.check())
                         evidence_summary = rendered.summary
-                        unlooked = _screens_unproven(rendered.summary, Path(args.report), Path(args.audit))
+                        report = _json_or_none(Path(args.report).read_text()) \
+                            if Path(args.report).exists() else None
+                        screens = ((report or {}).get("output") or {}).get("screens")
+                        screens = screens if isinstance(screens, list) else []
+                        evidence.attach_screens(rendered.summary, screens)
+                        unlooked = evidence.screens_problems(
+                            rendered.summary["shots"], screens, opened_files(Path(args.audit)),
+                            evidence.Manifest.read(Path(args.preview)), _committed_tree(repo))
                         unproven += unlooked
                         if not unlooked:
-                            checks.append("the agent opened the before, after and diff image of every compared "
-                                          "page, and what it says changed matches the runner's diff")
+                            checks.append("the agent previewed the committed change, opened the before, after "
+                                          "and diff image of every compared page, and what it says changed "
+                                          "matches the diff it was shown")
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
@@ -958,6 +958,7 @@ def main() -> int:
     g.add_argument("--lang", choices=("ts", "go"), default="ts")
     g.add_argument("--report", required=True, help="the agent's report, whose claims the gate proves")
     g.add_argument("--audit", required=True, help="the run's audit log, which shows what the agent looked at")
+    g.add_argument("--preview", required=True, help="the run's preview directory, which shows what the agent rendered")
     g.set_defaults(fn=cmd_gate)
 
     bt = sub.add_parser("base-tree", help="check out the base beside the clone and print its path")
@@ -1006,9 +1007,8 @@ def main() -> int:
     ea.add_argument("--pr", required=True)
     ea.set_defaults(fn=cmd_evidence_assets)
 
-    ep = sub.add_parser("evidence-preview", help="render the agent's scenarios on the change alone")
+    ep = sub.add_parser("evidence-preview", help="render the agent's scenarios without its change and with it")
     ep.add_argument("--repo-dir", required=True)
-    ep.add_argument("--out", default=str(evidence.PREVIEW_DIR))
     ep.set_defaults(fn=cmd_evidence_preview)
 
     ec = sub.add_parser("evidence-clear", help="remove the agent's evidence from a reused clone")

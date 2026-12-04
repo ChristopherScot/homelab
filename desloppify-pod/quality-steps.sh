@@ -183,7 +183,7 @@ quality_publish() {
   quality gate --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" --task "$QUALITY_TASK" \
     --before "$QUALITY_NIGHT/findings.json" --base "$QUALITY_BASE" \
     --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report" \
-    --audit "$(audit_for "$report")"
+    --audit "$(audit_for "$report")" --preview "$(preview_for "$report")"
   rc=$?
   if [ "$rc" -ne 0 ]; then
     verdict=$(jq -r '.outcome // "failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)
@@ -263,10 +263,13 @@ quality_night() {
     report="$STATE_DIR/report-$(date +%Y%m%d-%H%M%S).json"
     reports+=("$report")
     task_args=(--task "$QUALITY_TASK")
+    QUALITY_EVIDENCE_PREVIEW=$(preview_for "$report")
+    export QUALITY_EVIDENCE_PREVIEW
     echo "quality_task n=$((attempted + 1)) category=$QUALITY_CATEGORY agent_timeout_s=$QUALITY_AGENT_TIMEOUT agent_max_usd=$QUALITY_AGENT_MAX_COST"
     run_agent
     echo "task run rc=${rc:-unknown} report=$report"
     quality_publish "$report" || return 1
+    rm -rf "$QUALITY_EVIDENCE_PREVIEW" "$QUALITY_EVIDENCE_PREVIEW-agent"
     attempted=$((attempted + 1))
     if [ "$QUALITY_PUBLISHED" = 1 ]; then
       published=$((published + 1))

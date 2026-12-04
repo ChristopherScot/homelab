@@ -461,10 +461,12 @@ if [ "$SOURCE" = desloppify ]; then
 fi
 
 audit_for() { printf '%s' "${1%.json}.audit.jsonl"; }
+preview_for() { printf '%s' "${1%.json}.preview"; }
 
 run_once() {
   local audit
   audit=$(audit_for "$report")
+  : > "$audit"
   "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/run.py" \
     --repo "$REPO" --dir "$dir" --branch "$branch" \
     --integration-branch "$INTEGRATION_BRANCH" \

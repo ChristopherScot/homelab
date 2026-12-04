@@ -899,8 +899,6 @@ with tempfile.TemporaryDirectory() as tmp:
         except ValueError:
             pass
 
-import evidence  # noqa: E402
-
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
     audit = t / "task.audit.jsonl"
@@ -913,25 +911,25 @@ with tempfile.TemporaryDirectory() as tmp:
         "only what the Read tool was allowed to open counts as looked at"
     assert quality.opened_files(t / "missing.jsonl") == set()
 
-    saved = evidence.PREVIEW_DIR
-    evidence.PREVIEW_DIR = t / "preview"
-    evidence.PREVIEW_DIR.mkdir()
-    try:
-        files = {"before": "/p/b.png", "after": "/p/a.png", "diff": "/p/d.png"}
-        (evidence.PREVIEW_DIR / "shots.json").write_text(json.dumps({"home-desktop": files}))
-        report = t / "task.json"
-        report.write_text(json.dumps({"output": {"screens": [
-            {"shot": "home-desktop", "changed": True, "saw": "a blue header"}]}}))
-        summary = {"shots": [{"id": "home-desktop", "scenario": "home", "viewport": "desktop", "path": "/",
-                              "changed_ratio": 0.3}]}
-        [problem] = quality._screens_unproven(summary, report, audit)
-        assert "never opened its diff image" in problem, problem
-        assert summary["shots"][0]["saw"] == "a blue header", "what the agent saw goes beside the images in the PR"
-        with audit.open("a") as fh:
-            fh.write(json.dumps({"tool": "Read", "detail": json.dumps({"file_path": "/p/d.png"}), "allow": True}))
-        assert quality._screens_unproven(summary, report, audit) == []
-        report.write_text("{}")
-        assert "did not say" in quality._screens_unproven(summary, report, audit)[0]
-    finally:
-        evidence.PREVIEW_DIR = saved
+    repo = t / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (repo / "a.tsx").write_text("one")
+    (repo / ".git/info/exclude").write_text("/ignored/\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    assert quality._working_tree(repo) == quality._committed_tree(repo), "a clean checkout is its commit"
+    (repo / "ignored").mkdir()
+    (repo / "ignored/seed.ts").write_text("x")
+    assert quality._working_tree(repo) == quality._committed_tree(repo), "ignored files are not the change"
+    (repo / "b.tsx").write_text("new")
+    previewed = quality._working_tree(repo)
+    assert previewed != quality._committed_tree(repo), "an uncommitted file is part of what was rendered"
+    assert git("status", "--porcelain") == "?? b.tsx", "and working out the tree touched nothing"
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    assert previewed == quality._committed_tree(repo), "a preview before committing is a preview of the commit"
 print("test_quality: repository profiles pinned")

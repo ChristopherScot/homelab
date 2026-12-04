@@ -22,10 +22,11 @@ seed until each page shows the state your change affects, not an empty page,
 an onboarding screen or a modal, and render every page your change touches.
 
 Then report each page in `screens`: its shot id as the preview lists it,
-whether it visibly changed, and what you saw. The runner renders the pages
-again and checks that you opened the before, after and diff image of every
-page, and that what you say changed matches its own diff; if not, there is no
-PR. A page your change breaks, or a console error or failed request it adds,
+whether it visibly changed, and what you saw. The runner checks that your last
+preview rendered the change as you committed it, that you opened the before,
+after and diff image of every page, and that what you say changed matches the
+diff you were shown; if not, there is no PR. So preview again after your last
+commit. A page your change breaks, or a console error or failed request it adds,
 is refused. The PR shows the images and what you saw beside them, and lists
 the UI files you changed beside the pages you rendered.
 

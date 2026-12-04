@@ -153,24 +153,54 @@ partial = evidence.render_testing(summary, 17193, "o/r", uploaded={"pr-17193-tut
 assert "desktop-before.png" not in partial and "desktop-after.png" in partial, "only uploaded images are linked"
 
 
-shot = {"id": "home-desktop", "scenario": "home", "viewport": "desktop", "path": "/", "changed_ratio": 0.2}
+shot = {"id": "home-desktop", "scenario": "home", "viewport": "desktop", "path": "/", "changed_ratio": 0.0009}
 files = {"before": "/p/b.png", "after": "/p/a.png", "diff": "/p/d.png"}
+shown = evidence.Manifest("tree-1", {"home-desktop": {**files, "changed_ratio": 0.2}})
 looked = {"shot": "home-desktop", "changed": True, "saw": "the header is now blue"}
-assert evidence.screens_problems([shot], [looked], set(files.values()), {"home-desktop": files}) == [], \
-    "an agent that opened every image and describes the change it shows has looked"
-assert "never rendered" in evidence.screens_problems([shot], [looked], set(files.values()), None)[0]
-assert "never previewed" in evidence.screens_problems([shot], [looked], set(files.values()), {})[0]
-[unopened] = evidence.screens_problems([shot], [looked], {"/p/b.png", "/p/a.png"}, {"home-desktop": files})
+
+
+def screens(said=(looked,), opened=frozenset(files.values()), manifest=shown, version="tree-1", shots=(shot,)):
+    return evidence.screens_problems(list(shots), list(said), set(opened), manifest, version)
+
+
+assert screens() == [], "an agent that opened every image and describes the change it was shown has looked, " \
+    "however the gate's own render of the page came out"
+assert "never rendered" in screens(manifest=None)[0]
+assert "different version" in screens(version="tree-2")[0], \
+    "a preview of an earlier version of the change says nothing about the one committed"
+assert "never previewed" in screens(manifest=evidence.Manifest("tree-1", {}))[0]
+[unopened] = screens(opened={"/p/b.png", "/p/a.png"})
 assert "never opened its diff image" in unopened, unopened
-[silent] = evidence.screens_problems([shot], [], set(files.values()), {"home-desktop": files})
+assert screens(opened={"/p/b.png", "/p/./a.png", "/p//d.png"}) == [], "the same file by another spelling was opened"
+[silent] = screens(said=())
 assert "did not say" in silent, silent
-[wrong] = evidence.screens_problems([shot], [{**looked, "changed": False}], set(files.values()),
-                                    {"home-desktop": files})
-assert "did not change" in wrong and "20.00%" in wrong, "a page that differs is not unchanged because the agent says so"
-assert evidence.screens_problems([{**shot, "changed_ratio": 0.0002}], [{**looked, "changed": False}],
-                                 set(files.values()), {"home-desktop": files}) == [], "rendering noise is no change"
-assert evidence.screens_problems([{**shot, "before_error": "Timeout"}], [], set(), {}) == [], \
+[wrong] = screens(said=({**looked, "changed": False},))
+assert "did not change" in wrong and "20.00%" in wrong, "a page that differed is not unchanged because the agent says so"
+noise = evidence.Manifest("tree-1", {"home-desktop": {**files, "changed_ratio": 0.0002}})
+assert screens(said=({**looked, "changed": False},), manifest=noise) == [], "rendering noise is no change"
+assert screens(said=(), opened=(), manifest=evidence.Manifest("tree-1", {}),
+               shots=({**shot, "before_error": "Timeout"},)) == [], \
     "a page the base could not render has no before to look at"
+
+with tempfile.TemporaryDirectory() as tmp:
+    assert evidence.Manifest.read(Path(tmp)) is None
+    shown.write(Path(tmp))
+    assert evidence.Manifest.read(Path(tmp)) == shown
+    Path(tmp, evidence.Manifest.FILE).write_text("[]")
+    assert evidence.Manifest.read(Path(tmp)) is None, "a manifest that is not one is no preview"
+
+summary = {"shots": [dict(shot), {**shot, "id": "other"}]}
+evidence.attach_screens(summary, [looked, {"shot": "other", "saw": 3}, "junk"])
+assert summary["shots"][0]["saw"] == "the header is now blue" and "saw" not in summary["shots"][1]
+long_saw = evidence.render_testing({"status": "compared", "ui": [], "notes": [], "files": {},
+                                    "shots": [{**shot, "saw": "x" * 2000}]}, 1, "o/r")
+assert "x" * 501 not in long_saw and "x" * 500 in long_saw, "what the agent saw is capped in the PR"
+
+outcome = evidence.Outcome("compared", "", problems=["home: new console error"],
+                           summary={"shots": [{**shot, **files, "new_console_errors": ["boom"]}]})
+told = evidence.describe_preview(outcome)
+assert all(f in told for f in files.values()) and "boom" in told and "new console error" in told, told
+assert "(no visible change)" in told, "the agent is told the share of pixels that differs is noise"
 
 
 def judged(tmp: Path, seed: str, server: str, scenarios: str = '[{"name": "home", "path": "/", "user": "u", '
@@ -302,15 +332,25 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         before_preview = sorted((p.relative_to(agent).as_posix(), p.read_bytes()) for p in agent.rglob("*") if p.is_file())
         base_tree = t / "base-tree"
         base_tree.mkdir()
-        previewed = evidence.preview(agent, base_tree, evidence.EvidenceConfig(
-            dir="e", seed=seed, server=server, act_as={"env": "WHO"}, reset=("true",)), t / "preview")
+        preview_config = evidence.EvidenceConfig(dir="e", seed=seed, server=server, act_as={"env": "WHO"},
+                                                 reset=("true",))
+        previewed = evidence.preview(agent, base_tree, preview_config, t / "preview", "tree-1")
         assert previewed.status == "compared", previewed
         assert sorted((p.relative_to(agent).as_posix(), p.read_bytes()) for p in agent.rglob("*") if p.is_file()) \
             == before_preview, "the agent's seed and scenarios are back as it left them"
-        assert not (base_tree / "e").exists(), "and nothing is left in the base"
-        manifest = json.loads((t / "preview" / "shots.json").read_text())
-        assert set(manifest) == {"home-desktop"} and set(manifest["home-desktop"]) == {"before", "after", "diff"}, manifest
-        assert all(Path(f).exists() for f in manifest["home-desktop"].values()), "every image it lists is there to open"
+        assert not (base_tree / "e").exists() and not (t / "preview-agent").exists(), \
+            "nothing is left in the base, nor the copy kept while rendering"
+        manifest = evidence.Manifest.read(t / "preview")
+        assert manifest.version == "tree-1" and set(manifest.shots) == {"home-desktop"}, manifest
+        shown_files = manifest.shots["home-desktop"]
+        assert all(Path(shown_files[k]).exists() for k in ("before", "after", "diff")), \
+            "every image it lists is there to open"
+        assert shown_files["changed_ratio"] == 0.0, shown_files
+        shutil.copytree(agent, t / "killed-copy")
+        shutil.move(str(agent / "e"), str(t / "preview-agent"))
+        assert evidence.preview(agent, base_tree, preview_config, t / "preview", "tree-1").status == "compared"
+        assert (agent / "e" / "seed.sh").read_text() == "draft", \
+            "a preview killed mid-render leaves the agent's files where the next one puts them back"
         print("test_evidence: judged real pages")
 else:
     print(f"test_evidence: SKIPPED the real-page tests: no node, or no playwright under {pw}")
