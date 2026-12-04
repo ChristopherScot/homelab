@@ -73,7 +73,7 @@ for path in .metadata.labels .spec.template.metadata.labels; do
   check "$path stage" "test" "$(job "$path[\"kaneo/stage\"]")"
   check "$path task" "abc123task" "$(job "$path[\"kaneo/task\"]")"
   check "$path command" "ABCDEFGHIJKLMNOPQRSTUV2345" "$(job "$path[\"kaneo/command\"]")"
-  # backend is the template's own, not the launcher's (job.yaml says why).
+  # backend is the template's own, not run-job.sh's (job.yaml says why).
   check "$path backend" "job" "$(job "$path[\"kaneo/backend\"]")"
 done
 check "repository is recorded" "Owner/Repo" "$(job '.metadata.annotations["kaneo/repo"]')"
@@ -170,7 +170,7 @@ check "the unfilled template carries one placeholder argument" 1 \
 #     name is the Job's alone (job.yaml says why at its entry).
 check "the Job names its backend for the worker's log lines" "job" \
   "$(job '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value')"
-check "the pool StatefulSet leaves the backend name to the launcher" "" \
+check "the pool StatefulSet leaves the backend name to the dispatcher's launch.sh" "" \
   "$(yq '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value' "$here/task/statefulset.yaml")"
 for path in '[.spec.template.spec.containers[0].env[] | select(.name != "KANEO_WORKER_BACKEND")]' \
             '.spec.template.spec.containers[0].resources' \
@@ -198,8 +198,9 @@ done
 #    its mapping is a run nobody can find once the pod is gone. It has
 #    to read a new log file from its start (the comment at
 #    onlyGatherNewLogLines says what the default lost), and the labels
-#    it moves into structured metadata have to be ones it makes, or the
-#    move is a silent no-op and every run mints its own stream.
+#    it moves into structured metadata have to be ones this map makes
+#    (the only source of keys here, since no stage extracts fields), or
+#    the move is a silent no-op and every run mints its own stream.
 podlogs=$(yq '.spec.sources[] | select(.chart == "k8s-monitoring") | .helm.valuesObject.podLogsViaLoki' "$here/../app-of-apps/apps/monitoring.yaml")
 [ -n "$podlogs" ] && [ "$podlogs" != null ] || { echo "FAIL: cannot read podLogsViaLoki from app-of-apps/apps/monitoring.yaml"; exit 1; }
 check "the collector reads a new log file from its start" "false" "$(yq '.onlyGatherNewLogLines' <<<"$podlogs")"

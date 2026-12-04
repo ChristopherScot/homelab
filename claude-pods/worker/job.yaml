@@ -146,7 +146,7 @@ spec:
             # why). The dispatcher's launch.sh sets "session" in the
             # worker's environment on a session pod, and would on a pool
             # pod, so ../task/statefulset.yaml must not set this; the
-            # worker here is PID 1 with no launcher above it, so this Job
+            # worker here is PID 1 with no launch.sh above it, so this Job
             # is the one place "job" can come from. tests/worker-job.sh
             # holds both halves.
             - name: KANEO_WORKER_BACKEND

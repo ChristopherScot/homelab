@@ -86,15 +86,11 @@ spec:
             # and any failure within its first seconds, is exactly what
             # that loses. The cost moves to a collector pod restart,
             # which loses its positions and re-reads the node's files.
-            # Expected, not yet measured: a stream still open in Loki
-            # takes only its last hour or so again (older lines are out
-            # of order, exact duplicates still in memory are dropped);
-            # the file of a pod that has finished, kept on the node until
-            # the pod is deleted, is re-ingested whole, since its stream
-            # is flushed and anything within reject_old_samples_max_age
-            # is accepted. Persisting the positions on a hostPath would
-            # remove that, and is the follow-up if a restart proves
-            # noisy.
+            # Expected, not yet measured (claude-pods/worker/README.md
+            # says how): a running pod's stream repeats only its recent
+            # window, a finished pod's file is re-ingested whole.
+            # Persisting the positions on a hostPath would remove that,
+            # and is the follow-up if a restart proves noisy.
             onlyGatherNewLogLines: false
             # Kaneo worker identity, from the pod labels the worker Job
             # carries (claude-pods/worker/job.yaml). A worker pod is gone
@@ -118,12 +114,13 @@ spec:
             # Redact common credential shapes before logs reach Loki. The
             # *arr apps log full URLs including ?apikey=... (upstream bug,
             # tracked for years); Grafana SA tokens (glsa_...) sometimes
-            # appear in error messages. The Kaneo worker
-            # redacts its own GitHub and Anthropic tokens before logging,
-            # but its pod also logs lines it did not write (the image
-            # entrypoint, the reference-pull init container, tools that
-            # print their environment), so the same two shapes are
-            # caught here as well.
+            # appear in error messages. Any pod holding a GitHub or
+            # Anthropic credential (the Claude session pods, the
+            # dispatcher, the Kaneo worker Jobs) can echo it: an
+            # entrypoint, an init container, a tool printing its
+            # environment. The Kaneo worker redacts both shapes from its
+            # own lines before logging; this catches the lines it did not
+            # write, and every other pod's.
             extraLogProcessingStages: |-
               stage.replace {
                 expression = "apikey=[a-fA-F0-9]{32}"

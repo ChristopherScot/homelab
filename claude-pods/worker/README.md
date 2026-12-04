@@ -189,13 +189,14 @@ Why an attempt failed:
     {namespace="claude-pods", kaneo_backend="job"} | kaneo_command="<COMMAND>" | json | level=~"WARN|ERROR"
 
 The messages to look for, as the worker at the task image's
-`KANEO_WORKER_REF` writes them (the dispatcher repository owns these;
-check there if one stops matching): `Claude attempt failed` (with
-`attempt`, `account`, `api_error`), `Claude probe confirmed work account
-quota` and `Claude account quota exhausted` (failover), `preserving
-author work` and `author work preserved` (the checkpoint push, with
-`sha`), `reported` (each report to the dispatcher, with its `event`),
-`command failed`.
+`KANEO_WORKER_REF` writes them (the dispatcher repository's
+`internal/worker` owns these; check there if one stops matching):
+`Claude attempt failed` (with `attempt`, `account`, `api_error`),
+`Claude probe confirmed work account quota; using personal account` and
+`Claude account quota exhausted; retrying frozen prompt on next account`
+(failover), `preserving author work` and `author work preserved` (the
+checkpoint push, with `sha`), `reported` (each report to the dispatcher,
+with its `event`), `command failed`.
 
 The reference pull, before the worker starts:
 
@@ -253,15 +254,20 @@ Logs, on 2026-12-04, with disposable Jobs (`run-job.sh --render`, task
   and none of the worker's lines reached Loki: the collector was tailing
   new files from their end. The `onlyGatherNewLogLines` comment in
   app-of-apps/apps/monitoring.yaml has the measurement and the fix.
-- Not yet verified: the `kaneo_*` labels and a worker's startup lines end
-  to end, which need the collector change applied; the streaming
-  worker's JSON lines from a Job, which need the task image rebuilt on
-  its new pin; and what a collector pod restart re-ingests under the new
-  setting, which that comment states as an expectation. The first worker
-  Job after the first two land shows them, for instance a disposable one
-  as above with the first query under "Logs". The third is a
-  `kubectl delete pod` of the alloy-logs pod on that Job's node once the
-  Job has finished, then a count of the Job's lines before and after.
+
+Of the logs, not yet verified, each with the check that would verify it:
+
+- The `kaneo_*` labels and a worker's startup lines end to end, which
+  need the collector change applied: the first worker Job after it
+  lands, for instance a disposable one as above, with the first query
+  under "Logs".
+- The streaming worker's JSON lines from a Job, which need the task
+  image rebuilt on its new pin: the same Job, with `| json` on that
+  query.
+- What a collector pod restart re-ingests under the new setting, which
+  the `onlyGatherNewLogLines` comment states as an expectation: once
+  that Job has finished, `kubectl delete pod` the alloy-logs pod on its
+  node, then count the Job's lines before and after.
 
 Not verified, and why:
 
