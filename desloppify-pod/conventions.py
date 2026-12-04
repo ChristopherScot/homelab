@@ -33,16 +33,21 @@ Reader = Callable[[str], "str | None"]
 
 
 def reviewed(repo: Path, ref: str = REVIEWED) -> Reader:
-    """Read a repository path as it is at `ref`; None for anything that is not a plain file there."""
+    """Read a repository path as it is at `ref`; None for anything that is not a plain file there.
+    Any other failure raises, so a broken or slow git is never mistaken for a repository without rules."""
     def read(path: str) -> str | None:
         try:
             listed = run_group(["git", "ls-tree", ref, "--", path], 60, cwd=repo)
-            if listed.returncode != 0 or not listed.stdout.startswith("100"):
+            if listed.returncode != 0:
+                raise OSError(f"cannot list {path} at {ref}: {listed.stderr.strip()[-300:]}")
+            if not listed.stdout.startswith("100"):
                 return None
             shown = run_group(["git", "show", f"{ref}:{path}"], 60, cwd=repo)
-        except subprocess.TimeoutExpired:
-            return None
-        return shown.stdout if shown.returncode == 0 else None
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"reading {path} at {ref} timed out") from exc
+        if shown.returncode != 0:
+            raise OSError(f"cannot read {path} at {ref}: {shown.stderr.strip()[-300:]}")
+        return shown.stdout
     return read
 
 
@@ -67,13 +72,15 @@ def render(sections: list[tuple[str, str]], limit: int = MAX_CHARS) -> str:
     shown, left, used = [], [], 0
     for path, text in sections:
         block = f"### `{path}`\n\n{text.strip()}"
-        if used + len(block) > limit and shown:
-            left.append(path)
-            continue
+        if used + len(block) > limit:
+            if shown:
+                left.append(path)
+                continue
+            block = block[:limit] + "\n\n" + prompts.render("conventions-cut", path=f"`{path}`", reviewed=REVIEWED)
         shown.append(block)
         used += len(block)
     if left:
-        shown.append(prompts.render("conventions-more", paths=", ".join(f"`{p}`" for p in left)))
+        shown.append(prompts.render("conventions-more", paths=", ".join(f"`{p}`" for p in left), reviewed=REVIEWED))
     return "\n\n".join(shown)
 
 
@@ -90,13 +97,14 @@ def _expand(path: str, text: str, read: Reader, depth: int, seen: set[str]) -> s
             return match.group(0)
         return _expand(target, content, read, depth + 1, seen | {target})
 
-    lines, fenced = [], False
+    lines, fence = [], None
     for line in text.split("\n"):
-        if FENCE.match(line):
-            fenced = not fenced
+        marker = FENCE.match(line)
+        if marker and fence in (None, marker.group(1)):
+            fence = None if fence else marker.group(1)
             lines.append(line)
             continue
-        lines.append(line if fenced else _outside_code_spans(line, imported))
+        lines.append(line if fence else _outside_code_spans(line, imported))
     return "\n".join(lines)
 
 

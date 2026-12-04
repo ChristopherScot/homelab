@@ -66,7 +66,34 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "Root rules" in capped and "projects/webapp/scripts/CLAUDE.md" in capped and "Scripts rules" not in capped, \
         "past the limit, the rest are named for the agent to read rather than dropped"
 
-    assert "no CLAUDE.md" in conventions.render(files(conventions.reviewed(Path(tmp)), ["a.go"])), \
-        "a directory that is not a repository has none"
+    cut = conventions.render([("CLAUDE.md", "x" * 500)], limit=100)
+    assert cut.count("x") < 120 and "only the start" in cut, "one CLAUDE.md larger than the limit is cut, and says so"
+    fences = conventions._expand("CLAUDE.md", "```\n~~~\n@projects/webapp/scripts/example.md\n```\n", read, 0, set())
+    assert "EXAMPLE CONTENT" not in fences, "a fence closes only on the marker that opened it"
+
+    import subprocess as sp
+    saved = conventions.run_group
+    conventions.run_group = lambda *a, **k: (_ for _ in ()).throw(sp.TimeoutExpired("git", 60))
+    try:
+        conventions.reviewed(repo)("CLAUDE.md")
+        raise AssertionError("a timed-out read passed for a missing file")
+    except OSError:
+        pass
+    finally:
+        conventions.run_group = saved
+
+    for broken in (conventions.reviewed(Path(tmp)), conventions.reviewed(repo, "origin/missing")):
+        try:
+            files(broken, ["a.go"])
+            raise AssertionError("a git that cannot answer was taken for a repository without rules")
+        except OSError:
+            pass
+    empty = Path(tmp, "empty")
+    empty.mkdir()
+    git(empty, "init", "-q")
+    git(empty, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "e")
+    git(empty, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert "no CLAUDE.md" in conventions.render(files(conventions.reviewed(empty), ["a.go"])), \
+        "a repository with no CLAUDE.md says so"
 
 print("test_conventions: repository instructions pinned")

@@ -24,9 +24,10 @@ Do not add comments explaining the change; the PR body does that.
 ## The repository's conventions
 
 These are the repository's own instructions (its CLAUDE.md files, as they
-are on `origin/main`) for the files you are changing. Follow them; a change
+are on `{{reviewed}}`) for the files you are changing. Follow them; a change
 that breaks them is rejected in review. If you write files in a directory
-not covered here, read the CLAUDE.md files on its path first.
+not covered here, first read the CLAUDE.md files on its path as they are
+on `{{reviewed}}` (`git show {{reviewed}}:<path>`).
 
 {{conventions}}
 
