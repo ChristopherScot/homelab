@@ -75,11 +75,33 @@ spec:
             excludeNamespaces:
               - ingress-nginx
               - kube-system
+            # Kaneo worker identity, from the pod labels the worker Job
+            # carries (claude-pods/worker/job.yaml). A worker pod is gone
+            # within a day of finishing, so these are what a retained log
+            # line is found by. Stage and backend have a handful of values
+            # each and are stream labels; task and command are one per
+            # card and per attempt, so they are moved to structured
+            # metadata below rather than minting a Loki stream per run.
+            # The chart merges this map with its default
+            # (app_kubernetes_io_name). Queries: claude-pods/worker/README.md.
+            labels:
+              kaneo_stage: kaneo/stage
+              kaneo_backend: kaneo/backend
+              kaneo_task: kaneo/task
+              kaneo_command: kaneo/command
+            structuredMetadata:
+              kaneo_task: kaneo_task
+              kaneo_command: kaneo_command
             # Redact common credential shapes before logs reach Loki. The
             # *arr apps log full URLs including ?apikey=... (upstream bug,
             # tracked for years); Grafana SA tokens (glsa_...) sometimes
             # appear in error messages. Pattern: match query-param style
-            # apikey=hex and arbitrary glsa_ tokens.
+            # apikey=hex and arbitrary glsa_ tokens. The Kaneo worker
+            # redacts its own GitHub and Anthropic tokens before logging,
+            # but its pod also logs lines it did not write (the image
+            # entrypoint, the reference-pull init container, tools that
+            # print their environment), so the same two shapes are
+            # caught here as well.
             extraLogProcessingStages: |-
               stage.replace {
                 expression = "apikey=[a-fA-F0-9]{32}"
@@ -88,6 +110,14 @@ spec:
               stage.replace {
                 expression = "glsa_[A-Za-z0-9_]{40,}"
                 replace    = "glsa_REDACTED"
+              }
+              stage.replace {
+                expression = "gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}"
+                replace    = "GITHUB_TOKEN_REDACTED"
+              }
+              stage.replace {
+                expression = "sk-ant-[A-Za-z0-9_-]+"
+                replace    = "sk-ant-REDACTED"
               }
 
           # Pick up any ServiceMonitor/PodMonitor/Probe CR in any namespace.

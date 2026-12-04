@@ -24,7 +24,7 @@ replacement after the running commands finish.
 
 | File | Role |
 |---|---|
-| `Dockerfile` | the task image; every ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
+| `Dockerfile` | the task image; every toolchain ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`); `KANEO_WORKER_REF` alone runs ahead (see Inventory) |
 | `entrypoint.sh` | with no arguments (the pool pod): clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle. With the worker's argv (`../worker/job.yaml`): seed skills, pre-trust the one commanded repository, exec `kaneo-worker` |
 | `image-smoke.sh` | run offline inside the built image by CI before it is published |
 | `image-cache.yaml` | keeps the current task image on one schedulable Linux/amd64 node for Spegel peers |
@@ -53,7 +53,7 @@ evidence of peer service.
 
 Tests that need no image: `../tests/task-entrypoint.sh` (the boot script
 against a fake git and secrets tree), `../tests/image-pins.sh` (the two
-Dockerfiles agree on every pin they share) and `../tests/image-pinning.sh`
+Dockerfiles agree on every toolchain pin they share) and `../tests/image-pinning.sh`
 (the Application, kustomization and pull-policy invariants, now for three
 images).
 
@@ -63,9 +63,14 @@ Against `../Dockerfile` at the commit this was split from.
 
 **Kept, unchanged path**
 
-- `kaneo-worker` (same `KANEO_WORKER_REF`), `stage-author`, `stage-test`,
-  `stage-merge` with protocol marker 3, and `stop-kaneo-worker` as the
-  preStop hook with the same 180-second termination grace
+- `kaneo-worker`, `stage-author`, `stage-test`, `stage-merge` with
+  protocol marker 3, and `stop-kaneo-worker` as the preStop hook with the
+  same 180-second termination grace. `KANEO_WORKER_REF` has since moved
+  ahead of `../Dockerfile`'s: this image carries the streaming worker
+  (one JSON line per event, with the run's identity on each; see
+  `../worker/README.md`, "Logs"), and the session image stays at the
+  worker the migration is validated against. The worker protocol is the
+  same in both, and `../tests/image-pins.sh` exempts this one pin.
 - `prompts/nightly-settings.json` at the worker's `NIGHTLY_SETTINGS`
   default
 - `lib/maintenance.sh` at the path the worker looks for

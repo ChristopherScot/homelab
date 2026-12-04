@@ -71,6 +71,9 @@ for path in .metadata.labels .spec.template.metadata.labels; do
   check "$path stage" "test" "$(job "$path[\"kaneo/stage\"]")"
   check "$path task" "abc123task" "$(job "$path[\"kaneo/task\"]")"
   check "$path command" "ABCDEFGHIJKLMNOPQRSTUV2345" "$(job "$path[\"kaneo/command\"]")"
+  # The log collector keys retained lines on these four; backend is the
+  # template's own, not the launcher's (job.yaml says why).
+  check "$path backend" "job" "$(job "$path[\"kaneo/backend\"]")"
 done
 check "repository is recorded" "Owner/Repo" "$(job '.metadata.annotations["kaneo/repo"]')"
 check "matches no session-sleep or pool selector" 0 \
@@ -162,8 +165,16 @@ check "the unfilled template carries one placeholder argument" 1 \
 #     written in both manifests (their headers say so). Hold the parts
 #     that are the worker's needs rather than the pod's shape equal, so
 #     a secret or variable added to one cannot be missed in the other.
-#     The per-ordinal repo lists are the pool's alone.
-for path in '.spec.template.spec.containers[0].env' '.spec.template.spec.containers[0].resources' \
+#     The per-ordinal repo lists are the pool's alone, and the backend
+#     name is the Job's alone: the worker logs it on every line and has
+#     no default, a pool pod's worker gets it from the dispatcher that
+#     launches it, and a Job worker can only get it from its own spec.
+check "the Job names its backend for the worker's log lines" "job" \
+  "$(job '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value')"
+check "the pool StatefulSet leaves the backend name to the launcher" "" \
+  "$(yq '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value' "$here/task/statefulset.yaml")"
+for path in '[.spec.template.spec.containers[0].env[] | select(.name != "KANEO_WORKER_BACKEND")]' \
+            '.spec.template.spec.containers[0].resources' \
             '.spec.template.spec.terminationGracePeriodSeconds' '.spec.template.spec.serviceAccountName' \
             '.spec.template.spec.imagePullSecrets' \
             '[.spec.template.spec.containers[0].volumeMounts[] | select(.mountPath | test("^/run/secrets/") and .name != "repos")]'; do

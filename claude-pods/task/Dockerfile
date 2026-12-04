@@ -11,7 +11,7 @@
 # both images ship the worker; tests/image-pins.sh fails the suite when
 # one is bumped without the other.
 FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=274dc3bfcbd293667ae45cebb72f2f792e885382
+ARG KANEO_WORKER_REF=8914c50e40a01304d73c31ed87ead588104d29e4
 WORKDIR /src
 RUN git init -q \
     && git fetch --depth=1 https://github.com/ChristopherScot/kaneo-dispatcher.git "${KANEO_WORKER_REF}" \

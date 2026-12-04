@@ -45,17 +45,25 @@ metadata:
     # must never be counted, slept or adopted as either. Cleanup is
     # scoped the same way: kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker
     app: kaneo-worker
+    # The execution backend, for the log collector: Loki keeps every
+    # line under kaneo_backend="job" for 30 days after this pod is gone,
+    # alongside the stage, task and command labels run-job.sh adds.
+    # The session pods carry no such label; the worker's own log lines
+    # say "backend":"session" there (README.md, "Logs").
+    kaneo/backend: job
 spec:
   backoffLimit: 0
   completions: 1
   parallelism: 1
   # A finished Job keeps its pod, and so its log, for a day. The result
-  # itself lives on the card and the pull request, not here.
+  # itself lives on the card and the pull request, not here; the log
+  # lines outlive the pod in Loki (README.md, "Logs").
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
         app: kaneo-worker
+        kaneo/backend: job
     spec:
       restartPolicy: Never
       # What the worker spends after SIGTERM, in sequence: the author
@@ -131,6 +139,14 @@ spec:
           # no-argument shape, which would sit idle as a pool pod.
           args: [unfilled-by-run-job.sh]
           env:
+            # Names the backend in every line the worker logs. The worker
+            # has no default for it: the dispatcher's session-pod launcher
+            # puts "session" in the worker's environment itself, and this
+            # Job is the one place "job" can come from. ../task/statefulset.yaml
+            # does not set it, because a pool pod's worker is launched by
+            # the dispatcher, which names the backend.
+            - name: KANEO_WORKER_BACKEND
+              value: job
             # Git identity for commits made by the stages. Same as the
             # session pods so nothing downstream sees a new author.
             - name: GIT_AUTHOR_NAME
