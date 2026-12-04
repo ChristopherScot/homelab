@@ -25,6 +25,12 @@ quality = importlib.import_module("quality")
 rendered = []
 with tempfile.TemporaryDirectory() as tmp:
     task, profile = pathlib.Path(tmp, "task.json"), pathlib.Path(tmp, "profile.json")
+    checkout = pathlib.Path(tmp, "checkout")
+    (checkout / "app").mkdir(parents=True)
+    (checkout / "CLAUDE.md").write_text("Import directly, never through index.ts.\n")
+    for step in (["init", "-q"], ["add", "-A"], ["-c", "user.email=s@s", "-c", "user.name=s", "commit", "-qm", "s"],
+                 ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run(["git", *step], cwd=checkout, check=True, capture_output=True)
     evidence_section = {"dir": "e", "seed": "s {dir}", "server": "x {port}", "act_as": {"env": "U"},
                         "agent_notes": "notes"}
     for lang, categories in quality.ENABLED_BY_LANG.items():
@@ -35,9 +41,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for category in categories:
             task.write_text(json.dumps({"category": category, "findings": [{"path": "app/a", "message": "m"}]}))
             prompt = run.build_prompt(argparse.Namespace(
-                source="quality", repo="o/r", dir="/w", branch="b", task=str(task), state_dir="/s",
+                source="quality", repo="o/r", dir=str(checkout), branch="b", task=str(task), state_dir="/s",
                 integration_branch="t"))
             assert "Before/after evidence" in prompt or lang != "ts", "the app's prompt carries the evidence section"
+            assert "Import directly, never through index.ts." in prompt, "the repository's CLAUDE.md reaches the agent"
             rendered.append(f"{lang}/{category}")
     told = run.build_prompt(argparse.Namespace(source="desloppify", repo="o/r", dir="/w",
                                                branch="desloppify/webapp-1", state_dir="/s",

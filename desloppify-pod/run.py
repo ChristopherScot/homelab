@@ -39,6 +39,7 @@ from claude_agent_sdk import (  # noqa: E402
     ToolUseBlock,
 )
 
+import conventions  # noqa: E402
 import evidence  # noqa: E402
 import gate  # noqa: E402
 import repo_profile  # noqa: E402
@@ -248,9 +249,13 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
     profile = repo_profile.load()
     rules = "\n".join(f"- {rule}" for rule in gate.describe_rules(profile.project, profile.lang,
                                                                     profile.checks))
+    files = task.get("files") or [f["path"] for f in task["findings"]]
     return prompts.render(
         "quality", repo=args.repo, dir=args.dir, branch=args.branch, category=task["category"],
-        listing=listing, guidance=_guidance(profile.lang, task["category"], profile.project),
+        listing=listing,
+        conventions=conventions.render(conventions.gather(conventions.reviewed(Path(args.dir)), files)),
+        reviewed=conventions.REVIEWED,
+        guidance=_guidance(profile.lang, task["category"], profile.project),
         rules=rules, verification=VERIFICATION[profile.lang](profile),
         shell_contract=policy.SHELL_CONTRACT, base_env=proofs.BASE_ENV, proof_rules=proofs.rules())
 
