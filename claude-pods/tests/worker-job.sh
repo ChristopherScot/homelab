@@ -166,9 +166,7 @@ check "the unfilled template carries one placeholder argument" 1 \
 #     that are the worker's needs rather than the pod's shape equal, so
 #     a secret or variable added to one cannot be missed in the other.
 #     The per-ordinal repo lists are the pool's alone, and the backend
-#     name is the Job's alone: the worker logs it on every line and has
-#     no default, a pool pod's worker gets it from the dispatcher that
-#     launches it, and a Job worker can only get it from its own spec.
+#     name is the Job's alone (job.yaml says why at its entry).
 check "the Job names its backend for the worker's log lines" "job" \
   "$(job '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value')"
 check "the pool StatefulSet leaves the backend name to the launcher" "" \
@@ -194,5 +192,19 @@ for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "a
   check "asks the cluster nothing for [$args]" 0 "$(grep -c '^kubectl' "$tmp/calls.log")"
 done
 
-[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv"
+# 8. The log collector (app-of-apps/apps/monitoring.yaml) keys a retained
+#    line on the Job's kaneo/* pod labels; a label renamed here without
+#    its mapping is a run nobody can find once the pod is gone. And it
+#    has to read a new log file from its start: tailing from the end
+#    lost everything a worker that failed within a second had written.
+podlogs=$(yq '.spec.sources[] | select(.chart == "k8s-monitoring") | .helm.valuesObject.podLogsViaLoki' "$here/../app-of-apps/apps/monitoring.yaml")
+check "the collector reads a new log file from its start" "false" "$(yq '.onlyGatherNewLogLines' <<<"$podlogs")"
+FAKE_IMAGE=$pinned run author abc123task Owner/Repo ABCDEFGHIJKLMNOPQRSTUV2345 >/dev/null
+labels=$(job '.spec.template.metadata.labels | keys[] | select(test("^kaneo/"))')
+[ -n "$labels" ] || { echo "FAIL: the pod template carries no kaneo/* labels to map"; fail=1; }
+for label in $labels; do
+  check "the collector maps pod label $label into Loki" 1 "$(yq "[.labels[] | select(. == \"$label\")] | length" <<<"$podlogs")"
+done
+
+[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps its log"
 exit "$fail"

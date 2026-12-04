@@ -82,29 +82,29 @@ spec:
             # 2026-12-04 with disposable Jobs in claude-pods: a worker
             # that wrote three lines and exited within a second of
             # starting left nothing in Loki, and a pod printing a line
-            # every 5 s lost its first line. A Kaneo worker's startup
-            # (and any failure within its first seconds) is exactly what
-            # that loses. This value is only consulted for a file with no
-            # saved position, so flipping it re-reads nothing: existing
-            # tailers keep their offsets through the config reload. The
-            # cost moves to a collector pod restart, which loses its
-            # positions (they live under /tmp/alloy in the container)
-            # and re-reads every file on the node: Loki rejects lines
-            # older than an hour behind each stream's newest entry
-            # (max_chunk_age/2) and drops exact duplicates still in the
-            # head block, so what repeats is bounded to about the last
-            # hour of each stream. Persisting the positions on a hostPath
-            # would remove even that; not done until it proves noisy.
+            # every 5 s lost its first line. A Kaneo worker's startup,
+            # and any failure within its first seconds, is exactly what
+            # that loses. The value is consulted only for a file with no
+            # saved position, so flipping it re-reads nothing. The cost
+            # moves to a collector pod restart, which loses its positions
+            # and re-reads the node's files; Loki takes only the last
+            # hour or so of each stream again (older lines are rejected,
+            # exact duplicates still in memory dropped), so that is the
+            # bound on what repeats. Persisting the positions on a
+            # hostPath would remove even that; not done until it proves
+            # noisy.
             onlyGatherNewLogLines: false
             # Kaneo worker identity, from the pod labels the worker Job
             # carries (claude-pods/worker/job.yaml). A worker pod is gone
             # within a day of finishing, so these are what a retained log
             # line is found by. Stage and backend have a handful of values
-            # each and are stream labels; task and command are one per
-            # card and per attempt, so they are moved to structured
-            # metadata below rather than minting a Loki stream per run.
-            # The chart merges this map with its default
-            # (app_kubernetes_io_name). Queries: claude-pods/worker/README.md.
+            # each and stay stream labels. Task and command are one per
+            # card and per attempt, so structuredMetadata below names the
+            # two labels just made and the collector moves them off the
+            # stream into the entry's metadata, where Loki filters on
+            # them without a stream per run. The chart merges this map
+            # with its default (app_kubernetes_io_name).
+            # Queries: claude-pods/worker/README.md.
             labels:
               kaneo_stage: kaneo/stage
               kaneo_backend: kaneo/backend

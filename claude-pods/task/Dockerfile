@@ -7,9 +7,14 @@
 
 # Built from the reviewed dispatcher source; shares its typed wire contract.
 #
-# Every ARG pin below that ../Dockerfile also carries must match it while
-# both images ship the worker; tests/image-pins.sh fails the suite when
-# one is bumped without the other.
+# Every toolchain ARG pin below that ../Dockerfile also carries must match
+# it while both images ship the worker; tests/image-pins.sh fails the
+# suite when one is bumped without the other. The worker pin is the one
+# exception: this image carries the streaming worker that the ephemeral
+# Jobs run and Loki collects (../worker/README.md, "Logs"), while the
+# session image stays at the worker the migration is validated against.
+# The worker protocol is the same at both commits. The exception ends at
+# cutover, when ../Dockerfile stops shipping a worker at all.
 FROM golang:1.27 AS kaneo-worker
 ARG KANEO_WORKER_REF=8914c50e40a01304d73c31ed87ead588104d29e4
 WORKDIR /src

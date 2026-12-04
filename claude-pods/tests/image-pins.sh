@@ -6,12 +6,8 @@
 # toolchains, under a README that says they match. Nothing at build time
 # compares them; this does, for every ARG name the two files share.
 #
-# The one exception is the worker itself. The task image carries the
-# streaming worker that the ephemeral Jobs run and Loki collects, while
-# the session image stays at the worker the migration is validated
-# against (task/README.md says so), so KANEO_WORKER_REF is expected to
-# differ until cutover retires the session image's copy of the worker,
-# and this test with it. Every toolchain pin still has to agree.
+# KANEO_WORKER_REF is the one pin allowed to differ; task/Dockerfile says
+# why, next to the pin.
 #
 # Run: claude-pods/tests/image-pins.sh
 set -uo pipefail
@@ -31,5 +27,5 @@ for name in $shared; do
   fi
 done
 
-[ "$fail" -eq 0 ] && echo "PASS: every ARG pin shared by the two Dockerfiles matches ($(echo "$shared" | tr '\n' ' '))"
+[ "$fail" -eq 0 ] && echo "PASS: every toolchain ARG pin shared by the two Dockerfiles matches ($(echo "$shared" | tr '\n' ' '))"
 exit "$fail"

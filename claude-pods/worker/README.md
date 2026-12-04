@@ -190,11 +190,14 @@ Why an attempt failed:
 
     {namespace="claude-pods", kaneo_backend="job"} | kaneo_command="<COMMAND>" | json | level=~"WARN|ERROR"
 
-The messages to look for: `Claude attempt failed` (with `attempt`,
-`account`, `api_error`), `Claude probe confirmed work account quota` and
-`Claude account quota exhausted` (failover), `preserving author work` and
-`author work preserved` (the checkpoint push, with `sha`), `reported`
-(each report to the dispatcher, with its `event`), `command failed`.
+The messages to look for, as the worker at the task image's
+`KANEO_WORKER_REF` writes them (the dispatcher repository owns these;
+check there if one stops matching): `Claude attempt failed` (with
+`attempt`, `account`, `api_error`), `Claude probe confirmed work account
+quota` and `Claude account quota exhausted` (failover), `preserving
+author work` and `author work preserved` (the checkpoint push, with
+`sha`), `reported` (each report to the dispatcher, with its `event`),
+`command failed`.
 
 The reference pull, before the worker starts:
 
@@ -212,23 +215,8 @@ not write. Tool previews are clipped. Reference contents never reach
 the log: the init container prints the size and duration of the pull,
 not the files.
 
-Verified on 2026-12-04 with disposable Jobs (`run-job.sh --render`,
-task `disposable-loki-verify`, commands the dispatcher never issued):
-
-- The init container's line reached Loki 11 s after the Job was created,
-  while the pod was still running, and was still returned by the `pod`
-  metadata query 16 s after `kubectl delete job --cascade=foreground`
-  had removed Job and pod.
-- A second Job, with the init gate relaxed to the three directories the
-  bucket currently holds, ran the worker to its expected HTTP 409 refusal
-  in under two seconds. The collector first opened the worker's log file
-  a second after the worker had written and exited, and, tailing new
-  files from the end as the chart does by default, collected none of it;
-  a pod printing a line every five seconds lost its first line the same
-  way. `onlyGatherNewLogLines: false` in monitoring.yaml is the fix; the
-  comment there has the measurements and the cost. The first worker Job
-  after it lands is what shows the startup lines and the `kaneo_*`
-  labels end to end.
+What has been verified of this, and what has not, is under "Verified on
+the live cluster" below.
 
 ## Verified on the live cluster
 
@@ -248,10 +236,31 @@ never issued, so the worker had to stop at its first authenticated call.
   lock and asked the dispatcher for the command; the dispatcher refused
   the unknown ID with HTTP 409 and the worker exited 1. The Job reached
   Failed (BackoffLimitExceeded, one attempt) with the reason in its
-  log, and nothing on the board moved. The log showed the line twice,
-  which is the known duplication below.
+  log, and nothing on the board moved. The log showed the line twice:
+  the worker at that pin forwarded to `/proc/1/fd/1` as well as its own
+  stdout, which the streaming worker no longer does when they are the
+  same file ("Logs").
 - The task image's pull took 34 minutes on that node, which was pulling
   the session image at the same time.
+
+Logs, on 2026-12-04, with disposable Jobs (`run-job.sh --render`, task
+`disposable-loki-verify`, commands the dispatcher never issued):
+
+- The init container's line reached Loki 11 s after the Job was created,
+  while the pod was still running, and the `pod` metadata query still
+  returned it 16 s after `kubectl delete job --cascade=foreground` had
+  removed Job and pod.
+- A second Job, its init gate relaxed to the three directories the
+  bucket held that day, ran the worker to its expected HTTP 409 refusal
+  in under two seconds, and none of the worker's lines reached Loki: the
+  collector was tailing new files from their end. The
+  `onlyGatherNewLogLines` comment in app-of-apps/apps/monitoring.yaml
+  has the measurements and the fix.
+- Not yet verified: the `kaneo_*` labels and a worker's startup lines end
+  to end, which need the collector change applied, and the streaming
+  worker's JSON lines from a Job, which need the task image rebuilt on
+  its new pin. The first worker Job after both land shows them, for
+  instance a disposable one as above with the first query under "Logs".
 
 Not verified, and why:
 
