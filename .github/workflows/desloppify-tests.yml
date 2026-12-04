@@ -112,6 +112,10 @@ jobs:
         working-directory: desloppify-pod
         run: python3 test_prompts.py
 
+      - name: The repository's CLAUDE.md files reach the agent for the files its task changes
+        working-directory: desloppify-pod
+        run: python3 test_conventions.py
+
       - name: A change's claims count only when the runner's own run of their proofs passes
         working-directory: desloppify-pod
         run: python3 test_proofs.py

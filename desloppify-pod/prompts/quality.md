@@ -21,7 +21,13 @@ When you finish, the runner checks your commit and discards it unless:
 
 Do not add comments explaining the change; the PR body does that.
 
-Follow the repository's own CLAUDE.md conventions.
+## The repository's conventions
+
+These are the repository's own instructions (its CLAUDE.md files) for the
+files you are changing. Follow them; a change that breaks them is rejected
+in review.
+
+{{conventions}}
 
 ## Commit first, then verify
 
