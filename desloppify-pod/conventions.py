@@ -4,54 +4,107 @@ The agent runs with no setting sources, so the SDK loads no CLAUDE.md, and loadi
 the project's settings to get them would also load its permissions and hooks.
 Instead the prompt carries them: the CLAUDE.md in every directory from the
 repository root down to each file the task changes, with their @imports.
+
+They are read from the reviewed history (origin/main), never from the clone the
+agent works in, which carries the night's unreviewed changes: an agent that
+edited a CLAUDE.md must not thereby rewrite the rules the next agent is given.
+As in Claude Code, an @path inside a code block or span is an example, not an import.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
+import subprocess
 from pathlib import Path
+from typing import Callable
+
+import prompts
+from procs import run_group
 
 NAME = "CLAUDE.md"
+REVIEWED = "origin/main"
 IMPORT = re.compile(r"(?<![\w`])@([\w.~/-]+)")
+FENCE = re.compile(r"^\s*(```|~~~)")
 MAX_DEPTH = 5
+MAX_CHARS = 30_000
+
+Reader = Callable[[str], "str | None"]
 
 
-def gather(repo: Path, files: list[str]) -> list[tuple[str, str]]:
+def reviewed(repo: Path, ref: str = REVIEWED) -> Reader:
+    """Read a repository path as it is at `ref`; None for anything that is not a plain file there."""
+    def read(path: str) -> str | None:
+        try:
+            listed = run_group(["git", "ls-tree", ref, "--", path], 60, cwd=repo)
+            if listed.returncode != 0 or not listed.stdout.startswith("100"):
+                return None
+            shown = run_group(["git", "show", f"{ref}:{path}"], 60, cwd=repo)
+        except subprocess.TimeoutExpired:
+            return None
+        return shown.stdout if shown.returncode == 0 else None
+    return read
+
+
+def gather(read: Reader, files: list[str]) -> list[tuple[str, str]]:
     """(path, instructions) for each CLAUDE.md that governs the files, outermost first."""
-    root = repo.resolve()
     found: dict[str, str] = {}
     for file in files:
         parts = Path(file).parent.parts
         for depth in range(len(parts) + 1):
-            here = Path(*parts[:depth]) / NAME if depth else Path(NAME)
-            if here.as_posix() not in found and (root / here).is_file() and _inside(root, root / here):
-                found[here.as_posix()] = _expand(root / here, root, 0, {(root / here).resolve()})
-    return list(found.items())
+            here = posixpath.join(*parts[:depth], NAME) if depth else NAME
+            if here in found or _outside(here):
+                continue
+            text = read(here)
+            if text is not None:
+                found[here] = _expand(here, text, read, 0, {here})
+    return sorted(found.items(), key=lambda item: item[0].count("/"))
 
 
-def render(sections: list[tuple[str, str]]) -> str:
+def render(sections: list[tuple[str, str]], limit: int = MAX_CHARS) -> str:
     if not sections:
-        return "The repository has no CLAUDE.md for the files in this task."
-    return "\n\n".join(f"### `{path}`\n\n{text.strip()}" for path, text in sections)
+        return prompts.render("conventions-none")
+    shown, left, used = [], [], 0
+    for path, text in sections:
+        block = f"### `{path}`\n\n{text.strip()}"
+        if used + len(block) > limit and shown:
+            left.append(path)
+            continue
+        shown.append(block)
+        used += len(block)
+    if left:
+        shown.append(prompts.render("conventions-more", paths=", ".join(f"`{p}`" for p in left)))
+    return "\n\n".join(shown)
 
 
-def _expand(file: Path, root: Path, depth: int, seen: set[Path]) -> str:
-    text = file.read_text(errors="replace")
+def _expand(path: str, text: str, read: Reader, depth: int, seen: set[str]) -> str:
     if depth >= MAX_DEPTH:
         return text
 
     def imported(match: re.Match) -> str:
-        target = (file.parent / match.group(1)).resolve()
-        if target in seen or not target.is_file() or not _inside(root, target):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), match.group(1)))
+        if target in seen or _outside(target):
             return match.group(0)
-        return _expand(target, root, depth + 1, seen | {target})
+        content = read(target)
+        if content is None:
+            return match.group(0)
+        return _expand(target, content, read, depth + 1, seen | {target})
 
-    return IMPORT.sub(imported, text)
+    lines, fenced = [], False
+    for line in text.split("\n"):
+        if FENCE.match(line):
+            fenced = not fenced
+            lines.append(line)
+            continue
+        lines.append(line if fenced else _outside_code_spans(line, imported))
+    return "\n".join(lines)
 
 
-def _inside(root: Path, path: Path) -> bool:
-    try:
-        path.resolve().relative_to(root)
-        return True
-    except ValueError:
-        return False
+def _outside_code_spans(line: str, replace: Callable[[re.Match], str]) -> str:
+    pieces = line.split("`")
+    return "`".join(IMPORT.sub(replace, piece) if i % 2 == 0 else piece for i, piece in enumerate(pieces))
+
+
+def _outside(path: str) -> bool:
+    normal = posixpath.normpath(path)
+    return normal.startswith("/") or normal == ".." or normal.startswith("../")

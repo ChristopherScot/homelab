@@ -252,7 +252,8 @@ def build_quality_prompt(args: argparse.Namespace) -> str:
     files = task.get("files") or [f["path"] for f in task["findings"]]
     return prompts.render(
         "quality", repo=args.repo, dir=args.dir, branch=args.branch, category=task["category"],
-        listing=listing, conventions=conventions.render(conventions.gather(Path(args.dir), files)),
+        listing=listing,
+        conventions=conventions.render(conventions.gather(conventions.reviewed(Path(args.dir)), files)),
         guidance=_guidance(profile.lang, task["category"], profile.project),
         rules=rules, verification=VERIFICATION[profile.lang](profile),
         shell_contract=policy.SHELL_CONTRACT, base_env=proofs.BASE_ENV, proof_rules=proofs.rules())

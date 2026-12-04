@@ -23,9 +23,10 @@ Do not add comments explaining the change; the PR body does that.
 
 ## The repository's conventions
 
-These are the repository's own instructions (its CLAUDE.md files) for the
-files you are changing. Follow them; a change that breaks them is rejected
-in review.
+These are the repository's own instructions (its CLAUDE.md files, as they
+are on `origin/main`) for the files you are changing. Follow them; a change
+that breaks them is rejected in review. If you write files in a directory
+not covered here, read the CLAUDE.md files on its path first.
 
 {{conventions}}
 

@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory() as tmp:
     checkout = pathlib.Path(tmp, "checkout")
     (checkout / "app").mkdir(parents=True)
     (checkout / "CLAUDE.md").write_text("Import directly, never through index.ts.\n")
+    for step in (["init", "-q"], ["add", "-A"], ["-c", "user.email=s@s", "-c", "user.name=s", "commit", "-qm", "s"],
+                 ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run(["git", *step], cwd=checkout, check=True, capture_output=True)
     evidence_section = {"dir": "e", "seed": "s {dir}", "server": "x {port}", "act_as": {"env": "U"},
                         "agent_notes": "notes"}
     for lang, categories in quality.ENABLED_BY_LANG.items():
