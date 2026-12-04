@@ -32,7 +32,8 @@
 # The worker container below is the same worker as ../task/statefulset.yaml
 # runs, on the same image, credentials, identity env, resources and
 # shutdown grace. A secret or variable the worker gains is an edit to both
-# files; the pod shape (Job vs StatefulSet, emptyDir vs PVC) is what
+# files, with one exception, KANEO_WORKER_BACKEND, explained at its
+# entry; the pod shape (Job vs StatefulSet, emptyDir vs PVC) is what
 # keeps them from being one manifest.
 apiVersion: batch/v1
 kind: Job
@@ -45,17 +46,26 @@ metadata:
     # must never be counted, slept or adopted as either. Cleanup is
     # scoped the same way: kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker
     app: kaneo-worker
+    # Mirrored on the Job as run-job.sh mirrors stage, task and command,
+    # so Job and pod select alike.
+    kaneo/backend: job
 spec:
   backoffLimit: 0
   completions: 1
   parallelism: 1
   # A finished Job keeps its pod, and so its log, for a day. The result
-  # itself lives on the card and the pull request, not here.
+  # itself lives on the card and the pull request, not here; the log
+  # lines outlive the pod in Loki for as long as it keeps them
+  # (README.md, "Logs").
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
         app: kaneo-worker
+        # The execution backend, for the log collector: with the stage,
+        # task and command labels run-job.sh adds, it is what a retained
+        # line is found by once this pod is gone (README.md, "Logs").
+        kaneo/backend: job
     spec:
       restartPolicy: Never
       # What the worker spends after SIGTERM, in sequence: the author
@@ -131,6 +141,16 @@ spec:
           # no-argument shape, which would sit idle as a pool pod.
           args: [unfilled-by-run-job.sh]
           env:
+            # Names the backend in every line the worker logs. The worker
+            # has no default for it (its source at KANEO_WORKER_REF says
+            # why). The dispatcher's launch.sh sets "session" in the
+            # worker's environment on a session pod, and would on a pool
+            # pod, so ../task/statefulset.yaml must not set this; the
+            # worker here is PID 1 with no launch.sh above it, so this Job
+            # is the one place "job" can come from. tests/worker-job.sh
+            # holds both halves.
+            - name: KANEO_WORKER_BACKEND
+              value: job
             # Git identity for commits made by the stages. Same as the
             # session pods so nothing downstream sees a new author.
             - name: GIT_AUTHOR_NAME

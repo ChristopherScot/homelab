@@ -5,7 +5,9 @@
 # the digest-pinned image and the refusal of a bare tag, labels that keep
 # it out of every selector written for the session and pool pods, no
 # PVC, no seed key, no ordinal repo lists, and the retry and shutdown
-# settings the dispatcher-owned attempt model depends on.
+# settings the dispatcher-owned attempt model depends on; and that the
+# log collector maps the Job's labels and reads a new file from its
+# start.
 #
 # Run: claude-pods/tests/worker-job.sh
 set -uo pipefail
@@ -71,6 +73,8 @@ for path in .metadata.labels .spec.template.metadata.labels; do
   check "$path stage" "test" "$(job "$path[\"kaneo/stage\"]")"
   check "$path task" "abc123task" "$(job "$path[\"kaneo/task\"]")"
   check "$path command" "ABCDEFGHIJKLMNOPQRSTUV2345" "$(job "$path[\"kaneo/command\"]")"
+  # backend is the template's own, not run-job.sh's (job.yaml says why).
+  check "$path backend" "job" "$(job "$path[\"kaneo/backend\"]")"
 done
 check "repository is recorded" "Owner/Repo" "$(job '.metadata.annotations["kaneo/repo"]')"
 check "matches no session-sleep or pool selector" 0 \
@@ -162,8 +166,14 @@ check "the unfilled template carries one placeholder argument" 1 \
 #     written in both manifests (their headers say so). Hold the parts
 #     that are the worker's needs rather than the pod's shape equal, so
 #     a secret or variable added to one cannot be missed in the other.
-#     The per-ordinal repo lists are the pool's alone.
-for path in '.spec.template.spec.containers[0].env' '.spec.template.spec.containers[0].resources' \
+#     The per-ordinal repo lists are the pool's alone, and the backend
+#     name is the Job's alone (job.yaml says why at its entry).
+check "the Job names its backend for the worker's log lines" "job" \
+  "$(job '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value')"
+check "the pool StatefulSet leaves the backend name to the dispatcher's launch.sh" "" \
+  "$(yq '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value' "$here/task/statefulset.yaml")"
+for path in '[.spec.template.spec.containers[0].env[] | select(.name != "KANEO_WORKER_BACKEND")]' \
+            '.spec.template.spec.containers[0].resources' \
             '.spec.template.spec.terminationGracePeriodSeconds' '.spec.template.spec.serviceAccountName' \
             '.spec.template.spec.imagePullSecrets' \
             '[.spec.template.spec.containers[0].volumeMounts[] | select(.mountPath | test("^/run/secrets/") and .name != "repos")]'; do
@@ -183,5 +193,26 @@ for args in "author abc123task Owner/Repo" "deploy abc123task Owner/Repo ABC" "a
   check "asks the cluster nothing for [$args]" 0 "$(grep -c '^kubectl' "$tmp/calls.log")"
 done
 
-[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv"
+# 8. The log collector (app-of-apps/apps/monitoring.yaml) keys a retained
+#    line on the Job's kaneo/* pod labels; a label renamed here without
+#    its mapping is a run nobody can find once the pod is gone. It has
+#    to read a new log file from its start (the comment at
+#    onlyGatherNewLogLines says what the default lost), and the labels
+#    it moves into structured metadata have to be ones this map makes
+#    (the only source of keys here, since no stage extracts fields), or
+#    the move is a silent no-op and every run mints its own stream.
+podlogs=$(yq '.spec.sources[] | select(.chart == "k8s-monitoring") | .helm.valuesObject.podLogsViaLoki' "$here/../app-of-apps/apps/monitoring.yaml")
+[ -n "$podlogs" ] && [ "$podlogs" != null ] || { echo "FAIL: cannot read podLogsViaLoki from app-of-apps/apps/monitoring.yaml"; exit 1; }
+check "the collector reads a new log file from its start" "false" "$(yq '.onlyGatherNewLogLines' <<<"$podlogs")"
+FAKE_IMAGE=$pinned run author abc123task Owner/Repo ABCDEFGHIJKLMNOPQRSTUV2345 >/dev/null
+labels=$(job '.spec.template.metadata.labels | keys[] | select(test("^kaneo/"))')
+[ -n "$labels" ] || { echo "FAIL: the pod template carries no kaneo/* labels to map"; fail=1; }
+for label in $labels; do
+  check "the collector maps pod label $label into Loki" 1 "$(yq "[.labels[] | select(. == \"$label\")] | length" <<<"$podlogs")"
+done
+for name in $(yq '.structuredMetadata[]' <<<"$podlogs"); do
+  check "structured metadata $name is a label the collector makes" 1 "$(yq "[.labels | keys[] | select(. == \"$name\")] | length" <<<"$podlogs")"
+done
+
+[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps its log"
 exit "$fail"
