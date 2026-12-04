@@ -133,9 +133,8 @@ def cmd_evidence_preview(args) -> int:
     signal.signal(signal.SIGTERM, _exit_on_signal)
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
-        version = f"{_working_tree(repo)}+{evidence.digest(repo / profile.project_dir / config.dir)}"
-        rendered = evidence.preview(repo / profile.project_dir, Path(base) / profile.project_dir,
-                                    config, Path(out), version)
+        rendered = evidence.preview(repo / profile.project_dir, Path(base) / profile.project_dir, config, Path(out),
+                                    evidence.version(_working_tree(repo), repo / profile.project_dir / config.dir))
     except (evidence.NoEvidence, evidence.Inconclusive, InfraError) as exc:
         print(f"no evidence: {exc}")
         return 1
@@ -765,7 +764,7 @@ def cmd_gate(args) -> int:
                         unlooked = evidence.screens_problems(
                             rendered.summary["shots"], screens, opened_files(Path(args.audit)),
                             evidence.Manifest.read(Path(args.preview)),
-                            f"{_committed_tree(repo)}+{evidence.digest(kept)}")
+                            evidence.version(_committed_tree(repo), kept))
                         unproven += unlooked
                         if not unlooked:
                             checks.append("the agent previewed the committed change, opened the before, after "

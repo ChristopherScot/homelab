@@ -582,6 +582,11 @@ def digest(evidence_dir: Path) -> str:
     return h.hexdigest()
 
 
+def version(tree: str, evidence_dir: Path) -> str:
+    """Which version of the change a render shows: the git tree of the code, and the seed and scenarios."""
+    return f"{tree}+{digest(evidence_dir)}"
+
+
 def screens_from(report: dict | None) -> list[dict]:
     """What the agent's report says it saw on each page."""
     screens = ((report or {}).get("output") or {}).get("screens")
