@@ -460,13 +460,19 @@ if [ "$SOURCE" = desloppify ]; then
   fi
 fi
 
+audit_for() { printf '%s' "${1%.json}.audit.jsonl"; }
+preview_for() { printf '%s' "${1%.json}.preview"; }
+
 run_once() {
+  local audit
+  audit=$(audit_for "$report")
+  : > "$audit"
   "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" "$HERE/run.py" \
     --repo "$REPO" --dir "$dir" --branch "$branch" \
     --integration-branch "$INTEGRATION_BRANCH" \
     --source "$SOURCE" "${task_args[@]}" \
     --state-dir "$SOURCE_STATE" \
-    --audit "$STATE_DIR/audit-$(date +%Y%m%d).jsonl" \
+    --audit "$audit" \
     --max-cost "${QUALITY_AGENT_MAX_COST:-${DESLOP_MAX_COST_USD:-50}}" \
     --timeout "${QUALITY_AGENT_TIMEOUT:-${DESLOP_TIMEOUT_S:-7200}}" \
     > "$report"

@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -38,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, ContextManager
 
+import prompts
 from procs import RUNNER_SECRETS, run_group, scrubbed_env
 from untrusted import as_code, as_code_block, as_text
 
@@ -51,6 +53,9 @@ STOP_GRACE_S = 15
 USERS_ENV = "QUALITY_EVIDENCE_USERS"
 DEFAULT_VIEWPORTS = ({"name": "desktop", "width": 1280, "height": 900},
                      {"name": "mobile", "width": 390, "height": 844})
+PREVIEW_ENV = "QUALITY_EVIDENCE_PREVIEW"
+VISIBLE_CHANGE = 0.001
+SAW_CHARS = 500
 COMPONENTS = (".tsx", ".jsx")
 STYLESHEETS = (".css", ".scss")
 UI_SUFFIXES = COMPONENTS + STYLESHEETS
@@ -490,16 +495,145 @@ def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[
     return _read_users(users_file, wanted)
 
 
-def preview(project_dir: Path, config: EvidenceConfig, out: Path) -> list[dict]:
-    """Seed and render the scenarios on the change alone, so the agent can look before the gate does."""
-    scenarios = load_scenarios(project_dir / config.dir)
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
+def preview(project_dir: Path, base_project_dir: Path, config: EvidenceConfig, out: Path,
+            version: str) -> Outcome:
+    """Render the agent's scenarios without its change and with it, as the gate will, so it can look first.
+
+    Writes the manifest the gate reads back: which version of the change was rendered and, for each
+    shot, the before, after and diff images the agent is to open and how much of the page changed."""
+    agent_dir = project_dir / config.dir
+    kept = out.with_name(out.name + "-agent")
+    if kept.is_dir() and not agent_dir.is_dir():
+        _restore(kept, agent_dir)
+    shutil.rmtree(kept, ignore_errors=True)
+    if not agent_dir.is_dir():
+        raise NoEvidence(f"there is no {config.dir} with a seed and scenarios to render")
+    shutil.copytree(agent_dir, kept)
+
+    @contextlib.contextmanager
+    def base():
+        yield base_project_dir
+
     try:
-        users = _seed(config, project_dir, out / "users.json", {s["user"] for s in scenarios}, out / "servers.log")
-    except SeedFailed as exc:
-        raise exc.fault() from exc
-    return capture(config, project_dir, scenarios, users, out / "change", out / "servers.log")
+        outcome = judge(kept, project_dir, base, config, out, [])
+    finally:
+        _restore(kept, agent_dir)
+    if outcome.summary:
+        Manifest(version, {shot["id"]: {**{kind: shot[kind] for kind in ("before", "after", "diff") if shot.get(kind)},
+                                        "changed_ratio": shot.get("changed_ratio")}
+                           for shot in outcome.summary["shots"]}).write(out)
+    return outcome
+
+
+def _restore(kept: Path, agent_dir: Path) -> None:
+    shutil.rmtree(agent_dir, ignore_errors=True)
+    shutil.copytree(kept, agent_dir)
+    shutil.rmtree(kept)
+
+
+@dataclass
+class Manifest:
+    """What the agent's preview rendered: the version of the change, and each shot's images and diff."""
+    version: str
+    shots: dict[str, dict]
+
+    FILE = "shots.json"
+
+    def write(self, out: Path) -> None:
+        (out / self.FILE).write_text(json.dumps(dataclasses.asdict(self), indent=2))
+
+    @classmethod
+    def read(cls, out: Path) -> Manifest | None:
+        try:
+            data = json.loads((out / cls.FILE).read_text())
+            return cls(str(data["version"]), dict(data["shots"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+
+def describe_preview(outcome: Outcome) -> str:
+    """What the preview tells the agent: each page's images to open, and what the gate would refuse."""
+    blocks = []
+    for shot in outcome.summary["shots"]:
+        lines = [f"{shot['id']}: {shot['path']} ({shot['viewport']})"]
+        if shot.get("before_error"):
+            lines.append(f"  not compared: without the change, {shot['before_error']}")
+        if shot.get("changed_ratio") is not None:
+            lines.append(f"  {shot['changed_ratio']:.2%} of pixels differ"
+                         + ("" if visibly_changed(shot["changed_ratio"]) else " (no visible change)"))
+        lines += [f"  {kind}: {shot[kind]}" for kind in ("before", "after", "diff") if shot.get(kind)]
+        lines += [f"  new console error: {e}" for e in shot.get("new_console_errors") or []]
+        lines += [f"  request failing only with the change: {r}" for r in shot.get("new_failed_requests") or []]
+        blocks.append("\n".join(lines))
+    refused = "\n".join(f"- {problem}" for problem in outcome.problems) or "- nothing"
+    return prompts.render("evidence-preview", shots="\n\n".join(blocks), refused=refused)
+
+
+def visibly_changed(ratio: float | None) -> bool:
+    """Whether a page changed by more than rendering noise."""
+    return (ratio or 0) > VISIBLE_CHANGE
+
+
+def digest(evidence_dir: Path) -> str:
+    """A fingerprint of the agent's seed and scenarios, which git does not see."""
+    h = hashlib.sha256()
+    for path in sorted(p for p in evidence_dir.rglob("*") if p.is_file()):
+        h.update(path.relative_to(evidence_dir).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def version(tree: str, evidence_dir: Path) -> str:
+    """Which version of the change a render shows: the git tree of the code, and the seed and scenarios."""
+    return f"{tree}+{digest(evidence_dir)}"
+
+
+def screens_from(report: dict | None) -> list[dict]:
+    """What the agent's report says it saw on each page."""
+    screens = ((report or {}).get("output") or {}).get("screens")
+    return [s for s in screens if isinstance(s, dict)] if isinstance(screens, list) else []
+
+
+def attach_screens(summary: dict, screens: list[dict] | None) -> None:
+    """Put what the agent says it saw on each page beside that page's images in the PR."""
+    said = {s.get("shot"): s.get("saw") for s in screens or [] if isinstance(s, dict)}
+    for shot in summary["shots"]:
+        if isinstance(said.get(shot["id"]), str):
+            shot["saw"] = said[shot["id"]]
+
+
+def screens_problems(shots: list[dict], screens: list[dict] | None, opened: set[str],
+                     manifest: Manifest | None, version: str) -> list[str]:
+    """Why the agent cannot be said to have looked at the change it committed: no preview of that
+    version, an image of a compared page it never opened, a page it said nothing about, or a
+    "changed" that the diff it was shown contradicts."""
+    if manifest is None:
+        return ["the agent never rendered its pages with quality-evidence-preview, so it never saw them"]
+    if manifest.version != version:
+        return ["the agent's last preview rendered a different version of the change than the one it "
+                "committed, so it never saw what it committed"]
+    seen = {os.path.realpath(path) for path in opened}
+    said = {s.get("shot"): s for s in screens or [] if isinstance(s, dict)}
+    found = []
+    for shot in shots:
+        if shot.get("before_error") is not None:
+            continue
+        where = f"{shot['scenario']} ({shot['viewport']}, {shot['path']})"
+        previewed = manifest.shots.get(shot["id"])
+        if not previewed:
+            found.append(f"{where}: the agent never previewed this page")
+            continue
+        unopened = [kind for kind in ("before", "after", "diff")
+                    if previewed.get(kind) and os.path.realpath(previewed[kind]) not in seen]
+        if unopened:
+            found.append(f"{where}: the agent never opened its {', '.join(unopened)} image")
+        claim = said.get(shot["id"])
+        if not isinstance(claim, dict) or not isinstance(claim.get("changed"), bool) or not claim.get("saw"):
+            found.append(f"{where}: the agent did not say whether it changed and what it saw")
+        elif claim["changed"] != visibly_changed(previewed.get("changed_ratio")):
+            found.append(f"{where}: the agent says the page {'changed' if claim['changed'] else 'did not change'}, "
+                         f"but {(previewed.get('changed_ratio') or 0):.2%} of its pixels differed in the diff "
+                         "it was shown")
+    return found
 
 
 def judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager[Path]],
@@ -612,6 +746,9 @@ def render_testing(summary: dict, pr: int | str | None, repo: str, uploaded: set
         lines.append(title)
         if shot.get("before_error"):
             lines.append(f"- not compared: without the change, {as_text(shot['before_error'])}")
+        if shot.get("saw"):
+            saw = shot["saw"] if len(shot["saw"]) <= SAW_CHARS else shot["saw"][:SAW_CHARS] + "…"
+            lines.append(f"- the agent looked at the before, after and diff images and saw: {as_text(saw)}")
         lines += ["", "| Before | After | Diff |", "|---|---|---|",
                   "| " + " | ".join(cell(shot, k) for k in ("before", "after", "diff")) + " |", ""]
         for label, items in (("New console errors", shot.get("new_console_errors")),

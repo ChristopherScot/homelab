@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import date
 from pathlib import Path
@@ -118,21 +119,44 @@ def _exclude_evidence(repo: Path, profile: repo_profile.Profile) -> None:
 
 
 def cmd_evidence_preview(args) -> int:
-    """Seed and render the agent's scenarios on the change alone, so it can look before the gate does."""
+    """Render the agent's scenarios without its change and with it, so it can look before the gate does."""
     profile = repo_profile.load()
     config = evidence.EvidenceConfig.from_profile(profile.evidence)
     if not config:
         print("this project has no evidence configuration")
         return 1
+    base, out = os.environ.get(proofs.BASE_ENV), os.environ.get(evidence.PREVIEW_ENV)
+    if not base or not out:
+        print(f"{proofs.BASE_ENV} and {evidence.PREVIEW_ENV} must be set: the runner sets them for each run")
+        return 1
+    repo = Path(args.repo_dir)
     signal.signal(signal.SIGTERM, _exit_on_signal)
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
-        results = evidence.preview(Path(args.repo_dir) / profile.project_dir, config, Path(args.out))
-    except (evidence.NoEvidence, evidence.Inconclusive) as exc:
+        rendered = evidence.preview(repo / profile.project_dir, Path(base) / profile.project_dir, config, Path(out),
+                                    evidence.version(_working_tree(repo), repo / profile.project_dir / config.dir))
+    except (evidence.NoEvidence, evidence.Inconclusive, InfraError) as exc:
         print(f"no evidence: {exc}")
         return 1
-    print(json.dumps(results, indent=2))
+    if rendered.status != "compared":
+        print(f"no evidence: {rendered.reason}")
+        return 1
+    print(evidence.describe_preview(rendered))
     return 0
+
+
+def _working_tree(repo: Path) -> str:
+    """The git tree of the checkout as it stands, uncommitted and untracked files included, ignored ones not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp, "index"))}
+        for cmd in (["git", "read-tree", "HEAD"], ["git", "add", "-A"], ["git", "write-tree"]):
+            try:
+                step = procs.run_group(cmd, 300, cwd=repo, env=env)
+            except subprocess.TimeoutExpired as exc:
+                raise InfraError(f"{' '.join(cmd)} timed out") from exc
+            if step.returncode != 0:
+                raise InfraError(f"{' '.join(cmd)} failed: {step.stderr.strip()[-300:]}")
+    return step.stdout.strip()
 
 
 def _exit_on_signal(signum, _frame):
@@ -621,6 +645,25 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+def opened_files(audit: Path) -> set[str]:
+    """The files the agent's Read tool opened, from the run's audit log."""
+    opened = set()
+    for line in audit.read_text().splitlines() if audit.exists() else []:
+        entry = _json_or_none(line) or {}
+        if entry.get("tool") == "Read" and entry.get("allow"):
+            path = (_json_or_none(entry.get("detail") or "") or {}).get("file_path")
+            if path:
+                opened.add(path)
+    return opened
+
+
+def _committed_tree(repo: Path) -> str:
+    tree = _run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo)
+    if tree.returncode != 0:
+        raise InfraError(f"cannot read the committed tree: {_tail(tree, 3)}")
+    return tree.stdout.strip()
+
+
 def gate_verdict(problems: list[str], infra: str | None, unproven: list[str]) -> tuple[str, str]:
     """(outcome, reason). A definite problem with the change outweighs a step that could not run,
     which outweighs claims the agent did not prove."""
@@ -715,6 +758,18 @@ def cmd_gate(args) -> int:
                         problems += rendered.problems
                         checks.append(rendered.check())
                         evidence_summary = rendered.summary
+                        screens = evidence.screens_from(
+                            _json_or_none(Path(args.report).read_text()) if Path(args.report).exists() else None)
+                        evidence.attach_screens(rendered.summary, screens)
+                        unlooked = evidence.screens_problems(
+                            rendered.summary["shots"], screens, opened_files(Path(args.audit)),
+                            evidence.Manifest.read(Path(args.preview)),
+                            evidence.version(_committed_tree(repo), kept))
+                        unproven += unlooked
+                        if not unlooked:
+                            checks.append("the agent previewed the committed change, opened the before, after "
+                                          "and diff image of every compared page, and what it says changed "
+                                          "matches the diff it was shown")
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
@@ -904,6 +959,8 @@ def main() -> int:
     g.add_argument("--out", required=True)
     g.add_argument("--lang", choices=("ts", "go"), default="ts")
     g.add_argument("--report", required=True, help="the agent's report, whose claims the gate proves")
+    g.add_argument("--audit", required=True, help="the run's audit log, which shows what the agent looked at")
+    g.add_argument("--preview", required=True, help="the run's preview directory, which shows what the agent rendered")
     g.set_defaults(fn=cmd_gate)
 
     bt = sub.add_parser("base-tree", help="check out the base beside the clone and print its path")
@@ -952,9 +1009,8 @@ def main() -> int:
     ea.add_argument("--pr", required=True)
     ea.set_defaults(fn=cmd_evidence_assets)
 
-    ep = sub.add_parser("evidence-preview", help="render the agent's scenarios on the change alone")
+    ep = sub.add_parser("evidence-preview", help="render the agent's scenarios without its change and with it")
     ep.add_argument("--repo-dir", required=True)
-    ep.add_argument("--out", default="/tmp/quality-evidence-preview")
     ep.set_defaults(fn=cmd_evidence_preview)
 
     ec = sub.add_parser("evidence-clear", help="remove the agent's evidence from a reused clone")

@@ -898,4 +898,38 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("a non-object evidence section was accepted")
         except ValueError:
             pass
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    audit = t / "task.audit.jsonl"
+    audit.write_text("\n".join(json.dumps(e) for e in (
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/b.png"}), "allow": True},
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/a.png"}), "allow": True},
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/d.png"}), "allow": False},
+        {"tool": "Bash", "detail": "cat /p/d.png", "allow": True})) + "\nnot json\n")
+    assert quality.opened_files(audit) == {"/p/b.png", "/p/a.png"}, \
+        "only what the Read tool was allowed to open counts as looked at"
+    assert quality.opened_files(t / "missing.jsonl") == set()
+
+    repo = t / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (repo / "a.tsx").write_text("one")
+    (repo / ".git/info/exclude").write_text("/ignored/\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    assert quality._working_tree(repo) == quality._committed_tree(repo), "a clean checkout is its commit"
+    (repo / "ignored").mkdir()
+    (repo / "ignored/seed.ts").write_text("x")
+    assert quality._working_tree(repo) == quality._committed_tree(repo), "ignored files are not the change"
+    (repo / "b.tsx").write_text("new")
+    previewed = quality._working_tree(repo)
+    assert previewed != quality._committed_tree(repo), "an uncommitted file is part of what was rendered"
+    assert git("status", "--porcelain") == "?? b.tsx", "and working out the tree touched nothing"
+    git("add", "-A")
+    git("commit", "-qm", "change")
+    assert previewed == quality._committed_tree(repo), "a preview before committing is a preview of the commit"
 print("test_quality: repository profiles pinned")
