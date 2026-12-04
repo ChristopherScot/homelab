@@ -140,13 +140,12 @@ one-command shape; task/image-smoke.sh checks it inside the built image.
 ## Logs
 
 A worker pod is gone a day after it finishes (`ttlSecondsAfterFinished`),
-or at once when its Job is deleted. Its log outlives it in Loki. The
-monitoring stack's Alloy collectors (app-of-apps/apps/monitoring.yaml,
-`podLogsViaLoki`) tail every container in `claude-pods`, the
-`fetch-reference` init container included, and Loki
-(monitoring/loki.yaml) keeps what they send for 30 days
-(`retention_period: 720h`) whether the pod still exists or not. That is
-the retention policy: `kubectl logs` for a day, Loki for 30. The log is
+or at once when its Job is deleted, and `kubectl logs` with it. Its log
+outlives it in Loki. The monitoring stack's Alloy collectors
+(app-of-apps/apps/monitoring.yaml, `podLogsViaLoki`) tail every
+container in `claude-pods`, the `fetch-reference` init container
+included, and Loki (monitoring/loki.yaml, `retention_period`) keeps what
+they send for 30 days whether the pod still exists or not. The log is
 diagnostic history only: the dispatcher never reads it, recovery is the
 `stash:` checkpoint and the dispatcher's own records, and nothing
 reconstructs a worker's files from it.
@@ -156,16 +155,15 @@ What a line is found by:
 | Where | Name | Values | Comes from |
 |---|---|---|---|
 | stream label | `kaneo_stage` | `author`, `test`, `merge` | pod label, run-job.sh |
-| stream label | `kaneo_backend` | `job` (session pods carry no label) | pod label, job.yaml |
+| stream label | `kaneo_backend` | `job` | pod label, job.yaml |
 | structured metadata | `kaneo_task`, `kaneo_command` | one per card, one per attempt | pod labels, run-job.sh |
 | structured metadata | `pod` | one per pod | the collector |
-| JSON fields, every worker line | `task`, `stage`, `command`, `backend`, `host` | `backend` is `job` here and `session` on a session pod; `host` is the pod name | the worker |
+| JSON fields, every worker line | `task`, `stage`, `command`, `backend`, `host` | `backend` is `job` here and `session` on a session pod, which carries no label for it; `host` is the pod name | the worker |
 | JSON fields, Claude lines | `attempt`, `account`, `model` | `probe`, `work`, `personal`, `login` | the worker |
 
-Stage and backend have a handful of values and index streams. Task and
-command are unbounded over time and ride along as structured metadata,
-which Loki filters after the selector without a stream per run. The
-worker itself logs one `log/slog` JSON line per event: Claude's
+Why task and command are metadata rather than stream labels is at the
+mapping in app-of-apps/apps/monitoring.yaml. The worker itself logs one
+`log/slog` JSON line per event: Claude's
 session, text, tool calls and clipped tool results as they happen, and
 its own progress (checkout ready, each dispatcher report, the author
 checkpoint push, verdicts, account and model fallback, every failed
@@ -251,16 +249,19 @@ Logs, on 2026-12-04, with disposable Jobs (`run-job.sh --render`, task
   returned it 16 s after `kubectl delete job --cascade=foreground` had
   removed Job and pod.
 - A second Job, its init gate relaxed to the three directories the
-  bucket held that day, ran the worker to its expected HTTP 409 refusal
-  in under two seconds, and none of the worker's lines reached Loki: the
-  collector was tailing new files from their end. The
-  `onlyGatherNewLogLines` comment in app-of-apps/apps/monitoring.yaml
-  has the measurements and the fix.
+  bucket held that day, ran the worker to its expected HTTP 409 refusal,
+  and none of the worker's lines reached Loki: the collector was tailing
+  new files from their end. The `onlyGatherNewLogLines` comment in
+  app-of-apps/apps/monitoring.yaml has the measurement and the fix.
 - Not yet verified: the `kaneo_*` labels and a worker's startup lines end
-  to end, which need the collector change applied, and the streaming
+  to end, which need the collector change applied; the streaming
   worker's JSON lines from a Job, which need the task image rebuilt on
-  its new pin. The first worker Job after both land shows them, for
-  instance a disposable one as above with the first query under "Logs".
+  its new pin; and what a collector pod restart re-ingests under the new
+  setting, which that comment states as an expectation. The first worker
+  Job after the first two land shows them, for instance a disposable one
+  as above with the first query under "Logs". The third is a
+  `kubectl delete pod` of the alloy-logs pod on that Job's node once the
+  Job has finished, then a count of the Job's lines before and after.
 
 Not verified, and why:
 

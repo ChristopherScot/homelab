@@ -84,14 +84,16 @@ spec:
             # starting left nothing in Loki, and a pod printing a line
             # every 5 s lost its first line. A Kaneo worker's startup,
             # and any failure within its first seconds, is exactly what
-            # that loses. The value is consulted only for a file with no
-            # saved position, so flipping it re-reads nothing. The cost
-            # moves to a collector pod restart, which loses its positions
-            # and re-reads the node's files; Loki takes only the last
-            # hour or so of each stream again (older lines are rejected,
-            # exact duplicates still in memory dropped), so that is the
-            # bound on what repeats. Persisting the positions on a
-            # hostPath would remove even that; not done until it proves
+            # that loses. The cost moves to a collector pod restart,
+            # which loses its positions and re-reads the node's files.
+            # Expected, not yet measured: a stream still open in Loki
+            # takes only its last hour or so again (older lines are out
+            # of order, exact duplicates still in memory are dropped);
+            # the file of a pod that has finished, kept on the node until
+            # the pod is deleted, is re-ingested whole, since its stream
+            # is flushed and anything within reject_old_samples_max_age
+            # is accepted. Persisting the positions on a hostPath would
+            # remove that, and is the follow-up if a restart proves
             # noisy.
             onlyGatherNewLogLines: false
             # Kaneo worker identity, from the pod labels the worker Job
@@ -116,8 +118,7 @@ spec:
             # Redact common credential shapes before logs reach Loki. The
             # *arr apps log full URLs including ?apikey=... (upstream bug,
             # tracked for years); Grafana SA tokens (glsa_...) sometimes
-            # appear in error messages. Pattern: match query-param style
-            # apikey=hex and arbitrary glsa_ tokens. The Kaneo worker
+            # appear in error messages. The Kaneo worker
             # redacts its own GitHub and Anthropic tokens before logging,
             # but its pod also logs lines it did not write (the image
             # entrypoint, the reference-pull init container, tools that

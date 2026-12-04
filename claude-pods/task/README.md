@@ -24,7 +24,7 @@ replacement after the running commands finish.
 
 | File | Role |
 |---|---|
-| `Dockerfile` | the task image; every toolchain ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`), and its header says why the worker pin alone runs ahead |
+| `Dockerfile` | the task image; every toolchain ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
 | `entrypoint.sh` | with no arguments (the pool pod): clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle. With the worker's argv (`../worker/job.yaml`): seed skills, pre-trust the one commanded repository, exec `kaneo-worker` |
 | `image-smoke.sh` | run offline inside the built image by CI before it is published |
 | `image-cache.yaml` | keeps the current task image on one schedulable Linux/amd64 node for Spegel peers |
@@ -82,11 +82,9 @@ Against `../Dockerfile` at the commit this was split from.
 
 **Ahead of the session image, deliberately**
 
-- `kaneo-worker`: `KANEO_WORKER_REF` here is the streaming worker (one
-  JSON line per event, the run's identity on each; `../worker/README.md`,
-  "Logs"), while `../Dockerfile` stays at the worker the migration is
-  validated against. The Dockerfile header here says why and when the
-  split ends.
+- `kaneo-worker`: `KANEO_WORKER_REF` runs ahead of `../Dockerfile`'s, on
+  the streaming worker the Jobs run (`../worker/README.md`, "Logs").
+  Why, and when the split ends: the Dockerfile header here.
 
 **Moved** (the Dockerfile comment at each site says why)
 

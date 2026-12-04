@@ -46,7 +46,8 @@ metadata:
     # must never be counted, slept or adopted as either. Cleanup is
     # scoped the same way: kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker
     app: kaneo-worker
-    # Same as the pod template's, so `-l kaneo/backend=job` selects Jobs.
+    # Mirrored on the Job as run-job.sh mirrors stage, task and command,
+    # so Job and pod select alike.
     kaneo/backend: job
 spec:
   backoffLimit: 0
@@ -64,8 +65,6 @@ spec:
         # The execution backend, for the log collector: with the stage,
         # task and command labels run-job.sh adds, it is what a retained
         # line is found by once this pod is gone (README.md, "Logs").
-        # The session pods carry no such label; the worker's own lines
-        # say "backend":"session" there.
         kaneo/backend: job
     spec:
       restartPolicy: Never
@@ -143,14 +142,13 @@ spec:
           args: [unfilled-by-run-job.sh]
           env:
             # Names the backend in every line the worker logs. The worker
-            # has no default for it, so a launcher that forgets logs an
-            # empty value rather than a plausible wrong one. The
-            # dispatcher's session-pod launcher puts "session" in the
-            # worker's environment itself, which is why
-            # ../task/statefulset.yaml must not set this (a pool pod's
-            # worker is launched the same way), and why this Job, whose
-            # worker is PID 1 with no launcher above it, is the one place
-            # "job" can come from. tests/worker-job.sh holds both halves.
+            # has no default for it (its source at KANEO_WORKER_REF says
+            # why). The dispatcher's launch.sh sets "session" in the
+            # worker's environment on a session pod, and would on a pool
+            # pod, so ../task/statefulset.yaml must not set this; the
+            # worker here is PID 1 with no launcher above it, so this Job
+            # is the one place "job" can come from. tests/worker-job.sh
+            # holds both halves.
             - name: KANEO_WORKER_BACKEND
               value: job
             # Git identity for commits made by the stages. Same as the
