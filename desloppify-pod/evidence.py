@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -494,11 +495,6 @@ def _seed(config: EvidenceConfig, seed_dir: Path, users_file: Path, wanted: set[
     return _read_users(users_file, wanted)
 
 
-def visibly_changed(ratio: float | None) -> bool:
-    """Whether a page changed by more than rendering noise."""
-    return (ratio or 0) > VISIBLE_CHANGE
-
-
 def preview(project_dir: Path, base_project_dir: Path, config: EvidenceConfig, out: Path,
             version: str) -> Outcome:
     """Render the agent's scenarios without its change and with it, as the gate will, so it can look first.
@@ -507,8 +503,9 @@ def preview(project_dir: Path, base_project_dir: Path, config: EvidenceConfig, o
     shot, the before, after and diff images the agent is to open and how much of the page changed."""
     agent_dir = project_dir / config.dir
     kept = out.with_name(out.name + "-agent")
-    if kept.is_dir():
+    if kept.is_dir() and not agent_dir.is_dir():
         _restore(kept, agent_dir)
+    shutil.rmtree(kept, ignore_errors=True)
     if not agent_dir.is_dir():
         raise NoEvidence(f"there is no {config.dir} with a seed and scenarios to render")
     shutil.copytree(agent_dir, kept)
@@ -575,6 +572,20 @@ def describe_preview(outcome: Outcome) -> str:
 def visibly_changed(ratio: float | None) -> bool:
     """Whether a page changed by more than rendering noise."""
     return (ratio or 0) > VISIBLE_CHANGE
+
+
+def digest(evidence_dir: Path) -> str:
+    """A fingerprint of the agent's seed and scenarios, which git does not see."""
+    h = hashlib.sha256()
+    for path in sorted(p for p in evidence_dir.rglob("*") if p.is_file()):
+        h.update(path.relative_to(evidence_dir).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def screens_from(report: dict | None) -> list[dict]:
+    """What the agent's report says it saw on each page."""
+    screens = ((report or {}).get("output") or {}).get("screens")
+    return [s for s in screens if isinstance(s, dict)] if isinstance(screens, list) else []
 
 
 def attach_screens(summary: dict, screens: list[dict] | None) -> None:

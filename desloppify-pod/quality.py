@@ -133,8 +133,9 @@ def cmd_evidence_preview(args) -> int:
     signal.signal(signal.SIGTERM, _exit_on_signal)
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
+        version = f"{_working_tree(repo)}+{evidence.digest(repo / profile.project_dir / config.dir)}"
         rendered = evidence.preview(repo / profile.project_dir, Path(base) / profile.project_dir,
-                                    config, Path(out), _working_tree(repo))
+                                    config, Path(out), version)
     except (evidence.NoEvidence, evidence.Inconclusive, InfraError) as exc:
         print(f"no evidence: {exc}")
         return 1
@@ -150,7 +151,10 @@ def _working_tree(repo: Path) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp, "index"))}
         for cmd in (["git", "read-tree", "HEAD"], ["git", "add", "-A"], ["git", "write-tree"]):
-            step = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=300)
+            try:
+                step = procs.run_group(cmd, 300, cwd=repo, env=env)
+            except subprocess.TimeoutExpired as exc:
+                raise InfraError(f"{' '.join(cmd)} timed out") from exc
             if step.returncode != 0:
                 raise InfraError(f"{' '.join(cmd)} failed: {step.stderr.strip()[-300:]}")
     return step.stdout.strip()
@@ -755,14 +759,13 @@ def cmd_gate(args) -> int:
                         problems += rendered.problems
                         checks.append(rendered.check())
                         evidence_summary = rendered.summary
-                        report = _json_or_none(Path(args.report).read_text()) \
-                            if Path(args.report).exists() else None
-                        screens = ((report or {}).get("output") or {}).get("screens")
-                        screens = screens if isinstance(screens, list) else []
+                        screens = evidence.screens_from(
+                            _json_or_none(Path(args.report).read_text()) if Path(args.report).exists() else None)
                         evidence.attach_screens(rendered.summary, screens)
                         unlooked = evidence.screens_problems(
                             rendered.summary["shots"], screens, opened_files(Path(args.audit)),
-                            evidence.Manifest.read(Path(args.preview)), _committed_tree(repo))
+                            evidence.Manifest.read(Path(args.preview)),
+                            f"{_committed_tree(repo)}+{evidence.digest(kept)}")
                         unproven += unlooked
                         if not unlooked:
                             checks.append("the agent previewed the committed change, opened the before, after "

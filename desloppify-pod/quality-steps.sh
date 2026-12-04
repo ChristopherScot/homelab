@@ -239,7 +239,7 @@ quality_next_branch() {
 }
 
 quality_night() {
-  local published=0 attempted=0 started decision reports=() report_args
+  local published=0 attempted=0 started decision reports=() report_args publish_rc
   started=$(date +%s)
   QUALITY_NIGHT_ID="night-$started-$$"
   while :; do
@@ -268,8 +268,10 @@ quality_night() {
     echo "quality_task n=$((attempted + 1)) category=$QUALITY_CATEGORY agent_timeout_s=$QUALITY_AGENT_TIMEOUT agent_max_usd=$QUALITY_AGENT_MAX_COST"
     run_agent
     echo "task run rc=${rc:-unknown} report=$report"
-    quality_publish "$report" || return 1
+    quality_publish "$report"
+    publish_rc=$?
     rm -rf "$QUALITY_EVIDENCE_PREVIEW" "$QUALITY_EVIDENCE_PREVIEW-agent"
+    [ "$publish_rc" -eq 0 ] || return 1
     attempted=$((attempted + 1))
     if [ "$QUALITY_PUBLISHED" = 1 ]; then
       published=$((published + 1))

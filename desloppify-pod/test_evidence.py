@@ -189,6 +189,19 @@ with tempfile.TemporaryDirectory() as tmp:
     Path(tmp, evidence.Manifest.FILE).write_text("[]")
     assert evidence.Manifest.read(Path(tmp)) is None, "a manifest that is not one is no preview"
 
+with tempfile.TemporaryDirectory() as tmp:
+    seeds = Path(tmp)
+    (seeds / "seed.test.ts").write_text("one")
+    (seeds / "sub").mkdir()
+    (seeds / "sub" / "scenarios.json").write_text("[]")
+    first = evidence.digest(seeds)
+    assert evidence.digest(seeds) == first
+    (seeds / "seed.test.ts").write_text("two")
+    assert evidence.digest(seeds) != first, "a seed edited after the preview is a different version"
+
+assert evidence.screens_from({"output": {"screens": [looked, "junk"]}}) == [looked]
+assert evidence.screens_from({"output": {"screens": "x"}}) == [] and evidence.screens_from(None) == []
+
 summary = {"shots": [dict(shot), {**shot, "id": "other"}]}
 evidence.attach_screens(summary, [looked, {"shot": "other", "saw": 3}, "junk"])
 assert summary["shots"][0]["saw"] == "the header is now blue" and "saw" not in summary["shots"][1]
@@ -346,11 +359,15 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         assert all(Path(shown_files[k]).exists() for k in ("before", "after", "diff")), \
             "every image it lists is there to open"
         assert shown_files["changed_ratio"] == 0.0, shown_files
-        shutil.copytree(agent, t / "killed-copy")
         shutil.move(str(agent / "e"), str(t / "preview-agent"))
         assert evidence.preview(agent, base_tree, preview_config, t / "preview", "tree-1").status == "compared"
         assert (agent / "e" / "seed.sh").read_text() == "draft", \
             "a preview killed mid-render leaves the agent's files where the next one puts them back"
+        shutil.copytree(agent / "e", t / "preview-agent")
+        (agent / "e" / "seed.sh").write_text("edited after the kill")
+        assert evidence.preview(agent, base_tree, preview_config, t / "preview", "tree-1").status == "compared"
+        assert (agent / "e" / "seed.sh").read_text() == "edited after the kill", \
+            "but never over files the agent has since changed"
         print("test_evidence: judged real pages")
 else:
     print(f"test_evidence: SKIPPED the real-page tests: no node, or no playwright under {pw}")
