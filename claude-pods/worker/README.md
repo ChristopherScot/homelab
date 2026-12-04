@@ -137,6 +137,99 @@ tests/worker-job.sh drives the launcher against a fake kubectl and holds
 the invariants above; tests/task-entrypoint.sh covers the entrypoint's
 one-command shape; task/image-smoke.sh checks it inside the built image.
 
+## Logs
+
+A worker pod is gone a day after it finishes (`ttlSecondsAfterFinished`),
+or at once when its Job is deleted. Its log outlives it in Loki. The
+monitoring stack's Alloy collectors (app-of-apps/apps/monitoring.yaml,
+`podLogsViaLoki`) tail every container in `claude-pods`, the
+`fetch-reference` init container included, and Loki
+(monitoring/loki.yaml) keeps what they send for 30 days
+(`retention_period: 720h`) whether the pod still exists or not. That is
+the retention policy: `kubectl logs` for a day, Loki for 30. The log is
+diagnostic history only: the dispatcher never reads it, recovery is the
+`stash:` checkpoint and the dispatcher's own records, and nothing
+reconstructs a worker's files from it.
+
+What a line is found by:
+
+| Where | Name | Values | Comes from |
+|---|---|---|---|
+| stream label | `kaneo_stage` | `author`, `test`, `merge` | pod label, run-job.sh |
+| stream label | `kaneo_backend` | `job` (session pods carry no label) | pod label, job.yaml |
+| structured metadata | `kaneo_task`, `kaneo_command` | one per card, one per attempt | pod labels, run-job.sh |
+| structured metadata | `pod` | one per pod | the collector |
+| JSON fields, every worker line | `task`, `stage`, `command`, `backend`, `host` | `backend` is `job` here and `session` on a session pod; `host` is the pod name | the worker |
+| JSON fields, Claude lines | `attempt`, `account`, `model` | `probe`, `work`, `personal`, `login` | the worker |
+
+Stage and backend have a handful of values and index streams. Task and
+command are unbounded over time and ride along as structured metadata,
+which Loki filters after the selector without a stream per run. The
+worker itself logs one `log/slog` JSON line per event: Claude's
+session, text, tool calls and clipped tool results as they happen, and
+its own progress (checkout ready, each dispatcher report, the author
+checkpoint push, verdicts, account and model fallback, every failed
+attempt). A Job worker's lines appear once: the worker forwards to the
+container's stdout only when that is a different file from its own.
+
+Follow a run while it executes (or `kubectl logs -f job/<name>`):
+
+    {namespace="claude-pods", kaneo_backend="job"} | kaneo_command="<COMMAND>"
+
+Everything about one card, every stage and attempt, in order:
+
+    {namespace="claude-pods", kaneo_backend="job"} | kaneo_task="<task>"
+
+The same card on the session pods, once they run a worker that logs
+JSON (the session image is behind the task image on that; see
+../task/README.md):
+
+    {namespace="claude-pods", container="claude"} |= "<task>" | json | task="<task>"
+
+Why an attempt failed:
+
+    {namespace="claude-pods", kaneo_backend="job"} | kaneo_command="<COMMAND>" | json | level=~"WARN|ERROR"
+
+The messages to look for: `Claude attempt failed` (with `attempt`,
+`account`, `api_error`), `Claude probe confirmed work account quota` and
+`Claude account quota exhausted` (failover), `preserving author work` and
+`author work preserved` (the checkpoint push, with `sha`), `reported`
+(each report to the dispatcher, with its `event`), `command failed`.
+
+The reference pull, before the worker starts:
+
+    {namespace="claude-pods", container="fetch-reference"} | kaneo_command="<COMMAND>"
+
+Two attempts of one command are two pods with the same labels. The `pod`
+metadata, and the worker's `host` field, tell them apart:
+
+    {namespace="claude-pods", kaneo_backend="job"} | kaneo_command="<COMMAND>" | pod="<pod name>"
+
+Credentials: the worker replaces its GitHub token, Kaneo key and any
+`sk-ant-` token before a line leaves it, and the collector redacts
+GitHub and Anthropic token shapes again for the lines the worker did
+not write. Tool previews are clipped. Reference contents never reach
+the log: the init container prints the size and duration of the pull,
+not the files.
+
+Verified on 2026-12-04 with disposable Jobs (`run-job.sh --render`,
+task `disposable-loki-verify`, commands the dispatcher never issued):
+
+- The init container's line reached Loki 11 s after the Job was created,
+  while the pod was still running, and was still returned by the `pod`
+  metadata query 16 s after `kubectl delete job --cascade=foreground`
+  had removed Job and pod.
+- A second Job, with the init gate relaxed to the three directories the
+  bucket currently holds, ran the worker to its expected HTTP 409 refusal
+  in under two seconds. The collector first opened the worker's log file
+  a second after the worker had written and exited, and, tailing new
+  files from the end as the chart does by default, collected none of it;
+  a pod printing a line every five seconds lost its first line the same
+  way. `onlyGatherNewLogLines: false` in monitoring.yaml is the fix; the
+  comment there has the measurements and the cost. The first worker Job
+  after it lands is what shows the startup lines and the `kaneo_*`
+  labels end to end.
+
 ## Verified on the live cluster
 
 One run on 2026-11-28, with two deliberate differences from `job.yaml`
@@ -194,11 +287,6 @@ Not verified, and why:
   the worker may still have up to 180 s of grace to push its `stash:`
   checkpoint (seen live: Failed at once, with the pod still terminating
   and no retry pod).
-- **Every worker log line appears twice in `kubectl logs`.** The worker
-  writes to its stdout and to `/proc/1/fd/1` so that a worker exec'd
-  into a pool pod reaches the container log; when the worker is PID 1
-  those are the same pipe. Harmless, and the fix belongs in the worker:
-  skip the `/proc/1/fd/1` writer when `os.SameFile` says it is stdout.
 - **The worker is PID 1.** Nothing reaps orphans it did not spawn. Its
   tools run in their own process groups and are killed as groups, so
   stragglers are bounded by the pod's life, but a long test run that

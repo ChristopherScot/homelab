@@ -75,6 +75,27 @@ spec:
             excludeNamespaces:
               - ingress-nginx
               - kube-system
+            # Read a newly found log file from its start. The collector
+            # polls for new files every 10 s and the chart's default tails
+            # a new one from its end, so whatever a container wrote
+            # before it was found is never collected. Measured on
+            # 2026-12-04 with disposable Jobs in claude-pods: a worker
+            # that wrote three lines and exited within a second of
+            # starting left nothing in Loki, and a pod printing a line
+            # every 5 s lost its first line. A Kaneo worker's startup
+            # (and any failure within its first seconds) is exactly what
+            # that loses. This value is only consulted for a file with no
+            # saved position, so flipping it re-reads nothing: existing
+            # tailers keep their offsets through the config reload. The
+            # cost moves to a collector pod restart, which loses its
+            # positions (they live under /tmp/alloy in the container)
+            # and re-reads every file on the node: Loki rejects lines
+            # older than an hour behind each stream's newest entry
+            # (max_chunk_age/2) and drops exact duplicates still in the
+            # head block, so what repeats is bounded to about the last
+            # hour of each stream. Persisting the positions on a hostPath
+            # would remove even that; not done until it proves noisy.
+            onlyGatherNewLogLines: false
             # Kaneo worker identity, from the pod labels the worker Job
             # carries (claude-pods/worker/job.yaml). A worker pod is gone
             # within a day of finishing, so these are what a retained log
