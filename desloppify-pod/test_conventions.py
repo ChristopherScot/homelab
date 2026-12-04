@@ -68,6 +68,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     cut = conventions.render([("CLAUDE.md", "x" * 500)], limit=100)
     assert cut.count("x") < 120 and "only the start" in cut, "one CLAUDE.md larger than the limit is cut, and says so"
+    assert "git show origin/main:CLAUDE.md" in cut, "and names the command that reads the rest"
+    open_fence = conventions.render([("CLAUDE.md", "intro\n```\n" + "code line\n" * 50)], limit=120)
+    note = open_fence.index("only the start")
+    assert open_fence[:note].count("```") % 2 == 0, "a cut inside a code block closes it before the note"
+    assert all(line in ("intro", "```", "code line", "### `CLAUDE.md`", "") for line in open_fence[:note].split("\n")[:-1]), \
+        "the cut falls between lines"
     fences = conventions._expand("CLAUDE.md", "```\n~~~\n@projects/webapp/scripts/example.md\n```\n", read, 0, set())
     assert "EXAMPLE CONTENT" not in fences, "a fence closes only on the marker that opened it"
 

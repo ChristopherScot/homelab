@@ -76,12 +76,24 @@ def render(sections: list[tuple[str, str]], limit: int = MAX_CHARS) -> str:
             if shown:
                 left.append(path)
                 continue
-            block = block[:limit] + "\n\n" + prompts.render("conventions-cut", path=f"`{path}`", reviewed=REVIEWED)
+            block = _cut(block, limit) + "\n\n" + prompts.render("conventions-cut", path=path,
+                                                                    reviewed=REVIEWED)
         shown.append(block)
         used += len(block)
     if left:
         shown.append(prompts.render("conventions-more", paths=", ".join(f"`{p}`" for p in left), reviewed=REVIEWED))
     return "\n\n".join(shown)
+
+
+def _cut(block: str, limit: int) -> str:
+    """The block cut at the last whole line within the limit, with any code fence it leaves open closed."""
+    kept = block[:limit].rsplit("\n", 1)[0]
+    fence = None
+    for line in kept.split("\n"):
+        marker = FENCE.match(line)
+        if marker and fence in (None, marker.group(1)):
+            fence = None if fence else marker.group(1)
+    return kept + (f"\n{fence}" if fence else "")
 
 
 def _expand(path: str, text: str, read: Reader, depth: int, seen: set[str]) -> str:
