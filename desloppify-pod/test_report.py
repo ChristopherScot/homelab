@@ -89,9 +89,6 @@ with mock.patch.object(report.subprocess, "run",
 # rather than an extension) the search matched nothing and a killed run
 # reported four real PRs as lost. Asserted here against the prompt text
 # itself so the two cannot drift again.
-# Read run.py as text rather than importing it: run.py pulls in
-# claude_agent_sdk, which is not installed where these tests run.
-_run_src = (pathlib.Path(__file__).parent / "run.py").read_text()
 import prompts  # noqa: E402
 _told = prompts.render("desloppify", project="projects/webapp", repo="o/r", dir="/w", branch=RUN_BRANCH,
                        state_dir="/s", shell_contract="", integration_branch="quality-eval")
@@ -191,30 +188,6 @@ for _pl in ({}, {"pr_numbers": []}, {"pr_numbers": [None]},
     _o, _ = report.apply_pr_verification(dict(_pl), [])
     assert "pr_number" in _o and "pr_numbers" in _o, (
         f"{_pl} lost a field; the shell reads .pr_number unconditionally")
-
-# run.py must normalize BEFORE deciding whether to ask GitHub, or a
-# degenerate list suppresses the lookup there even though report.py
-# handles it correctly. Asserted against run.py's text, since importing
-# it needs the SDK -- the same instrument as the branch-prefix pin.
-assert "payload = report_mod.normalize_pr_fields(payload)" in _run_src, (
-    "run.py must call normalize_pr_fields before testing pr_numbers: a "
-    "raw truthiness check treats [None, None] as a reported PR and "
-    "skips prs_for_run, announcing 'no PR' over open work")
-_norm_at = _run_src.index("payload = report_mod.normalize_pr_fields(payload)")
-_decide_at = _run_src.index('if not payload.get("pr_numbers"):')
-assert _norm_at < _decide_at, (
-    "normalize_pr_fields must run before the pr_numbers test, not after")
-
-# The schema must not require the derived field. Requiring it is what
-# invited `pr_number: null` beside a populated pr_numbers.
-assert '"pr_number": {' not in _run_src, (
-    "pr_number must not be a schema property: declaring a field whose "
-    "description says to omit it is what invited a null scalar beside a "
-    "populated pr_numbers; additionalProperties:False makes it unsendable")
-assert '"required": ["outcome", "findings_resolved", "pr_numbers"]' in _run_src, (
-    "the report schema must require pr_numbers, not pr_number: the "
-    "scalar is derived in report.py, and requiring it asks the agent to "
-    "fill in a field that can contradict the list")
 
 print("test_report: pr field agreement pinned")
 

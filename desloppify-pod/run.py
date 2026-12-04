@@ -425,7 +425,7 @@ async def run(args: argparse.Namespace) -> int:
     return 0 if (result and not result.is_error) or pr_verified else 1
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Run one agent session on projects/webapp.")
     p.add_argument("--source", choices=("desloppify", "quality"),
                    default=os.environ.get("DESLOP_SOURCE", "desloppify"))
@@ -448,7 +448,11 @@ def main() -> int:
                    help="wall-clock limit for the whole run, in seconds")
     p.add_argument("--audit", default=os.environ.get("DESLOP_AUDIT_LOG"))
     p.add_argument("--verbose", action="store_true")
-    return asyncio.run(run(p.parse_args()))
+    return p.parse_args(argv)
+
+
+def main() -> int:
+    return asyncio.run(run(parse_args()))
 
 
 if __name__ == "__main__":

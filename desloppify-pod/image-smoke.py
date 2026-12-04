@@ -45,3 +45,60 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "gh stack add desloppify/webapp-1-" in told, \
         "the agent's cluster branches extend the run branch, or the runner cannot find their PRs"
 print(f"rendered the quality prompt for {', '.join(rendered)}, and the desloppify prompt")
+
+import asyncio  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+import claude_agent_sdk  # noqa: E402
+import jsonschema  # noqa: E402
+
+schema = run.REPORT_SCHEMA["schema"]
+jsonschema.validate({"outcome": "PROGRESS", "findings_resolved": ["f1"], "pr_numbers": [3]}, schema)
+for refused, why in (({"outcome": "PROGRESS", "findings_resolved": ["f1"], "pr_numbers": [3], "pr_number": 3},
+                      "pr_number is derived from pr_numbers, so the agent cannot send one to contradict it"),
+                     ({"outcome": "PROGRESS", "findings_resolved": ["f1"]}, "the agent must name its PRs, if none")):
+    try:
+        jsonschema.validate(refused, schema)
+        raise AssertionError(why)
+    except jsonschema.ValidationError:
+        pass
+
+
+class FakeSession:
+    """The agent session, ending with the structured output a run reports."""
+
+    def __init__(self, output):
+        self.output = output
+
+    def __call__(self, options):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def query(self, prompt):
+        pass
+
+    async def receive_response(self):
+        yield claude_agent_sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=True,
+                                             num_turns=1, session_id="s", structured_output=self.output)
+
+
+asked = []
+run.report_mod.prs_for_run = lambda repo, branch: asked.append(branch) or [17]
+os.environ.update(CLAUDE_CODE_OAUTH_TOKEN="x", GH_TOKEN="x")
+run.ClaudeSDKClient = FakeSession({"outcome": "BLOCKED", "findings_resolved": [], "pr_numbers": [None, None]})
+args = run.parse_args(["--source", "desloppify", "--repo", "o/r", "--dir", "/w", "--branch", "desloppify/webapp-1",
+                       "--state-dir", "/s", "--integration-branch", "t"])
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    code = asyncio.run(run.run(args))
+written = json.loads(out.getvalue())
+assert asked == ["desloppify/webapp-1"], \
+    "a report naming only null PRs is no PR: the run asks GitHub what its branch opened"
+assert written["pr_numbers"] == [17] and written["pr_number"] == 17 and written["pr_verified"] and code == 0, written
+print("a run that dies naming no real PR asks GitHub, and reports the PR it finds")
