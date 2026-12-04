@@ -68,8 +68,8 @@ for refused, why in (({"outcome": "PROGRESS", "findings_resolved": ["f1"], "pr_n
 class FakeSession:
     """The agent session, ending with the structured output a run reports."""
 
-    def __init__(self, output):
-        self.output = output
+    def __init__(self, output, is_error=True):
+        self.output, self.is_error = output, is_error
 
     def __call__(self, options):
         return self
@@ -84,7 +84,7 @@ class FakeSession:
         pass
 
     async def receive_response(self):
-        yield claude_agent_sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=True,
+        yield claude_agent_sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=self.is_error,
                                              num_turns=1, session_id="s", structured_output=self.output)
 
 
@@ -102,3 +102,14 @@ assert asked == ["desloppify/webapp-1"], \
     "a report naming only null PRs is no PR: the run asks GitHub what its branch opened"
 assert written["pr_numbers"] == [17] and written["pr_number"] == 17 and written["pr_verified"] and code == 0, written
 print("a run that dies naming no real PR asks GitHub, and reports the PR it finds")
+
+asked.clear()
+run.ClaudeSDKClient = FakeSession({"outcome": "PROGRESS", "findings_resolved": ["f1"], "pr_numbers": [5]},
+                                  is_error=False)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    code = asyncio.run(run.run(args))
+written = json.loads(out.getvalue())
+assert asked == [], "a run that names its PR is believed without asking GitHub"
+assert written["pr_numbers"] == [5] and written["pr_number"] == 5 and not written["pr_verified"] and code == 0, written
+print("a run that names its PR reports it as given")

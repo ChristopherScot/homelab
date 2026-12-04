@@ -57,7 +57,7 @@ ENV DESLOPPIFY_VENV=/opt/desloppify-venv
 RUN python3 -m venv "$DESLOPPIFY_VENV" \
     && "$DESLOPPIFY_VENV/bin/pip" install --no-cache-dir --upgrade pip \
     && "$DESLOPPIFY_VENV/bin/pip" install --no-cache-dir \
-         "desloppify[full]" claude-agent-sdk "zizmor==${ZIZMOR_VERSION}"
+         "desloppify[full]" claude-agent-sdk jsonschema "zizmor==${ZIZMOR_VERSION}"
 ENV PATH="/opt/desloppify-venv/bin:${PATH}"
 
 
