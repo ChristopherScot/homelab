@@ -182,7 +182,8 @@ quality_publish() {
 
   quality gate --repo-dir "$dir" --project "$PROJECT_PATH" --lang "$QUALITY_LANG" --task "$QUALITY_TASK" \
     --before "$QUALITY_NIGHT/findings.json" --base "$QUALITY_BASE" \
-    --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report"
+    --raw-dir "$QUALITY_NIGHT/after" --out "$QUALITY_NIGHT/gate.json" --report "$report" \
+    --audit "$(audit_for "$report")"
   rc=$?
   if [ "$rc" -ne 0 ]; then
     verdict=$(jq -r '.outcome // "failed"' "$QUALITY_NIGHT/gate.json" 2>/dev/null)

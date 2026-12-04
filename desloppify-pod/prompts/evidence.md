@@ -14,14 +14,20 @@ nothing a user sees to change, such as removing unused exports or types:
 render the pages that use those files, and a diff showing no change is the
 proof. A UI change without scenarios that render gets no PR.
 
-Run `quality-evidence-preview` to seed and render them on your change, then
-look at the screenshots it lists. Refine the seed until each page shows the
-state your change affects, not an empty page, an onboarding screen or a
-modal. Render every page your change touches. The runner seeds and renders
-the same scenarios without your change and with it: a page your change
-breaks, or a console error or failed request it adds, is refused. The PR
-shows the before, after and diff images, and lists the UI files you changed
-beside the pages you rendered.
+Run `quality-evidence-preview`. It seeds and renders every scenario without
+your change (from the base checkout) and with it, as the runner will, and lists
+a before, an after and a diff image for each page with how much of it changed.
+Open every one of those images with the Read tool and look at it. Refine the
+seed until each page shows the state your change affects, not an empty page,
+an onboarding screen or a modal, and render every page your change touches.
+
+Then report each page in `screens`: its shot id as the preview lists it,
+whether it visibly changed, and what you saw. The runner renders the pages
+again and checks that you opened the before, after and diff image of every
+page, and that what you say changed matches its own diff; if not, there is no
+PR. A page your change breaks, or a console error or failed request it adds,
+is refused. The PR shows the images and what you saw beside them, and lists
+the UI files you changed beside the pages you rendered.
 
 That directory is never committed: it is ignored, the runner moves it out
 before its checks, and a commit that includes it is refused. Your own type

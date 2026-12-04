@@ -92,6 +92,20 @@ REPORT_SCHEMA = {
                 "description": "Findings you deliberately left, and why.",
             },
             "summary": {"type": "string"},
+            "screens": {
+                "type": "array",
+                "description": "For each page you rendered, what you saw in its before, after and diff images.",
+                "items": {
+                    "type": "object",
+                    "required": ["shot", "changed", "saw"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "shot": {"type": "string", "description": "the shot id the preview lists"},
+                        "changed": {"type": "boolean", "description": "whether the page visibly changed"},
+                        "saw": {"type": "string", "description": "what the page shows, and what changed"},
+                    },
+                },
+            },
             "claims": {
                 "type": "array",
                 "description": (

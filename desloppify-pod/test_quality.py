@@ -898,4 +898,40 @@ with tempfile.TemporaryDirectory() as tmp:
             raise AssertionError("a non-object evidence section was accepted")
         except ValueError:
             pass
+
+import evidence  # noqa: E402
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    audit = t / "task.audit.jsonl"
+    audit.write_text("\n".join(json.dumps(e) for e in (
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/b.png"}), "allow": True},
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/a.png"}), "allow": True},
+        {"tool": "Read", "detail": json.dumps({"file_path": "/p/d.png"}), "allow": False},
+        {"tool": "Bash", "detail": "cat /p/d.png", "allow": True})) + "\nnot json\n")
+    assert quality.opened_files(audit) == {"/p/b.png", "/p/a.png"}, \
+        "only what the Read tool was allowed to open counts as looked at"
+    assert quality.opened_files(t / "missing.jsonl") == set()
+
+    saved = evidence.PREVIEW_DIR
+    evidence.PREVIEW_DIR = t / "preview"
+    evidence.PREVIEW_DIR.mkdir()
+    try:
+        files = {"before": "/p/b.png", "after": "/p/a.png", "diff": "/p/d.png"}
+        (evidence.PREVIEW_DIR / "shots.json").write_text(json.dumps({"home-desktop": files}))
+        report = t / "task.json"
+        report.write_text(json.dumps({"output": {"screens": [
+            {"shot": "home-desktop", "changed": True, "saw": "a blue header"}]}}))
+        summary = {"shots": [{"id": "home-desktop", "scenario": "home", "viewport": "desktop", "path": "/",
+                              "changed_ratio": 0.3}]}
+        [problem] = quality._screens_unproven(summary, report, audit)
+        assert "never opened its diff image" in problem, problem
+        assert summary["shots"][0]["saw"] == "a blue header", "what the agent saw goes beside the images in the PR"
+        with audit.open("a") as fh:
+            fh.write(json.dumps({"tool": "Read", "detail": json.dumps({"file_path": "/p/d.png"}), "allow": True}))
+        assert quality._screens_unproven(summary, report, audit) == []
+        report.write_text("{}")
+        assert "did not say" in quality._screens_unproven(summary, report, audit)[0]
+    finally:
+        evidence.PREVIEW_DIR = saved
 print("test_quality: repository profiles pinned")

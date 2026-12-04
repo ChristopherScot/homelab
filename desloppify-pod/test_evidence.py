@@ -1,6 +1,7 @@
 """Before/after evidence: what refuses a change, what is inconclusive, what the PR shows, and that it never lands in one."""
 
 import contextlib
+import json
 import os
 import shutil
 import signal
@@ -152,6 +153,26 @@ partial = evidence.render_testing(summary, 17193, "o/r", uploaded={"pr-17193-tut
 assert "desktop-before.png" not in partial and "desktop-after.png" in partial, "only uploaded images are linked"
 
 
+shot = {"id": "home-desktop", "scenario": "home", "viewport": "desktop", "path": "/", "changed_ratio": 0.2}
+files = {"before": "/p/b.png", "after": "/p/a.png", "diff": "/p/d.png"}
+looked = {"shot": "home-desktop", "changed": True, "saw": "the header is now blue"}
+assert evidence.screens_problems([shot], [looked], set(files.values()), {"home-desktop": files}) == [], \
+    "an agent that opened every image and describes the change it shows has looked"
+assert "never rendered" in evidence.screens_problems([shot], [looked], set(files.values()), None)[0]
+assert "never previewed" in evidence.screens_problems([shot], [looked], set(files.values()), {})[0]
+[unopened] = evidence.screens_problems([shot], [looked], {"/p/b.png", "/p/a.png"}, {"home-desktop": files})
+assert "never opened its diff image" in unopened, unopened
+[silent] = evidence.screens_problems([shot], [], set(files.values()), {"home-desktop": files})
+assert "did not say" in silent, silent
+[wrong] = evidence.screens_problems([shot], [{**looked, "changed": False}], set(files.values()),
+                                    {"home-desktop": files})
+assert "did not change" in wrong and "20.00%" in wrong, "a page that differs is not unchanged because the agent says so"
+assert evidence.screens_problems([{**shot, "changed_ratio": 0.0002}], [{**looked, "changed": False}],
+                                 set(files.values()), {"home-desktop": files}) == [], "rendering noise is no change"
+assert evidence.screens_problems([{**shot, "before_error": "Timeout"}], [], set(), {}) == [], \
+    "a page the base could not render has no before to look at"
+
+
 def judged(tmp: Path, seed: str, server: str, scenarios: str = '[{"name": "home", "path": "/", "user": "u", '
            '"viewports": [{"name": "desktop", "width": 400, "height": 300}]}]', reset: str = "true"):
     change, base, source = tmp / "change", tmp / "base", tmp / "kept"
@@ -273,6 +294,23 @@ if shutil.which("node") and Path(pw, "playwright").exists():
         refused = judged(t, seed, two)
         assert refused.status == "compared" and any("new trouble" in p for p in refused.problems), refused
         assert not any("boom" in p for p in refused.problems), "an error the base also logs is not the change's"
+        agent = t / "agent"
+        (agent / "e").mkdir(parents=True)
+        (agent / "e" / "scenarios.json").write_text('[{"name": "home", "path": "/", "user": "u", '
+                                                    '"viewports": [{"name": "desktop", "width": 400, "height": 300}]}]')
+        (agent / "e" / "seed.sh").write_text("draft")
+        before_preview = sorted((p.relative_to(agent).as_posix(), p.read_bytes()) for p in agent.rglob("*") if p.is_file())
+        base_tree = t / "base-tree"
+        base_tree.mkdir()
+        previewed = evidence.preview(agent, base_tree, evidence.EvidenceConfig(
+            dir="e", seed=seed, server=server, act_as={"env": "WHO"}, reset=("true",)), t / "preview")
+        assert previewed.status == "compared", previewed
+        assert sorted((p.relative_to(agent).as_posix(), p.read_bytes()) for p in agent.rglob("*") if p.is_file()) \
+            == before_preview, "the agent's seed and scenarios are back as it left them"
+        assert not (base_tree / "e").exists(), "and nothing is left in the base"
+        manifest = json.loads((t / "preview" / "shots.json").read_text())
+        assert set(manifest) == {"home-desktop"} and set(manifest["home-desktop"]) == {"before", "after", "diff"}, manifest
+        assert all(Path(f).exists() for f in manifest["home-desktop"].values()), "every image it lists is there to open"
         print("test_evidence: judged real pages")
 else:
     print(f"test_evidence: SKIPPED the real-page tests: no node, or no playwright under {pw}")

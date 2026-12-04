@@ -118,20 +118,44 @@ def _exclude_evidence(repo: Path, profile: repo_profile.Profile) -> None:
 
 
 def cmd_evidence_preview(args) -> int:
-    """Seed and render the agent's scenarios on the change alone, so it can look before the gate does."""
+    """Render the agent's scenarios without its change and with it, so it can look before the gate does."""
     profile = repo_profile.load()
     config = evidence.EvidenceConfig.from_profile(profile.evidence)
     if not config:
         print("this project has no evidence configuration")
         return 1
+    base = os.environ.get(proofs.BASE_ENV)
+    if not base:
+        print(f"{proofs.BASE_ENV} is not set: there is no checkout of the base to compare with")
+        return 1
     signal.signal(signal.SIGTERM, _exit_on_signal)
     signal.signal(signal.SIGHUP, _exit_on_signal)
     try:
-        results = evidence.preview(Path(args.repo_dir) / profile.project_dir, config, Path(args.out))
+        rendered = evidence.preview(Path(args.repo_dir) / profile.project_dir, Path(base) / profile.project_dir,
+                                    config, Path(args.out))
     except (evidence.NoEvidence, evidence.Inconclusive) as exc:
         print(f"no evidence: {exc}")
         return 1
-    print(json.dumps(results, indent=2))
+    if rendered.status != "compared":
+        print(f"no evidence: {rendered.reason}")
+        return 1
+    for shot in rendered.summary["shots"]:
+        print(f"\n{shot['id']}: {shot['path']} ({shot['viewport']})")
+        if shot.get("before_error"):
+            print(f"  not compared: without the change, {shot['before_error']}")
+        if shot.get("changed_ratio") is not None:
+            print(f"  {shot['changed_ratio']:.2%} of pixels differ"
+                  + ("" if evidence.visibly_changed(shot["changed_ratio"]) else " (no visible change)"))
+        for kind in ("before", "after", "diff"):
+            if shot.get(kind):
+                print(f"  {kind}: {shot[kind]}")
+        for label, items in (("new console errors", shot.get("new_console_errors")),
+                             ("requests failing only with the change", shot.get("new_failed_requests"))):
+            for item in items or []:
+                print(f"  {label}: {item}")
+    for problem in rendered.problems:
+        print(f"\nthe gate would refuse this: {problem}")
+    print("\nOpen every image listed above with the Read tool before you report what you saw.")
     return 0
 
 
@@ -621,6 +645,30 @@ def _base_project(repo: Path, base: str, project: str):
     return opened
 
 
+def opened_files(audit: Path) -> set[str]:
+    """The files the agent's Read tool opened, from the run's audit log."""
+    opened = set()
+    for line in audit.read_text().splitlines() if audit.exists() else []:
+        entry = _json_or_none(line) or {}
+        if entry.get("tool") == "Read" and entry.get("allow"):
+            path = (_json_or_none(entry.get("detail") or "") or {}).get("file_path")
+            if path:
+                opened.add(path)
+    return opened
+
+
+def _screens_unproven(summary: dict, report: Path, audit: Path) -> list[str]:
+    output = ((_json_or_none(report.read_text()) if report.exists() else None) or {}).get("output") or {}
+    screens = output.get("screens") if isinstance(output.get("screens"), list) else []
+    manifest_path = evidence.PREVIEW_DIR / "shots.json"
+    manifest = _json_or_none(manifest_path.read_text()) if manifest_path.exists() else None
+    said = {s.get("shot"): s.get("saw") for s in screens if isinstance(s, dict)}
+    for shot in summary["shots"]:
+        if isinstance(said.get(shot["id"]), str):
+            shot["saw"] = said[shot["id"]]
+    return evidence.screens_problems(summary["shots"], screens, opened_files(audit), manifest)
+
+
 def gate_verdict(problems: list[str], infra: str | None, unproven: list[str]) -> tuple[str, str]:
     """(outcome, reason). A definite problem with the change outweighs a step that could not run,
     which outweighs claims the agent did not prove."""
@@ -715,6 +763,11 @@ def cmd_gate(args) -> int:
                         problems += rendered.problems
                         checks.append(rendered.check())
                         evidence_summary = rendered.summary
+                        unlooked = _screens_unproven(rendered.summary, Path(args.report), Path(args.audit))
+                        unproven += unlooked
+                        if not unlooked:
+                            checks.append("the agent opened the before, after and diff image of every compared "
+                                          "page, and what it says changed matches the runner's diff")
         except (InfraError, OSError, subprocess.TimeoutExpired) as exc:
             infra = str(exc)
 
@@ -904,6 +957,7 @@ def main() -> int:
     g.add_argument("--out", required=True)
     g.add_argument("--lang", choices=("ts", "go"), default="ts")
     g.add_argument("--report", required=True, help="the agent's report, whose claims the gate proves")
+    g.add_argument("--audit", required=True, help="the run's audit log, which shows what the agent looked at")
     g.set_defaults(fn=cmd_gate)
 
     bt = sub.add_parser("base-tree", help="check out the base beside the clone and print its path")
@@ -954,7 +1008,7 @@ def main() -> int:
 
     ep = sub.add_parser("evidence-preview", help="render the agent's scenarios on the change alone")
     ep.add_argument("--repo-dir", required=True)
-    ep.add_argument("--out", default="/tmp/quality-evidence-preview")
+    ep.add_argument("--out", default=str(evidence.PREVIEW_DIR))
     ep.set_defaults(fn=cmd_evidence_preview)
 
     ec = sub.add_parser("evidence-clear", help="remove the agent's evidence from a reused clone")
