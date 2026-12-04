@@ -120,6 +120,7 @@ COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py des
 COPY desloppify-pod/quality.py desloppify-pod/findings.py desloppify-pod/ledger.py desloppify-pod/scorecard.py \
      desloppify-pod/planner.py desloppify-pod/gate.py desloppify-pod/repo_profile.py \
      desloppify-pod/evidence.py desloppify-pod/procs.py desloppify-pod/proofs.py desloppify-pod/untrusted.py desloppify-pod/prompts.py \
+     desloppify-pod/conventions.py \
      desloppify-pod/quality-steps.sh \
      desloppify-pod/fallowrc.json desloppify-pod/qlty.toml desloppify-pod/golangci.toml \
      /usr/local/share/desloppify-pod/
