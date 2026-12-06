@@ -121,21 +121,27 @@ spec:
             # environment. The Kaneo worker redacts both shapes from its
             # own lines before logging; this catches the lines it did not
             # write, and every other pod's.
+            # stage.replace rewrites only what the expression's capture
+            # groups match, not the whole match, so each expression is
+            # one group around the whole shape. Without the parentheses
+            # the stage matches and replaces nothing (measured on
+            # 2026-12-06, #271 and #272). claude-pods/tests/worker-job.sh
+            # holds the shape.
             extraLogProcessingStages: |-
               stage.replace {
-                expression = "apikey=[a-fA-F0-9]{32}"
+                expression = "(apikey=[a-fA-F0-9]{32})"
                 replace    = "apikey=REDACTED"
               }
               stage.replace {
-                expression = "glsa_[A-Za-z0-9_]{40,}"
+                expression = "(glsa_[A-Za-z0-9_]{40,})"
                 replace    = "glsa_REDACTED"
               }
               stage.replace {
-                expression = "gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}"
+                expression = "(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"
                 replace    = "GITHUB_TOKEN_REDACTED"
               }
               stage.replace {
-                expression = "sk-ant-[A-Za-z0-9_-]+"
+                expression = "(sk-ant-[A-Za-z0-9_-]+)"
                 replace    = "sk-ant-REDACTED"
               }
 

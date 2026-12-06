@@ -6,8 +6,8 @@
 # it out of every selector written for the session and pool pods, no
 # PVC, no seed key, no ordinal repo lists, and the retry and shutdown
 # settings the dispatcher-owned attempt model depends on; and that the
-# log collector maps the Job's labels and reads a new file from its
-# start.
+# log collector maps the Job's labels, reads a new file from its start,
+# and has redaction stages shaped so they replace.
 #
 # Run: claude-pods/tests/worker-job.sh
 set -uo pipefail
@@ -213,6 +213,19 @@ done
 for name in $(yq '.structuredMetadata[]' <<<"$podlogs"); do
   check "structured metadata $name is a label the collector makes" 1 "$(yq "[.labels | keys[] | select(. == \"$name\")] | length" <<<"$podlogs")"
 done
+#    The collector's redaction stages rewrite only what their capture
+#    groups match, not the whole match, so an expression without one is
+#    a stage that matches and replaces nothing, and the credential
+#    reaches Loki as written (#271, #272: measured with the stages as
+#    they stood). Each expression has to be one group around the whole
+#    shape. Alloy is not run here, so this holds the shape the
+#    measurement needed, not the replacement itself.
+expressions=$(yq -r '.extraLogProcessingStages' <<<"$podlogs" | sed -n 's/^ *expression *= *"\(.*\)" *$/\1/p')
+[ -n "$expressions" ] || { echo "FAIL: the collector has no stage.replace expression to check"; fail=1; }
+while read -r expression; do
+  [ -n "$expression" ] || continue
+  check "redaction expression $expression is one capture group around the whole shape" 1 "$(grep -cx '(.*)' <<<"$expression")"
+done <<<"$expressions"
 
 [ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps its log"
 exit "$fail"
