@@ -24,7 +24,7 @@ replacement after the running commands finish.
 
 | File | Role |
 |---|---|
-| `Dockerfile` | the task image; every ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
+| `Dockerfile` | the task image; every toolchain ARG pin it shares with `../Dockerfile` must match while both ship the worker (`../tests/image-pins.sh`) |
 | `entrypoint.sh` | with no arguments (the pool pod): clone the pod's repo list with the mounted token, seed skills, pre-trust the repos, idle. With the worker's argv (`../worker/job.yaml`): seed skills, pre-trust the one commanded repository, exec `kaneo-worker` |
 | `image-smoke.sh` | run offline inside the built image by CI before it is published |
 | `image-cache.yaml` | keeps the current task image on one schedulable Linux/amd64 node for Spegel peers |
@@ -53,7 +53,7 @@ evidence of peer service.
 
 Tests that need no image: `../tests/task-entrypoint.sh` (the boot script
 against a fake git and secrets tree), `../tests/image-pins.sh` (the two
-Dockerfiles agree on every pin they share) and `../tests/image-pinning.sh`
+Dockerfiles agree on every toolchain pin they share) and `../tests/image-pinning.sh`
 (the Application, kustomization and pull-policy invariants, now for three
 images).
 
@@ -63,9 +63,9 @@ Against `../Dockerfile` at the commit this was split from.
 
 **Kept, unchanged path**
 
-- `kaneo-worker` (same `KANEO_WORKER_REF`), `stage-author`, `stage-test`,
-  `stage-merge` with protocol marker 3, and `stop-kaneo-worker` as the
-  preStop hook with the same 180-second termination grace
+- `stage-author`, `stage-test`, `stage-merge` with protocol marker 3,
+  and `stop-kaneo-worker` as the preStop hook with the same 180-second
+  termination grace
 - `prompts/nightly-settings.json` at the worker's `NIGHTLY_SETTINGS`
   default
 - `lib/maintenance.sh` at the path the worker looks for
@@ -79,6 +79,12 @@ Against `../Dockerfile` at the commit this was split from.
 - credential handling and account failover: both live in the Go worker,
   which reads `/run/secrets/git/token`, `/run/secrets/kaneo/api-key` and
   `/run/secrets/claude/oauth-token{,-personal}`, exactly as before
+
+**Ahead of the session image, deliberately**
+
+- `kaneo-worker`: `KANEO_WORKER_REF` runs ahead of `../Dockerfile`'s, on
+  the streaming worker the Jobs run (`../worker/README.md`, "Logs").
+  Why, and when the split ends: the Dockerfile header here.
 
 **Moved** (the Dockerfile comment at each site says why)
 

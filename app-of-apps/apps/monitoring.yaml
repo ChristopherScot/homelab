@@ -75,19 +75,75 @@ spec:
             excludeNamespaces:
               - ingress-nginx
               - kube-system
+            # Read a newly found log file from its start. The collector
+            # polls for new files every 10 s and the chart's default tails
+            # a new one from its end, so whatever a container wrote
+            # before it was found is never collected. Measured on
+            # 2026-12-04 with disposable Jobs in claude-pods: a worker
+            # that wrote three lines and exited within a second of
+            # starting left nothing in Loki, and a pod printing a line
+            # every 5 s lost its first line. A Kaneo worker's startup,
+            # and any failure within its first seconds, is exactly what
+            # that loses. The cost moves to a collector pod restart,
+            # which loses its positions and re-reads the node's files.
+            # Expected, not yet measured (claude-pods/worker/README.md
+            # says how): a running pod's stream repeats only its recent
+            # window, a finished pod's file is re-ingested whole.
+            # Persisting the positions on a hostPath would remove that,
+            # and is the follow-up if a restart proves noisy.
+            onlyGatherNewLogLines: false
+            # Kaneo worker identity, from the pod labels the worker Job
+            # carries (claude-pods/worker/job.yaml). A worker pod is gone
+            # within a day of finishing, so these are what a retained log
+            # line is found by. Stage and backend have a handful of values
+            # each and stay stream labels. Task and command are one per
+            # card and per attempt, so structuredMetadata below names the
+            # two labels just made and the collector moves them off the
+            # stream into the entry's metadata, where Loki filters on
+            # them without a stream per run. The chart merges this map
+            # with its default (app_kubernetes_io_name).
+            # Queries: claude-pods/worker/README.md.
+            labels:
+              kaneo_stage: kaneo/stage
+              kaneo_backend: kaneo/backend
+              kaneo_task: kaneo/task
+              kaneo_command: kaneo/command
+            structuredMetadata:
+              kaneo_task: kaneo_task
+              kaneo_command: kaneo_command
             # Redact common credential shapes before logs reach Loki. The
             # *arr apps log full URLs including ?apikey=... (upstream bug,
             # tracked for years); Grafana SA tokens (glsa_...) sometimes
-            # appear in error messages. Pattern: match query-param style
-            # apikey=hex and arbitrary glsa_ tokens.
+            # appear in error messages. Any pod holding a GitHub or
+            # Anthropic credential (the Claude session pods, the
+            # dispatcher, the Kaneo worker Jobs) can echo it: an
+            # entrypoint, an init container, a tool printing its
+            # environment. The Kaneo worker redacts both shapes from its
+            # own lines before logging; this catches the lines it did not
+            # write, and every other pod's.
+            # stage.replace replaces each capture group with `replace`,
+            # not the whole match: Alloy's loki.process reference says the
+            # expression must contain capture groups. So each expression
+            # is one group around the whole shape. Without the
+            # parentheses every stage matched and replaced nothing, and
+            # the credential reached Loki as written (#271, #272).
+            # claude-pods/tests/worker-job.sh holds the shape.
             extraLogProcessingStages: |-
               stage.replace {
-                expression = "apikey=[a-fA-F0-9]{32}"
+                expression = "(apikey=[a-fA-F0-9]{32})"
                 replace    = "apikey=REDACTED"
               }
               stage.replace {
-                expression = "glsa_[A-Za-z0-9_]{40,}"
+                expression = "(glsa_[A-Za-z0-9_]{40,})"
                 replace    = "glsa_REDACTED"
+              }
+              stage.replace {
+                expression = "(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})"
+                replace    = "GITHUB_TOKEN_REDACTED"
+              }
+              stage.replace {
+                expression = "(sk-ant-[A-Za-z0-9_-]+)"
+                replace    = "sk-ant-REDACTED"
               }
 
           # Pick up any ServiceMonitor/PodMonitor/Probe CR in any namespace.
