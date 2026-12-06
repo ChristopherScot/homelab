@@ -121,12 +121,13 @@ spec:
             # environment. The Kaneo worker redacts both shapes from its
             # own lines before logging; this catches the lines it did not
             # write, and every other pod's.
-            # stage.replace rewrites only what the expression's capture
-            # groups match, not the whole match, so each expression is
-            # one group around the whole shape. Without the parentheses
-            # the stage matches and replaces nothing (measured on
-            # 2026-12-06, #271 and #272). claude-pods/tests/worker-job.sh
-            # holds the shape.
+            # stage.replace replaces each capture group with `replace`,
+            # not the whole match: Alloy's loki.process reference says the
+            # expression must contain capture groups. So each expression
+            # is one group around the whole shape. Without the
+            # parentheses every stage matched and replaced nothing, and
+            # the credential reached Loki as written (#271, #272).
+            # claude-pods/tests/worker-job.sh holds the shape.
             extraLogProcessingStages: |-
               stage.replace {
                 expression = "(apikey=[a-fA-F0-9]{32})"

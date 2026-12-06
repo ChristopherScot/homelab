@@ -213,18 +213,18 @@ done
 for name in $(yq '.structuredMetadata[]' <<<"$podlogs"); do
   check "structured metadata $name is a label the collector makes" 1 "$(yq "[.labels | keys[] | select(. == \"$name\")] | length" <<<"$podlogs")"
 done
-#    The collector's redaction stages rewrite only what their capture
-#    groups match, not the whole match, so an expression without one is
-#    a stage that matches and replaces nothing, and the credential
-#    reaches Loki as written (#271, #272: measured with the stages as
-#    they stood). Each expression has to be one group around the whole
-#    shape. Alloy is not run here, so this holds the shape the
-#    measurement needed, not the replacement itself.
-expressions=$(yq -r '.extraLogProcessingStages' <<<"$podlogs" | sed -n 's/^ *expression *= *"\(.*\)" *$/\1/p')
+#    The redaction stages: monitoring.yaml says at extraLogProcessingStages
+#    why each expression is one capture group around the whole shape
+#    (#271, #272). Alloy is not run here, so this holds that shape, not
+#    the replacement: exactly one group, nothing nested, nothing outside
+#    it, and not the non-capturing (?...) kind.
+stages=$(yq -r '.extraLogProcessingStages' <<<"$podlogs")
+expressions=$(sed -n 's/^ *expression *= *"\(.*\)" *$/\1/p' <<<"$stages")
+check "every stage.replace has an expression this test can read" "$(grep -c 'stage.replace' <<<"$stages")" "$(grep -c . <<<"$expressions")"
 [ -n "$expressions" ] || { echo "FAIL: the collector has no stage.replace expression to check"; fail=1; }
 while read -r expression; do
   [ -n "$expression" ] || continue
-  check "redaction expression $expression is one capture group around the whole shape" 1 "$(grep -cx '(.*)' <<<"$expression")"
+  check "redaction expression $expression is one capture group around the whole shape" 1 "$(grep -cx '([^?][^()]*)' <<<"$expression")"
 done <<<"$expressions"
 
 [ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps its log"
