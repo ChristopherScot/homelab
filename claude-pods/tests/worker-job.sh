@@ -216,18 +216,19 @@ done
 #    The redaction stages: monitoring.yaml says at extraLogProcessingStages
 #    why each expression is one capture group around the whole shape
 #    (#271, #272). Alloy is not run here, so this holds that shape, not
-#    the replacement: exactly one group, nothing nested, nothing outside
-#    it, and no "(?" prefix (the non-capturing kind replaces nothing,
-#    and no shape here needs a named group). Only stage.replace blocks
-#    are read; a stage of another kind needs its own reading.
+#    the replacement: exactly one group, no other parenthesis inside it
+#    (escaped or not; no shape here has one), nothing outside it, and
+#    no "(?" prefix (the non-capturing kind replaces nothing, and no
+#    shape here needs a named group). Only stage.replace blocks are
+#    read; a stage of another kind needs its own reading.
 stages=$(yq -r '.extraLogProcessingStages' <<<"$podlogs")
 expressions=$(sed -n '/^ *stage\.replace {/,/^ *}/ s/^ *expression *= *"\(.*\)" *$/\1/p' <<<"$stages")
 check "every stage.replace has an expression this test can read" "$(grep -c '^ *stage\.replace {' <<<"$stages")" "$(grep -c . <<<"$expressions")"
-[ -n "$expressions" ] || { echo "FAIL: the collector has no stage.replace expression to check"; fail=1; }
+[ "$(grep -c '^ *stage\.replace {' <<<"$stages")" -gt 0 ] || { echo "FAIL: the collector has no stage.replace block to check"; fail=1; }
 while read -r expression; do
   [ -n "$expression" ] || continue
   check "redaction expression $expression is one capture group around the whole shape" 1 "$(grep -cx '([^?()][^()]*)' <<<"$expression")"
 done <<<"$expressions"
 
-[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps its log"
+[ "$fail" -eq 0 ] && echo "PASS: run-job.sh creates one digest-pinned, PVC-free, distinctly labelled Job carrying the worker's exact argv, and the collector keeps and redacts its log"
 exit "$fail"
