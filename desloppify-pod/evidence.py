@@ -64,7 +64,6 @@ VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
            (re.compile(r"\b\d+(\.\d+)?\s?(ms|s)\b"), "<time>"),
            (re.compile(r"/\d+(?=[/?#\s]|$)"), "/N"),
-           (re.compile(r"\bcss-[0-9a-z]{4,10}\b"), "css-<hash>"),
            (re.compile(r"\d{4,}"), "N"))
 
 
@@ -101,6 +100,7 @@ class EvidenceConfig:
     hide: str = ""
     ignore_requests: tuple[str, ...] = ()
     render_when_deleted: tuple[str, ...] = ()
+    varying_messages: tuple[tuple[re.Pattern, str], ...] = ()
     agent_notes: str = ""
 
     @classmethod
@@ -118,6 +118,7 @@ class EvidenceConfig:
                    hide=", ".join(data.get("hide_selectors", ())),
                    ignore_requests=tuple(data.get("ignore_requests", ())),
                    render_when_deleted=tuple(data.get("render_when_deleted", ())),
+                   varying_messages=_varying(data.get("varying_messages", ())),
                    agent_notes=data.get("agent_notes", ""))
 
     def expand(self, command: str, port: int | None = None) -> str:
@@ -245,17 +246,29 @@ def _read_users(users_file: Path, wanted: set[str]) -> dict[str, str]:
     return {k: str(v) for k, v in users.items()}
 
 
-def _normalise(message: str) -> str:
-    for pattern, replacement in VARYING:
+def _varying(entries) -> tuple[tuple[re.Pattern, str], ...]:
+    """The profile's `varying_messages`: parts of this app's messages that differ between renders of the same page."""
+    parsed = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("pattern"), str) \
+                or not isinstance(entry.get("as"), str) or not entry.get("why"):
+            raise ValueError('evidence.varying_messages entries must be {"pattern": ..., "as": ..., "why": ...}')
+        parsed.append((re.compile(entry["pattern"]), entry["as"]))
+    return tuple(parsed)
+
+
+def _normalise(message: str, varying: tuple[tuple[re.Pattern, str], ...] = ()) -> str:
+    for pattern, replacement in (*varying, *VARYING):
         message = pattern.sub(replacement, message)
     return message
 
 
-def new_messages(before: list[str], after: list[str]) -> list[str]:
-    """Messages the change adds: ones the base never logged, or logged less than half as often."""
-    seen = Counter(_normalise(m) for m in before)
-    grew = {k for k, n in Counter(_normalise(m) for m in after).items() if n > 2 * seen[k]}
-    return sorted({m for m in after if _normalise(m) in grew})
+def new_messages(before: list[str], after: list[str], varying: tuple[tuple[re.Pattern, str], ...] = ()) -> list[str]:
+    """Messages the change adds: ones the base never logged, or logged less than half as often.
+    `varying` is the app's own noise, applied before the general kinds every app has."""
+    seen = Counter(_normalise(m, varying) for m in before)
+    grew = {k for k, n in Counter(_normalise(m, varying) for m in after).items() if n > 2 * seen[k]}
+    return sorted({m for m in after if _normalise(m, varying) in grew})
 
 
 def free_port() -> int:
@@ -367,7 +380,8 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
     return results
 
 
-def compare(before: list[dict], after: list[dict], diff_dir: Path) -> list[Comparison]:
+def compare(before: list[dict], after: list[dict], diff_dir: Path,
+            varying: tuple[tuple[re.Pattern, str], ...] = ()) -> list[Comparison]:
     """Pair the two sides' captures and say what the change did to each."""
     keyed = {b["id"]: b for b in before}
     found = []
@@ -380,8 +394,8 @@ def compare(before: list[dict], after: list[dict], diff_dir: Path) -> list[Compa
                        after_error=a.get("error"),
                        before_status=(b or {}).get("status"), after_status=a.get("status"))
         if b:
-            c.new_console_errors = new_messages(b.get("consoleErrors", []), a.get("consoleErrors", []))
-            c.new_failed_requests = new_messages(b.get("failedRequests", []), a.get("failedRequests", []))
+            c.new_console_errors = new_messages(b.get("consoleErrors", []), a.get("consoleErrors", []), varying)
+            c.new_failed_requests = new_messages(b.get("failedRequests", []), a.get("failedRequests", []), varying)
         if c.before and c.after:
             target = diff_dir / f"{a['id']}.png"
             with contextlib.suppress(ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
@@ -423,15 +437,16 @@ def problems(comparisons: list[Comparison]) -> list[str]:
     return found
 
 
-def _keep_repeated(comparisons: list[Comparison], again: list[Comparison]) -> None:
+def _keep_repeated(comparisons: list[Comparison], again: list[Comparison],
+                   varying: tuple[tuple[re.Pattern, str], ...] = ()) -> None:
     """Keep only the new messages a second render of the change also shows; one-off noise refuses nothing."""
     other = {c.id: c for c in again}
     for c in comparisons:
         o = other.get(c.id)
-        repeated_console = {_normalise(m) for m in (o.new_console_errors if o else [])}
-        repeated_requests = {_normalise(m) for m in (o.new_failed_requests if o else [])}
-        c.new_console_errors = [m for m in c.new_console_errors if _normalise(m) in repeated_console]
-        c.new_failed_requests = [m for m in c.new_failed_requests if _normalise(m) in repeated_requests]
+        repeated_console = {_normalise(m, varying) for m in (o.new_console_errors if o else [])}
+        repeated_requests = {_normalise(m, varying) for m in (o.new_failed_requests if o else [])}
+        c.new_console_errors = [m for m in c.new_console_errors if _normalise(m, varying) in repeated_console]
+        c.new_failed_requests = [m for m in c.new_failed_requests if _normalise(m, varying) in repeated_requests]
 
 
 def committed(files: list[str], project: str, config: EvidenceConfig) -> list[str]:
@@ -690,7 +705,7 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
                         "the side without it; console errors and failed requests are not compared")
         before = capture(config, base, scenarios, users, out / "before", log)
 
-    comparisons = compare(before, render_change("after"), out / "diff")
+    comparisons = compare(before, render_change("after"), out / "diff", config.varying_messages)
     if fallback:
         for c in comparisons:
             c.new_console_errors, c.new_failed_requests = [], []
@@ -699,7 +714,8 @@ def _judge(source: Path, change_dir: Path, base_dir: Callable[[], ContextManager
                                "so which errors are the change's cannot be told")
     found = problems(comparisons)
     if any(c.new_console_errors or c.new_failed_requests for c in comparisons):
-        _keep_repeated(comparisons, compare(before, render_change("after-again"), out / "diff-again"))
+        _keep_repeated(comparisons, compare(before, render_change("after-again"), out / "diff-again",
+                                            config.varying_messages), config.varying_messages)
         found = problems(comparisons)
     summary = {"status": "compared", "shots": [dataclasses.asdict(c) for c in comparisons], "ui": ui,
                "notes": [fallback] if fallback else [],
