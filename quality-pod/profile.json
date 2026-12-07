@@ -39,6 +39,13 @@
       "\\.hot-update\\.",
       "/__nextjs_"
     ],
+    "varying_messages": [
+      {
+        "pattern": "\\bcss-[0-9a-z]{4,10}(?=-[A-Za-z])",
+        "as": "css-<hash>",
+        "why": "In development Emotion embeds a source map with the file's absolute path in each style and hashes it, so the base worktree and the clone give the same warning different class names."
+      }
+    ],
     "render_when_deleted": [
       "src/app/page.tsx",
       "src/app/*/page.tsx",

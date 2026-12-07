@@ -17,16 +17,41 @@ CONFIG = evidence.EvidenceConfig(dir="src/__quality_evidence__", seed="true", se
                                  act_as={"env": "DEV_FAKE_USER_ID"}, env={"BASE": "http://localhost:{port}"},
                                  env_template=".env.template")
 
-assert evidence.new_messages(["GET localhost:3100/a 404 after 812ms"], ["GET localhost:3999/a 404 after 905ms"]) == [], \
+assert evidence.new_messages(["GET localhost:3100/a 404 after 812ms"], ["GET localhost:3999/a 404 after 905ms"], ()) == [], \
     "the same message with a different port or timing is not new"
-assert evidence.new_messages(["404 GET /api/x"], ["500 GET /api/x"]) == ["500 GET /api/x"], \
+assert evidence.new_messages(["404 GET /api/x"], ["500 GET /api/x"], ()) == ["500 GET /api/x"], \
     "a different status is a different failure"
-assert evidence.new_messages(["a"], ["a", "b"]) == ["b"]
-assert evidence.new_messages(["x"], ["x"] * 5) == ["x"], "an error that fires far more often is new"
-assert evidence.new_messages(["x", "x"], ["x"] * 3) == [], "one that fires about as often is not"
-assert evidence.new_messages(["GET /chunk/a1b2c3d4e5.js"], ["GET /chunk/9f8e7d6c5b.js"]) == []
-assert evidence.new_messages(["500 GET /api/series/3/sessions"], ["500 GET /api/series/8/sessions"]) == [], \
+assert evidence.new_messages(["a"], ["a", "b"], ()) == ["b"]
+assert evidence.new_messages(["x"], ["x"] * 5, ()) == ["x"], "an error that fires far more often is new"
+assert evidence.new_messages(["x", "x"], ["x"] * 3, ()) == [], "one that fires about as often is not"
+assert evidence.new_messages(["GET /chunk/a1b2c3d4e5.js"], ["GET /chunk/9f8e7d6c5b.js"], ()) == []
+assert evidence.new_messages(["500 GET /api/series/3/sessions"], ["500 GET /api/series/8/sessions"], ()) == [], \
     "a record id in a path is not what makes a failure new"
+import json  # noqa: E402
+
+app = evidence.EvidenceConfig.from_profile(
+    json.loads((Path(__file__).parent.parent / "quality-pod" / "profile.json").read_text())["evidence"])
+hydration = ('Warning: Prop `%s` did not match. Server: %s Client: %s%s className '
+             '"css-{} e1pn5hga1" "css-{} e1pn5hga1"\n    at div')
+base_side = [hydration.format("k2x9qa-InputSelect", "1v7mzt-InputSelect")]
+assert evidence.new_messages(base_side, [hydration.format("dqz7x2-InputSelect", "1dlig4k-InputSelect")],
+                             app.varying_messages) == [], \
+    "the app's profile makes Emotion's dev class hashes noise: they embed the checkout path"
+assert evidence.new_messages(base_side, [hydration.format("fwtyal-debugButtonStyles", "o6ykpc-debugButtonStyles")],
+                             app.varying_messages) != [], "a hydration warning on a different component is still new"
+assert evidence.new_messages(base_side, [hydration.format("123s-InputSelect", "1dlig4k-InputSelect")],
+                             app.varying_messages) == [], "a hash that looks like a timing is still a hash"
+assert evidence.new_messages(["css-loader failed"], ["css-modules failed"], app.varying_messages) != [], \
+    "a word that only looks like a class name is not noise"
+assert evidence.new_messages(base_side, [hydration.format("dqz7x2-InputSelect", "1dlig4k-InputSelect")], ()) != [], \
+    "without the profile's patterns, class names are compared as written"
+for bad in ([["x", "y"]], [{"pattern": "x", "as": "y"}], [{"pattern": "(", "as": "y", "why": "z"}]):
+    try:
+        evidence.EvidenceConfig.from_profile({"dir": "d", "seed": "s", "server": "x", "act_as": {"env": "U"},
+                                              "varying_messages": bad})
+        raise AssertionError(f"{bad} was accepted")
+    except ValueError:
+        pass
 
 for bad, why in (({"dir": "d", "seed": "s", "server": "x"}, "act_as is required"),
                  ({"dir": "d", "seed": "s", "server": "x", "act_as": {"cookie": "c"}}, "only env is supported")):
