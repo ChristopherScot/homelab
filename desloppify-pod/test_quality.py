@@ -965,6 +965,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "could not run" in outcome("exit 75"), "a check that could not run is no verdict"
     assert g("status", "--porcelain") == "" and not (repo.parent / ".repo-gate-base").exists(), \
         "the comparison leaves neither the clone nor a base checkout behind"
+    import argparse, contextlib, io
+    for command, code in (("true", 0), ("false", 3), ("exit 75", 3), ('test -n "$QUALITY_BASE"', 0)):
+        pf.write_text(json.dumps({"project": "app", "lang": "ts", "checks_after_setup": [command]}))
+        os.environ["DESLOP_PROFILE"] = str(pf)
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = quality.cmd_base_check(argparse.Namespace(repo_dir=str(repo)))
+        assert got == code, f"base-check of {command!r}: {got}, wanted {code}"
+    os.environ.pop("DESLOP_PROFILE")
+    pf.write_text(json.dumps({"project": "app", "lang": "ts", "checks_after_setup": ["true"],
+                              "tests_changed_since": "origin/main"}))
     ci = repo_profile.load(str(pf))
     assert quality._test_selection(ci, ["app/a.ts"]) == ["run", "--changed", "origin/main", "--passWithNoTests"], \
         "the tests are the ones CI selects, not only those related to this change"

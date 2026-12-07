@@ -81,11 +81,18 @@ quality_install_deps() {
 
 quality_prepare() {
   QUALITY_IDLE=""
+  QUALITY_STOP=""
   refresh_github_token || return 1
   QUALITY_NIGHT="$SOURCE_STATE/$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$QUALITY_NIGHT" || return 1
 
   quality_install_deps || return 1
+
+  local broken
+  if ! broken=$(quality base-check --repo-dir "$dir"); then
+    QUALITY_STOP=$(printf '%s' "$broken" | tr '\n"' '  ' | cut -c1-400)
+    return 0
+  fi
 
   quality refresh --repo "$REPO" --branch-prefix "$BRANCH_PREFIX/" --ledger "$QUALITY_LEDGER" \
     || echo "WARNING: could not refresh PR states; rejections since the last run are not yet applied"
@@ -257,6 +264,10 @@ quality_night() {
     esac
 
     quality_prepare || return 1
+    if [ -n "${QUALITY_STOP:-}" ]; then
+      echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"$QUALITY_STOP\""
+      break
+    fi
     if [ -n "$QUALITY_IDLE" ]; then
       echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"nothing left to plan\""
       break

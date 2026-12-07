@@ -99,7 +99,9 @@ def _checks_after_setup(repo: Path, profile: repo_profile.Profile, base: str) ->
 
     Only a check that fails with the change and passes without it refuses the change. One that
     could not run (exit 75), or that fails without the change too, means CI would fail whatever
-    the change did: no verdict, nothing charged, and no PR."""
+    the change did: no verdict and no PR. The base is compared with the test services as the change
+    set them up (its migrations and Hasura metadata), so a change to those is judged by them on both
+    sides; and a check that only looks at the changed files passes on the base, having none to look at."""
     env = {"QUALITY_BASE": base}
     for command in profile.checks_after_setup:
         step = _shell(command, repo, timeout=2400, env=env)
@@ -197,6 +199,30 @@ def _working_tree(repo: Path) -> str:
             if step.returncode != 0:
                 raise InfraError(f"{' '.join(cmd)} failed: {step.stderr.strip()[-300:]}")
     return step.stdout.strip()
+
+
+def cmd_base_check(args) -> int:
+    """Whether the base itself passes the checks that need the test services. A base that fails one
+    would fail every change on it in CI, so the night stops instead of spending agents on it."""
+    profile = repo_profile.load()
+    if not profile.checks_after_setup:
+        return 0
+    repo = Path(args.repo_dir)
+    try:
+        _profile_setup(repo, profile)
+        base = _run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        for command in profile.checks_after_setup:
+            step = _shell(command, repo, timeout=2400, env={"QUALITY_BASE": base})
+            if step.returncode == COULD_NOT_RUN:
+                print(f"`{command}` could not run on the base: {_tail(step, 4)}")
+                return 3
+            if step.returncode != 0:
+                print(f"the base ({base[:12]}) fails `{command}`, so CI fails every change on it: {_tail(step, 4)}")
+                return 3
+    except InfraError as exc:
+        print(f"the base could not be checked: {exc}")
+        return 3
+    return 0
 
 
 def cmd_ci_checks(args) -> int:
@@ -1079,6 +1105,10 @@ def main() -> int:
     ea.add_argument("--gate", required=True)
     ea.add_argument("--pr", required=True)
     ea.set_defaults(fn=cmd_evidence_assets)
+
+    bc = sub.add_parser("base-check", help="whether the base passes the checks that need the test services")
+    bc.add_argument("--repo-dir", required=True)
+    bc.set_defaults(fn=cmd_base_check)
 
     cc = sub.add_parser("ci-checks", help="run the checks that need the test services, as the gate will")
     cc.add_argument("--repo-dir", required=True)
