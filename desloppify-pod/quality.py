@@ -94,6 +94,14 @@ def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str
 COULD_NOT_RUN = 75
 
 
+def _run_check_after_setup(command: str, where: Path, base: str) -> tuple[str, subprocess.CompletedProcess]:
+    """Run one check that needs the test services and name its result: passed, failed, or could_not_run."""
+    step = _shell(command, where, timeout=2400, env={"QUALITY_BASE": base})
+    if step.returncode == 0:
+        return "passed", step
+    return ("could_not_run" if step.returncode == COULD_NOT_RUN else "failed"), step
+
+
 def _checks_after_setup(repo: Path, profile: repo_profile.Profile, base: str) -> tuple[list[str], list[str]]:
     """The checks that need the test services, which see the change's base as $QUALITY_BASE.
 
@@ -102,19 +110,18 @@ def _checks_after_setup(repo: Path, profile: repo_profile.Profile, base: str) ->
     the change did: no verdict and no PR. The base is compared with the test services as the change
     set them up (its migrations and Hasura metadata), so a change to those is judged by them on both
     sides; and a check that only looks at the changed files passes on the base, having none to look at."""
-    env = {"QUALITY_BASE": base}
     for command in profile.checks_after_setup:
-        step = _shell(command, repo, timeout=2400, env=env)
-        if step.returncode == 0:
+        result, step = _run_check_after_setup(command, repo, base)
+        if result == "passed":
             continue
-        if step.returncode == COULD_NOT_RUN:
+        if result == "could_not_run":
             raise InfraError(f"`{command}` could not run: {_tail(step, 4)}")
         tree = _base_worktree(repo, base)
         try:
-            without = _shell(command, tree, timeout=2400, env=env)
+            without_result, without = _run_check_after_setup(command, tree, base)
         finally:
             _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
-        if without.returncode != 0:
+        if without_result != "passed":
             raise InfraError(f"`{command}` fails without the change too, so CI fails on the base "
                              f"({base[:12]}) and no change can pass until it is fixed: {_tail(without, 4)}")
         return [f"`{command}` fails with the change and passes without it, as CI would: {_tail(step)}"], []
@@ -212,11 +219,11 @@ def cmd_base_check(args) -> int:
         _profile_setup(repo, profile)
         base = _run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
         for command in profile.checks_after_setup:
-            step = _shell(command, repo, timeout=2400, env={"QUALITY_BASE": base})
-            if step.returncode == COULD_NOT_RUN:
+            result, step = _run_check_after_setup(command, repo, base)
+            if result == "could_not_run":
                 print(f"`{command}` could not run on the base: {_tail(step, 4)}")
                 return 3
-            if step.returncode != 0:
+            if result == "failed":
                 print(f"the base ({base[:12]}) fails `{command}`, so CI fails every change on it: {_tail(step, 4)}")
                 return 3
     except InfraError as exc:
