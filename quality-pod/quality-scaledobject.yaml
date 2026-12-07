@@ -10,7 +10,7 @@ spec:
     apiVersion: apps/v1
     kind: StatefulSet
     name: quality
-  minReplicaCount: 0
+  minReplicaCount: 1
   maxReplicaCount: 1
   cooldownPeriod: 300
   triggers:
