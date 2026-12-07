@@ -255,19 +255,37 @@ Logs, on 2026-12-04, with disposable Jobs (`run-job.sh --render`, task
   new files from their end. The `onlyGatherNewLogLines` comment in
   app-of-apps/apps/monitoring.yaml has the measurement and the fix.
 
-Of the logs, not yet verified, each with the check that would verify it:
+On 2026-12-06 a disposable Alloy DaemonSet ran the PR's rendered pipeline
+on the live cluster. It selected worker pods and sent their logs to live Loki
+under a separate stream label. The tester ran the streaming worker binary
+from the proposed pin and a fast-exit Job that printed synthetic credentials.
+[Integration test and Loki query results](https://github.com/ChristopherScot/homelab/pull/270#issuecomment-7466451760)
 
-- The `kaneo_*` labels and a worker's startup lines end to end, which
-  need the collector change applied: the first worker Job after it
-  lands, for instance a disposable one as above, with the first query
-  under "Logs".
-- The streaming worker's JSON lines from a Job, which need the task
-  image rebuilt on its new pin: the same Job, with `| json` on that
-  query.
-- What a collector pod restart re-ingests under the new setting, which
-  the `onlyGatherNewLogLines` comment states as an expectation: once
-  that Job has finished, `kubectl delete pod` the alloy-logs pod on its
-  node, then count the Job's lines before and after.
+- Loki returned all five worker-pod lines and all eight fast-exit lines
+  15 seconds after both Jobs and pods were deleted. The startup JSON and
+  the documented queries worked. Of the Kaneo fields, only stage and
+  backend appeared as stream labels. Task, command and pod were queryable
+  as structured metadata.
+- All five synthetic credential shapes were redacted. The short lookalikes
+  used as controls stayed readable.
+- Restarting the disposable collector on the fast-exit Job's node caused
+  it to read the finished pod's file again. The query still returned eight
+  lines. That count measures query results for one file. It does not measure
+  cluster-wide ingest traffic or disk usage.
+
+Argo CD updated the production collector ConfigMap at 23:03 UTC on
+2026-12-06. The three collector pods stayed up. Across the hours immediately
+before and after that update, the median five-minute log volume returned by
+Loki for streams with a namespace label was about 0.79 MB in both windows.
+The median number of streams returning lines per five minutes was 136 before
+and 132 after. Loki's volume used about 9.4% of its capacity before the
+update and again the following day. These queries count stored log data.
+Re-sending entries that Loki deduplicates can still consume ingest capacity.
+
+The remaining production checks are the first worker Job's startup JSON
+through the deployed collector and ingest traffic during a collector
+restart under normal cluster load. The command and pod queries under
+"Logs" identify the Job.
 
 Not verified, and why:
 

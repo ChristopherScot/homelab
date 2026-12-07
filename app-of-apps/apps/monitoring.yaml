@@ -84,13 +84,12 @@ spec:
             # starting left nothing in Loki, and a pod printing a line
             # every 5 s lost its first line. A Kaneo worker's startup,
             # and any failure within its first seconds, is exactly what
-            # that loses. The cost moves to a collector pod restart,
-            # which loses its positions and re-reads the node's files.
-            # Expected, not yet measured (claude-pods/worker/README.md
-            # says how): a running pod's stream repeats only its recent
-            # window, a finished pod's file is re-ingested whole.
-            # Persisting the positions on a hostPath would remove that,
-            # and is the follow-up if a restart proves noisy.
+            # that loses.
+            # On 2026-12-06 a restarted disposable collector re-read
+            # a finished pod's file. Loki still returned eight lines.
+            # The worker README links the test. Check cluster-wide ingest
+            # and storage around production collector restarts before
+            # deciding whether to persist positions on each node.
             onlyGatherNewLogLines: false
             # Kaneo worker identity, from the pod labels the worker Job
             # carries (claude-pods/worker/job.yaml). A worker pod is gone
