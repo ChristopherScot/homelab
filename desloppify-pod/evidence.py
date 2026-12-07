@@ -65,6 +65,7 @@ VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
            (re.compile(r"\b\d+(\.\d+)?\s?(ms|s)\b"), "<time>"),
            (re.compile(r"/\d+(?=[/?#\s]|$)"), "/N"),
            (re.compile(r"\d{4,}"), "N"))
+Varying = tuple[tuple[re.Pattern, str], ...]
 
 
 class NoEvidence(Exception):
@@ -100,7 +101,7 @@ class EvidenceConfig:
     hide: str = ""
     ignore_requests: tuple[str, ...] = ()
     render_when_deleted: tuple[str, ...] = ()
-    varying_messages: tuple[tuple[re.Pattern, str], ...] = ()
+    varying_messages: "Varying" = ()
     agent_notes: str = ""
 
     @classmethod
@@ -246,24 +247,27 @@ def _read_users(users_file: Path, wanted: set[str]) -> dict[str, str]:
     return {k: str(v) for k, v in users.items()}
 
 
-def _varying(entries) -> tuple[tuple[re.Pattern, str], ...]:
+def _varying(entries) -> "Varying":
     """The profile's `varying_messages`: parts of this app's messages that differ between renders of the same page."""
     parsed = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("pattern"), str) \
                 or not isinstance(entry.get("as"), str) or not entry.get("why"):
             raise ValueError('evidence.varying_messages entries must be {"pattern": ..., "as": ..., "why": ...}')
-        parsed.append((re.compile(entry["pattern"]), entry["as"]))
+        try:
+            parsed.append((re.compile(entry["pattern"]), entry["as"]))
+        except re.error as exc:
+            raise ValueError(f"evidence.varying_messages: bad pattern {entry['pattern']!r}: {exc}") from exc
     return tuple(parsed)
 
 
-def _normalise(message: str, varying: tuple[tuple[re.Pattern, str], ...] = ()) -> str:
+def _normalise(message: str, varying: "Varying") -> str:
     for pattern, replacement in (*varying, *VARYING):
         message = pattern.sub(replacement, message)
     return message
 
 
-def new_messages(before: list[str], after: list[str], varying: tuple[tuple[re.Pattern, str], ...] = ()) -> list[str]:
+def new_messages(before: list[str], after: list[str], varying: "Varying") -> list[str]:
     """Messages the change adds: ones the base never logged, or logged less than half as often.
     `varying` is the app's own noise, applied before the general kinds every app has."""
     seen = Counter(_normalise(m, varying) for m in before)
@@ -380,8 +384,7 @@ def capture(config: EvidenceConfig, project_dir: Path, scenarios: list[dict], us
     return results
 
 
-def compare(before: list[dict], after: list[dict], diff_dir: Path,
-            varying: tuple[tuple[re.Pattern, str], ...] = ()) -> list[Comparison]:
+def compare(before: list[dict], after: list[dict], diff_dir: Path, varying: "Varying") -> list[Comparison]:
     """Pair the two sides' captures and say what the change did to each."""
     keyed = {b["id"]: b for b in before}
     found = []
@@ -437,8 +440,7 @@ def problems(comparisons: list[Comparison]) -> list[str]:
     return found
 
 
-def _keep_repeated(comparisons: list[Comparison], again: list[Comparison],
-                   varying: tuple[tuple[re.Pattern, str], ...] = ()) -> None:
+def _keep_repeated(comparisons: list[Comparison], again: list[Comparison], varying: "Varying") -> None:
     """Keep only the new messages a second render of the change also shows; one-off noise refuses nothing."""
     other = {c.id: c for c in again}
     for c in comparisons:
