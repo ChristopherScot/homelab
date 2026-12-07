@@ -78,22 +78,46 @@ def _shell(command: str, repo: Path, timeout: int = 1800, env: dict[str, str] | 
     return _run(["bash", "-c", command], cwd=repo, timeout=timeout, env=env)
 
 
-def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str], list[str]]:
-    """(problems, checks that ran) for the profile's checks, run in order from the repo root."""
-    for command in profile.checks:
-        step = _shell(command, repo, timeout=2400)
+def _run_checks(repo: Path, commands: tuple[str, ...], env: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """(problems, checks that ran) for profile checks, run in order from the repo root; the first failure stops them."""
+    for command in commands:
+        step = _shell(command, repo, timeout=2400, env=env)
         if step.returncode != 0:
             return [f"`{command}` fails: {_tail(step)}"], []
-    return [], ([", ".join(f"`{c}`" for c in profile.checks) + " pass"] if profile.checks else [])
+    return [], ([", ".join(f"`{c}`" for c in commands) + " pass"] if commands else [])
 
 
-def _ci_checks(repo: Path, profile: repo_profile.Profile, base: str) -> tuple[list[str], list[str]]:
-    """(problems, checks that ran) for the CI checks that need the test services, after setup."""
-    for command in profile.ci_checks:
-        step = _shell(command, repo, timeout=2400, env={"QUALITY_BASE": base})
-        if step.returncode != 0:
-            return [f"`{command}` fails, as it would in CI: {_tail(step)}"], []
-    return [], ([", ".join(f"`{c}`" for c in profile.ci_checks) + " pass"] if profile.ci_checks else [])
+def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str], list[str]]:
+    return _run_checks(repo, profile.checks)
+
+
+COULD_NOT_RUN = 75
+
+
+def _checks_after_setup(repo: Path, profile: repo_profile.Profile, base: str) -> tuple[list[str], list[str]]:
+    """The checks that need the test services, which see the change's base as $QUALITY_BASE.
+
+    Only a check that fails with the change and passes without it refuses the change. One that
+    could not run (exit 75), or that fails without the change too, means CI would fail whatever
+    the change did: no verdict, nothing charged, and no PR."""
+    env = {"QUALITY_BASE": base}
+    for command in profile.checks_after_setup:
+        step = _shell(command, repo, timeout=2400, env=env)
+        if step.returncode == 0:
+            continue
+        if step.returncode == COULD_NOT_RUN:
+            raise InfraError(f"`{command}` could not run: {_tail(step, 4)}")
+        tree = _base_worktree(repo, base)
+        try:
+            without = _shell(command, tree, timeout=2400, env=env)
+        finally:
+            _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+        if without.returncode != 0:
+            raise InfraError(f"`{command}` fails without the change too, so CI fails on the base "
+                             f"({base[:12]}) and no change can pass until it is fixed: {_tail(without, 4)}")
+        return [f"`{command}` fails with the change and passes without it, as CI would: {_tail(step)}"], []
+    checks = profile.checks_after_setup
+    return [], ([", ".join(f"`{c}`" for c in checks) + " pass, as in CI"] if checks else [])
 
 
 def _test_selection(profile: repo_profile.Profile, sources: list[str]) -> list[str]:
@@ -173,6 +197,28 @@ def _working_tree(repo: Path) -> str:
             if step.returncode != 0:
                 raise InfraError(f"{' '.join(cmd)} failed: {step.stderr.strip()[-300:]}")
     return step.stdout.strip()
+
+
+def cmd_ci_checks(args) -> int:
+    """Run the profile's checks that need the test services, as the gate will, against $QUALITY_BASE."""
+    profile = repo_profile.load()
+    base = os.environ.get("QUALITY_BASE")
+    if not profile.checks_after_setup:
+        print("this project has no checks that need the test services")
+        return 0
+    if not base:
+        print("QUALITY_BASE is not set: the runner sets it to the commit your change is based on")
+        return 1
+    repo = Path(args.repo_dir)
+    try:
+        _profile_setup(repo, profile)
+        problems, ran = _checks_after_setup(repo, profile, base)
+    except InfraError as exc:
+        print(f"no verdict: {exc}")
+        return 1
+    for line in problems or ran:
+        print(line)
+    return 1 if problems else 0
 
 
 def _exit_on_signal(signum, _frame):
@@ -621,11 +667,11 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
         return problems, checks, None
 
     sources = _related_sources(repo, project, changed)
-    if not sources and not profile.ci_checks and not profile.tests_changed_since:
+    if not sources and not profile.checks_after_setup and not profile.tests_changed_since:
         checks.append("tests not run: no remaining TS/JS file changed")
         return [], checks, None
     _profile_setup(repo, profile)
-    problems, ran = _ci_checks(repo, profile, base)
+    problems, ran = _checks_after_setup(repo, profile, base)
     checks += ran
     if problems:
         return problems, checks, None
@@ -1033,6 +1079,10 @@ def main() -> int:
     ea.add_argument("--gate", required=True)
     ea.add_argument("--pr", required=True)
     ea.set_defaults(fn=cmd_evidence_assets)
+
+    cc = sub.add_parser("ci-checks", help="run the checks that need the test services, as the gate will")
+    cc.add_argument("--repo-dir", required=True)
+    cc.set_defaults(fn=cmd_ci_checks)
 
     ep = sub.add_parser("evidence-preview", help="render the agent's scenarios without its change and with it")
     ep.add_argument("--repo-dir", required=True)

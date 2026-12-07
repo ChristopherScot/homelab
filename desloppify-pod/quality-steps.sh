@@ -108,6 +108,7 @@ quality_prepare() {
   QUALITY_TASK="$QUALITY_NIGHT/task.json"
   cp "$QUALITY_TASK" "$QUALITY_PENDING" || return 1
   QUALITY_BASE=$(git -C "$dir" rev-parse HEAD) || return 1
+  export QUALITY_BASE
   QUALITY_CATEGORY=$(jq -r '.category' "$QUALITY_TASK")
   QUALITY_BASE_DIR=$(quality base-tree --repo-dir "$dir" --base "$QUALITY_BASE") || return 1
   export QUALITY_BASE_DIR

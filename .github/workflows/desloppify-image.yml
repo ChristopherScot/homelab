@@ -17,6 +17,7 @@ on:
       - 'desloppify-pod/prompts/**'
       - 'desloppify-pod/github-app-token'
       - 'desloppify-pod/quality-evidence-preview'
+      - 'desloppify-pod/quality-ci-checks'
       - 'claude-pods/lib/claude-account.sh'
       - '.github/workflows/desloppify-image.yml'
   pull_request:
@@ -31,6 +32,7 @@ on:
       - 'desloppify-pod/prompts/**'
       - 'desloppify-pod/github-app-token'
       - 'desloppify-pod/quality-evidence-preview'
+      - 'desloppify-pod/quality-ci-checks'
       - 'claude-pods/lib/claude-account.sh'
       - '.github/workflows/desloppify-image.yml'
   workflow_dispatch:

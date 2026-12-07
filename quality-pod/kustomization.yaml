@@ -12,6 +12,8 @@ configMapGenerator:
       - profile.json
       - evidence-reset.test.ts
       - codegen-check.sh
+      - eslint-changed.sh
+      - hasura-admin-secret.sh
 images:
   - name: ghcr.io/christopherscot/desloppify-pod
     newTag: latest

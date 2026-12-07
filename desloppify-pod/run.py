@@ -206,7 +206,8 @@ def _ts_verification(profile: repo_profile.Profile) -> str:
                  if profile.tests_changed_since
                  else f"yarn vitest {gate.command(gate.VITEST_RELATED)} <changed files>")
     tests = [(c, f"from {where}, once") for c in profile.setup] + \
-        [(c, "from the repo root, as CI does") for c in profile.ci_checks] + \
+        ([("quality-ci-checks", "the rest of what CI checks on the pull request")]
+         if profile.checks_after_setup else []) + \
         [(selection, f"from {where}")]
     return _sections(
         prompts.render("commit-first", checks_note=prompts.render("notes-ts"),
