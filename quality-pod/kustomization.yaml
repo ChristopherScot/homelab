@@ -11,6 +11,7 @@ configMapGenerator:
     files:
       - profile.json
       - evidence-reset.test.ts
+      - codegen-check.sh
 images:
   - name: ghcr.io/christopherscot/desloppify-pod
     newTag: latest

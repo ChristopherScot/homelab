@@ -73,9 +73,9 @@ def _scope(project: str) -> Scope:
     return Scope(project=project, excluded=EXCLUDED + repo_profile.load().exclude)
 
 
-def _shell(command: str, repo: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
+def _shell(command: str, repo: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """A profile command, run with bash from the repository root."""
-    return _run(["bash", "-c", command], cwd=repo, timeout=timeout)
+    return _run(["bash", "-c", command], cwd=repo, timeout=timeout, env=env)
 
 
 def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str], list[str]]:
@@ -85,6 +85,22 @@ def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str
         if step.returncode != 0:
             return [f"`{command}` fails: {_tail(step)}"], []
     return [], ([", ".join(f"`{c}`" for c in profile.checks) + " pass"] if profile.checks else [])
+
+
+def _ci_checks(repo: Path, profile: repo_profile.Profile, base: str) -> tuple[list[str], list[str]]:
+    """(problems, checks that ran) for the CI checks that need the test services, after setup."""
+    for command in profile.ci_checks:
+        step = _shell(command, repo, timeout=2400, env={"QUALITY_BASE": base})
+        if step.returncode != 0:
+            return [f"`{command}` fails, as it would in CI: {_tail(step)}"], []
+    return [], ([", ".join(f"`{c}`" for c in profile.ci_checks) + " pass"] if profile.ci_checks else [])
+
+
+def _test_selection(profile: repo_profile.Profile, sources: list[str]) -> list[str]:
+    """The tests to run for a change: CI's own selection when the profile names it, else the related ones."""
+    if profile.tests_changed_since:
+        return [*gate.VITEST_CHANGED, profile.tests_changed_since, "--passWithNoTests"]
+    return [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
 
 
 def _profile_setup(repo: Path, profile: repo_profile.Profile) -> None:
@@ -183,8 +199,8 @@ def cmd_install(args) -> int:
     return 0
 
 
-def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
-    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
+def _run(cmd: list[str], cwd: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1", **(env or {})})
 
 
 def _json_or_none(text: str) -> dict | None:
@@ -605,17 +621,26 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
         return problems, checks, None
 
     sources = _related_sources(repo, project, changed)
-    if not sources:
+    if not sources and not profile.ci_checks and not profile.tests_changed_since:
         checks.append("tests not run: no remaining TS/JS file changed")
         return [], checks, None
     _profile_setup(repo, profile)
+    problems, ran = _ci_checks(repo, profile, base)
+    checks += ran
+    if problems:
+        return problems, checks, None
+    if not sources and not profile.tests_changed_since:
+        checks.append("tests not run: no remaining TS/JS file changed")
+        return [], checks, None
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     vitest = _vitest(repo / project)
-    related = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
+    related = _test_selection(profile, sources)
     first = _run_tests(vitest, repo / project, related, raw_dir / "tests-change.log")
     if first.ok:
-        checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")
+        checks.append(f"vitest passes for the tests CI runs (changed since {profile.tests_changed_since})"
+                      if profile.tests_changed_since
+                      else f"vitest passes for tests related to {len(sources)} changed file(s)")
         return [], checks, None
 
     again = _run_tests(vitest, repo / project, related, raw_dir / "tests-change-rerun.log")

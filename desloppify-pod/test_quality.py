@@ -932,4 +932,31 @@ with tempfile.TemporaryDirectory() as tmp:
     git("add", "-A")
     git("commit", "-qm", "change")
     assert previewed == quality._committed_tree(repo), "a preview before committing is a preview of the commit"
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    pf = t / "profile.json"
+    pf.write_text(json.dumps({"project": "app", "lang": "ts", "ci_checks": ['test "$QUALITY_BASE" = abc123'],
+                              "tests_changed_since": "origin/main"}))
+    ci = repo_profile.load(str(pf))
+    assert ci.ci_checks == ('test "$QUALITY_BASE" = abc123',) and ci.tests_changed_since == "origin/main"
+    problems, ran = quality._ci_checks(t, ci, "abc123")
+    assert problems == [] and ran, "a CI check sees the change's base as $QUALITY_BASE"
+    problems, _ = quality._ci_checks(t, ci, "other")
+    assert problems and "as it would in CI" in problems[0], problems
+    assert quality._test_selection(ci, ["app/a.ts"]) == ["run", "--changed", "origin/main", "--passWithNoTests"], \
+        "the tests are the ones CI selects, not only those related to this change"
+    pf.write_text(json.dumps({"project": "app", "lang": "ts"}))
+    assert quality._test_selection(repo_profile.load(str(pf)), ["app/a.ts"]) == \
+        ["related", "--run", "--passWithNoTests", "app/a.ts"]
+    for bad in ({"tests_changed_since": "--all"}, {"tests_changed_since": 3}, {"ci_checks": "x"}):
+        pf.write_text(json.dumps({"project": "app", "lang": "ts", **bad}))
+        try:
+            repo_profile.load(str(pf))
+            raise AssertionError(f"{bad} was accepted")
+        except ValueError:
+            pass
+app = repo_profile.load(str(Path(__file__).parent.parent / "quality-pod" / "profile.json"))
+assert app.tests_changed_since == "origin/main" and any("codegen-check.sh" in c for c in app.ci_checks) \
+    and any("lint:eslint" in c for c in app.ci_checks), "the app's gate runs what its CI runs"
 print("test_quality: repository profiles pinned")
