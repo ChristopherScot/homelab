@@ -27,6 +27,14 @@ assert evidence.new_messages(["x", "x"], ["x"] * 3) == [], "one that fires about
 assert evidence.new_messages(["GET /chunk/a1b2c3d4e5.js"], ["GET /chunk/9f8e7d6c5b.js"]) == []
 assert evidence.new_messages(["500 GET /api/series/3/sessions"], ["500 GET /api/series/8/sessions"]) == [], \
     "a record id in a path is not what makes a failure new"
+hydration = ('Warning: Prop `%s` did not match. Server: %s Client: %s%s className '
+             '"css-{} e1pn5hga1" "css-{} e1pn5hga1"\n    at div')
+assert evidence.new_messages([hydration.format("k2x9qa-InputSelect", "1v7mzt-InputSelect")],
+                             [hydration.format("dqz7x2-InputSelect", "1dlig4k-InputSelect")]) == [], \
+    "Emotion's dev class hashes embed the checkout path, so the base names the same warning differently"
+assert evidence.new_messages([hydration.format("k2x9qa-InputSelect", "1v7mzt-InputSelect")],
+                             [hydration.format("fwtyal-debugButtonStyles", "o6ykpc-debugButtonStyles")]) != [], \
+    "a hydration warning on a different component is still new"
 
 for bad, why in (({"dir": "d", "seed": "s", "server": "x"}, "act_as is required"),
                  ({"dir": "d", "seed": "s", "server": "x", "act_as": {"cookie": "c"}}, "only env is supported")):

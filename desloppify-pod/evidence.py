@@ -64,6 +64,7 @@ VARYING = ((re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
            (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
            (re.compile(r"\b\d+(\.\d+)?\s?(ms|s)\b"), "<time>"),
            (re.compile(r"/\d+(?=[/?#\s]|$)"), "/N"),
+           (re.compile(r"\bcss-[0-9a-z]{4,10}\b"), "css-<hash>"),
            (re.compile(r"\d{4,}"), "N"))
 
 
