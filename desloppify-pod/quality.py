@@ -73,18 +73,67 @@ def _scope(project: str) -> Scope:
     return Scope(project=project, excluded=EXCLUDED + repo_profile.load().exclude)
 
 
-def _shell(command: str, repo: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
+def _shell(command: str, repo: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """A profile command, run with bash from the repository root."""
-    return _run(["bash", "-c", command], cwd=repo, timeout=timeout)
+    return _run(["bash", "-c", command], cwd=repo, timeout=timeout, env=env)
+
+
+def _run_checks(repo: Path, commands: tuple[str, ...], env: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """(problems, checks that ran) for profile checks, run in order from the repo root; the first failure stops them."""
+    for command in commands:
+        step = _shell(command, repo, timeout=2400, env=env)
+        if step.returncode != 0:
+            return [f"`{command}` fails: {_tail(step)}"], []
+    return [], ([", ".join(f"`{c}`" for c in commands) + " pass"] if commands else [])
 
 
 def _profile_checks(repo: Path, profile: repo_profile.Profile) -> tuple[list[str], list[str]]:
-    """(problems, checks that ran) for the profile's checks, run in order from the repo root."""
-    for command in profile.checks:
-        step = _shell(command, repo, timeout=2400)
-        if step.returncode != 0:
-            return [f"`{command}` fails: {_tail(step)}"], []
-    return [], ([", ".join(f"`{c}`" for c in profile.checks) + " pass"] if profile.checks else [])
+    return _run_checks(repo, profile.checks)
+
+
+COULD_NOT_RUN = 75
+
+
+def _run_check_after_setup(command: str, where: Path, base: str) -> tuple[str, subprocess.CompletedProcess]:
+    """Run one check that needs the test services and name its result: passed, failed, or could_not_run."""
+    step = _shell(command, where, timeout=2400, env={"QUALITY_BASE": base})
+    if step.returncode == 0:
+        return "passed", step
+    return ("could_not_run" if step.returncode == COULD_NOT_RUN else "failed"), step
+
+
+def _checks_after_setup(repo: Path, profile: repo_profile.Profile, base: str) -> tuple[list[str], list[str]]:
+    """The checks that need the test services, which see the change's base as $QUALITY_BASE.
+
+    Only a check that fails with the change and passes without it refuses the change. One that
+    could not run (exit 75), or that fails without the change too, means CI would fail whatever
+    the change did: no verdict and no PR. The base is compared with the test services as the change
+    set them up (its migrations and Hasura metadata), so a change to those is judged by them on both
+    sides; and a check that only looks at the changed files passes on the base, having none to look at."""
+    for command in profile.checks_after_setup:
+        result, step = _run_check_after_setup(command, repo, base)
+        if result == "passed":
+            continue
+        if result == "could_not_run":
+            raise InfraError(f"`{command}` could not run: {_tail(step, 4)}")
+        tree = _base_worktree(repo, base)
+        try:
+            without_result, without = _run_check_after_setup(command, tree, base)
+        finally:
+            _run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo)
+        if without_result != "passed":
+            raise InfraError(f"`{command}` fails without the change too, so CI fails on the base "
+                             f"({base[:12]}) and no change can pass until it is fixed: {_tail(without, 4)}")
+        return [f"`{command}` fails with the change and passes without it, as CI would: {_tail(step)}"], []
+    checks = profile.checks_after_setup
+    return [], ([", ".join(f"`{c}`" for c in checks) + " pass, as in CI"] if checks else [])
+
+
+def _test_selection(profile: repo_profile.Profile, sources: list[str]) -> list[str]:
+    """The tests to run for a change: CI's own selection when the profile names it, else the related ones."""
+    if profile.tests_changed_since:
+        return [*gate.VITEST_CHANGED, profile.tests_changed_since, "--passWithNoTests"]
+    return [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
 
 
 def _profile_setup(repo: Path, profile: repo_profile.Profile) -> None:
@@ -159,6 +208,52 @@ def _working_tree(repo: Path) -> str:
     return step.stdout.strip()
 
 
+def cmd_base_check(args) -> int:
+    """Whether the base itself passes the checks that need the test services. A base that fails one
+    would fail every change on it in CI, so the night stops instead of spending agents on it."""
+    profile = repo_profile.load()
+    if not profile.checks_after_setup:
+        return 0
+    repo = Path(args.repo_dir)
+    try:
+        _profile_setup(repo, profile)
+        base = _run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+        for command in profile.checks_after_setup:
+            result, step = _run_check_after_setup(command, repo, base)
+            if result == "could_not_run":
+                print(f"`{command}` could not run on the base: {_tail(step, 4)}")
+                return 3
+            if result == "failed":
+                print(f"the base ({base[:12]}) fails `{command}`, so CI fails every change on it: {_tail(step, 4)}")
+                return 3
+    except InfraError as exc:
+        print(f"the base could not be checked: {exc}")
+        return 3
+    return 0
+
+
+def cmd_ci_checks(args) -> int:
+    """Run the profile's checks that need the test services, as the gate will, against $QUALITY_BASE."""
+    profile = repo_profile.load()
+    base = os.environ.get("QUALITY_BASE")
+    if not profile.checks_after_setup:
+        print("this project has no checks that need the test services")
+        return 0
+    if not base:
+        print("QUALITY_BASE is not set: the runner sets it to the commit your change is based on")
+        return 1
+    repo = Path(args.repo_dir)
+    try:
+        _profile_setup(repo, profile)
+        problems, ran = _checks_after_setup(repo, profile, base)
+    except InfraError as exc:
+        print(f"no verdict: {exc}")
+        return 1
+    for line in problems or ran:
+        print(line)
+    return 1 if problems else 0
+
+
 def _exit_on_signal(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -183,8 +278,8 @@ def cmd_install(args) -> int:
     return 0
 
 
-def _run(cmd: list[str], cwd: Path, timeout: int = 1800) -> subprocess.CompletedProcess:
-    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1"})
+def _run(cmd: list[str], cwd: Path, timeout: int = 1800, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    return procs.run_group(cmd, timeout, cwd=cwd, env={**os.environ, "DO_NOT_TRACK": "1", **(env or {})})
 
 
 def _json_or_none(text: str) -> dict | None:
@@ -605,17 +700,26 @@ def _verify_ts(repo: Path, project: str, changed: list[str], base: str,
         return problems, checks, None
 
     sources = _related_sources(repo, project, changed)
-    if not sources:
+    if not sources and not profile.checks_after_setup and not profile.tests_changed_since:
         checks.append("tests not run: no remaining TS/JS file changed")
         return [], checks, None
     _profile_setup(repo, profile)
+    problems, ran = _checks_after_setup(repo, profile, base)
+    checks += ran
+    if problems:
+        return problems, checks, None
+    if not sources and not profile.tests_changed_since:
+        checks.append("tests not run: no remaining TS/JS file changed")
+        return [], checks, None
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     vitest = _vitest(repo / project)
-    related = [*gate.VITEST_RELATED, "--passWithNoTests", *sources]
+    related = _test_selection(profile, sources)
     first = _run_tests(vitest, repo / project, related, raw_dir / "tests-change.log")
     if first.ok:
-        checks.append(f"vitest passes for tests related to {len(sources)} changed file(s)")
+        checks.append(f"vitest passes for the tests CI runs (changed since {profile.tests_changed_since})"
+                      if profile.tests_changed_since
+                      else f"vitest passes for tests related to {len(sources)} changed file(s)")
         return [], checks, None
 
     again = _run_tests(vitest, repo / project, related, raw_dir / "tests-change-rerun.log")
@@ -1008,6 +1112,14 @@ def main() -> int:
     ea.add_argument("--gate", required=True)
     ea.add_argument("--pr", required=True)
     ea.set_defaults(fn=cmd_evidence_assets)
+
+    bc = sub.add_parser("base-check", help="whether the base passes the checks that need the test services")
+    bc.add_argument("--repo-dir", required=True)
+    bc.set_defaults(fn=cmd_base_check)
+
+    cc = sub.add_parser("ci-checks", help="run the checks that need the test services, as the gate will")
+    cc.add_argument("--repo-dir", required=True)
+    cc.set_defaults(fn=cmd_ci_checks)
 
     ep = sub.add_parser("evidence-preview", help="render the agent's scenarios without its change and with it")
     ep.add_argument("--repo-dir", required=True)

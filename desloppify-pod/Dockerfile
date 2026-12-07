@@ -114,6 +114,7 @@ ENV PATH="${PATH}:/usr/local/go/bin"
 
 COPY --chmod=755 desloppify-pod/nightly-desloppify.sh desloppify-pod/quality-repos.sh desloppify-pod/github-app-token \
      desloppify-pod/quality-evidence-preview \
+     desloppify-pod/quality-ci-checks \
      desloppify-pod/github-token-broker.py \
      desloppify-pod/verify-token-scope.sh /usr/local/bin/
 COPY desloppify-pod/policy.py desloppify-pod/report.py desloppify-pod/run.py desloppify-pod/pr_scorecard.py /usr/local/share/desloppify-pod/

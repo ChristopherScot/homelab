@@ -33,6 +33,7 @@ GO_VET = ("go", "vet", "./...")
 GO_CHECKS = (GO_BUILD, GO_VET)
 GO_TEST = ("go", "test", "-vet=off", "-race")
 VITEST_RELATED = ("related", "--run")
+VITEST_CHANGED = ("run", "--changed")
 
 
 def command(parts: tuple[str, ...]) -> str:

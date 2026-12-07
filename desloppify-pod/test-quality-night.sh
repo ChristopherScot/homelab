@@ -42,5 +42,29 @@ echo "$out" | grep -q 'published=0 attempted=8' || { echo "FAIL: refusals did no
 out=$(run_night RRRRRRRR 40)
 echo "$out" | grep -q 'attempted=3' && echo "$out" | grep -q 'budget' || { echo "FAIL: did not stop on the spend budget"; echo "$out"; fail=1; }
 
-[ "$fail" -eq 0 ] && echo "PASS - the night stops at 3 PRs, the attempt cap and the spend budget, and stacks only between PRs"
+out=$(
+  SOURCE_STATE="$tmp/state2"; STATE_DIR="$tmp/state2"; mkdir -p "$STATE_DIR"
+  HERE="$here"; BRANCH_PREFIX=quality; branch=quality/webapp-0; dir="$tmp"
+  # shellcheck source=quality-steps.sh
+  . "$here/quality-steps.sh"
+  refresh_github_token() { :; }
+  quality_install_deps() { :; }
+  quality() {
+    case $1 in
+      base-check) echo 'the base (abc) fails `codegen-check.sh`, so CI fails every change on it'; return 3 ;;
+      next) "$QUALITY_PY" "$QUALITY_CLI" "$@" ;;
+      *) echo "$1" >> "$tmp/later-steps"; return 1 ;;
+    esac
+  }
+  run_agent() { echo ran >> "$tmp/agents"; }
+  REPO=o/r
+  quality_night 2>/dev/null | grep -E 'quality_night_stop|quality_base_broken'
+  echo "agents=$(cat "$tmp/agents" 2>/dev/null | wc -l | tr -d ' ') later=$(cat "$tmp/later-steps" 2>/dev/null | tr '\n' ' ') pending=$([ -f "$QUALITY_PENDING" ] && echo yes || echo no)"
+)
+echo "$out" | grep -q 'attempted=0' && echo "$out" | grep -q 'the base (abc) fails' \
+  && echo "$out" | grep -q '^quality_base_broken repo=o/r' \
+  && echo "$out" | grep -q 'agents=0 later= pending=no' \
+  || { echo "FAIL: a base that fails CI's checks did not stop the night before any agent, plan or pending task"; echo "$out"; fail=1; }
+
+[ "$fail" -eq 0 ] && echo "PASS - the night stops at 3 PRs, the attempt cap and the spend budget, stacks only between PRs, and does not start on a base CI would fail"
 exit "$fail"

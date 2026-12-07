@@ -1,0 +1,4 @@
+#!/bin/sh
+exec "${DESLOPPIFY_VENV:-/opt/desloppify-venv}/bin/python" \
+  "${DESLOP_LIB_DIR:-/usr/local/share/desloppify-pod}/quality.py" ci-checks \
+  --repo-dir "$(git rev-parse --show-toplevel)"

@@ -105,6 +105,7 @@ ALLOWED: dict[str, set[str]] = {
     "go": set(), "gofmt": set(), "cargo": set(), "dbt": set(),
     "golangci-lint": set(), "deadcode": set(), "govulncheck": set(),
     "quality-evidence-preview": set(),
+    "quality-ci-checks": set(),
     "jq": set(), "yq": set(), "rg": set(), "grep": set(), "fd": set(),
     "find": set(), "ls": set(), "cat": set(), "head": set(), "tail": set(),
     "wc": set(), "diff": set(), "sed": set(), "awk": set(), "sort": set(),

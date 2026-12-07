@@ -932,4 +932,63 @@ with tempfile.TemporaryDirectory() as tmp:
     git("add", "-A")
     git("commit", "-qm", "change")
     assert previewed == quality._committed_tree(repo), "a preview before committing is a preview of the commit"
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    pf = t / "profile.json"
+    repo = t / "repo"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=repo,
+                                  check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q")
+    (repo / "marker").write_text("x")
+    g("add", "-A")
+    g("commit", "-qm", "base")
+    base = g("rev-parse", "HEAD")
+    (repo / "marker").unlink()
+    g("commit", "-qam", "change")
+
+    def outcome(command):
+        pf.write_text(json.dumps({"project": "app", "lang": "ts", "checks_after_setup": [command],
+                                  "tests_changed_since": "origin/main"}))
+        try:
+            return quality._checks_after_setup(repo, repo_profile.load(str(pf)), base)
+        except quality.InfraError as exc:
+            return "no verdict: " + str(exc)
+
+    assert outcome(f'test "$QUALITY_BASE" = {base}') == ([], [f'`test "$QUALITY_BASE" = {base}` pass, as in CI']), \
+        "a check sees the change's base as $QUALITY_BASE"
+    refused = outcome("test -f marker")
+    assert refused[0] and "passes without it" in refused[0][0], "failing only with the change refuses it"
+    assert "fails without the change too" in outcome("false"), \
+        "a check the base fails too is CI already failing: no verdict, nothing charged, no PR"
+    assert "could not run" in outcome("exit 75"), "a check that could not run is no verdict"
+    assert g("status", "--porcelain") == "" and not (repo.parent / ".repo-gate-base").exists(), \
+        "the comparison leaves neither the clone nor a base checkout behind"
+    import argparse, contextlib, io
+    for command, code in (("true", 0), ("false", 3), ("exit 75", 3), ('test -n "$QUALITY_BASE"', 0)):
+        pf.write_text(json.dumps({"project": "app", "lang": "ts", "checks_after_setup": [command]}))
+        os.environ["DESLOP_PROFILE"] = str(pf)
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = quality.cmd_base_check(argparse.Namespace(repo_dir=str(repo)))
+        assert got == code, f"base-check of {command!r}: {got}, wanted {code}"
+    os.environ.pop("DESLOP_PROFILE")
+    pf.write_text(json.dumps({"project": "app", "lang": "ts", "checks_after_setup": ["true"],
+                              "tests_changed_since": "origin/main"}))
+    ci = repo_profile.load(str(pf))
+    assert quality._test_selection(ci, ["app/a.ts"]) == ["run", "--changed", "origin/main", "--passWithNoTests"], \
+        "the tests are the ones CI selects, not only those related to this change"
+    pf.write_text(json.dumps({"project": "app", "lang": "ts"}))
+    assert quality._test_selection(repo_profile.load(str(pf)), ["app/a.ts"]) == \
+        ["related", "--run", "--passWithNoTests", "app/a.ts"]
+    for bad in ({"tests_changed_since": "--all"}, {"tests_changed_since": 3}, {"checks_after_setup": "x"}):
+        pf.write_text(json.dumps({"project": "app", "lang": "ts", **bad}))
+        try:
+            repo_profile.load(str(pf))
+            raise AssertionError(f"{bad} was accepted")
+        except ValueError:
+            pass
+app = repo_profile.load(str(Path(__file__).parent.parent / "quality-pod" / "profile.json"))
+assert app.tests_changed_since == "origin/main" and any("codegen-check.sh" in c for c in app.checks_after_setup) \
+    and any("eslint-changed.sh" in c for c in app.checks_after_setup), "the app's gate runs what its CI runs"
 print("test_quality: repository profiles pinned")

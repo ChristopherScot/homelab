@@ -202,8 +202,13 @@ def _sections(*parts: str) -> str:
 def _ts_verification(profile: repo_profile.Profile) -> str:
     where = profile.project_dir or "the repo root"
     checks = [(c, "") for c in profile.checks] or [("(no checks configured)", "")]
+    selection = (f"yarn vitest {gate.command(gate.VITEST_CHANGED)} {profile.tests_changed_since}"
+                 if profile.tests_changed_since
+                 else f"yarn vitest {gate.command(gate.VITEST_RELATED)} <changed files>")
     tests = [(c, f"from {where}, once") for c in profile.setup] + \
-        [(f"yarn vitest {gate.command(gate.VITEST_RELATED)} <changed files>", f"from {where}")]
+        ([("quality-ci-checks", "the rest of what CI checks on the pull request")]
+         if profile.checks_after_setup else []) + \
+        [(selection, f"from {where}")]
     return _sections(
         prompts.render("commit-first", checks_note=prompts.render("notes-ts"),
                        checks=prompts.commands(checks), tests=prompts.commands(tests)),
