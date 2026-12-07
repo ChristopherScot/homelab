@@ -57,10 +57,12 @@ out=$(
     esac
   }
   run_agent() { echo ran >> "$tmp/agents"; }
-  quality_night 2>/dev/null | grep -E 'quality_night_stop'
+  REPO=o/r
+  quality_night 2>/dev/null | grep -E 'quality_night_stop|quality_base_broken'
   echo "agents=$(cat "$tmp/agents" 2>/dev/null | wc -l | tr -d ' ') later=$(cat "$tmp/later-steps" 2>/dev/null | tr '\n' ' ') pending=$([ -f "$QUALITY_PENDING" ] && echo yes || echo no)"
 )
 echo "$out" | grep -q 'attempted=0' && echo "$out" | grep -q 'the base (abc) fails' \
+  && echo "$out" | grep -q '^quality_base_broken repo=o/r' \
   && echo "$out" | grep -q 'agents=0 later= pending=no' \
   || { echo "FAIL: a base that fails CI's checks did not stop the night before any agent, plan or pending task"; echo "$out"; fail=1; }
 

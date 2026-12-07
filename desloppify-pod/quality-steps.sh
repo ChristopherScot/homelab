@@ -265,6 +265,7 @@ quality_night() {
 
     quality_prepare || return 1
     if [ -n "${QUALITY_STOP:-}" ]; then
+      echo "quality_base_broken repo=$REPO reason=\"$QUALITY_STOP\""
       echo "quality_night_stop published=$published attempted=$attempted elapsed_s=$(( $(date +%s) - started )) reason=\"$QUALITY_STOP\""
       break
     fi
