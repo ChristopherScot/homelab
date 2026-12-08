@@ -31,8 +31,8 @@ this document existed.
   than the scenario's.
 - Evidence goes on the card as a comment (command ID, attempt pod,
   checkpoint SHA, PR number) and into the results tables here: a
-  re-run of sections 1 to 4 replaces the dated column and moves the
-  displaced results to "Earlier runs"; a section 5 scenario replaces
+  re-run of sections 1 to 4 replaces their recorded results and moves
+  the displaced ones to "Earlier runs"; a section 5 scenario replaces
   its `not run` with the date and the card. Loki keeps the lines for
   30 days (`retention_period` in monitoring/loki.yaml); the queries
   under "Logs" in README.md find them after the pod is gone.
@@ -161,7 +161,7 @@ reports. Those are section 5.
 | Reservation per worker | `cpu: 100m`, `memory: 512Mi`; limit `2Gi` (statefulset.yaml) | same (job.yaml copies it) |
 | Measured while idle | `kubectl top`: 447Mi, 250Mi, 203Mi across the three pods, 3 to 6m CPU each | nothing exists between attempts |
 | Durable storage | six PVCs (home 15Gi, workspace 10Gi per pod, as grown) | none; two emptyDirs with the same size limits, gone with the pod |
-| Transcripts and build cache | kept on the home PVC (~79MB `.claude/projects`, 1.4GB go-build per pod) | cold every attempt |
+| Transcripts and build cache | kept on the home PVC (sizes under "Known gaps" in README.md) | cold every attempt |
 
 The Job's startup cost is the reference pull plus whatever the image
 pull is on that node. `claude-task-image-cache` keeps the digest
@@ -175,10 +175,12 @@ and `backend:job`, created in Backlog and moved to To Do by hand. One
 card can carry a whole lifecycle and be re-labelled and re-queued for
 5.16 and 5.15 afterwards; the destructive scenarios (5.6, 5.9, 5.12)
 each want a fresh card so their aftermath does not colour the next
-one. The order matters where a row says so: 5.2 before 5.3, 5.1 before
-5.13, 5.16 started before 5.15 is injected, 5.1 running before 5.17 is
-injected. Keep every command ID, Job name, pod name and SHA on the
-card.
+one; 5.17 wants its own card too, so that 5.1's record is a clean
+lifecycle. The order matters where a row says so: 5.2 before 5.3, 5.1
+before 5.13, 5.16 started before 5.15 is injected. Keep every command
+ID, Job name, pod name, the pod's node (`kubectl get pod <pod>
+-n claude-pods -o wide` while it runs; nothing records it afterwards)
+and SHA on the card.
 
 The Loki queries and the worker's message strings are under "Logs" in
 README.md; the messages named below are the ones at `KANEO_WORKER_REF`
@@ -214,7 +216,7 @@ worker's report lines in Loki and GitHub.
 | 5.14 | New image publication under a running attempt | While a Job runs, `gh workflow run claude-task-image.yml` (publishes `:latest` from main) | The running pod's `.spec.containers[0].image` before and after; the `claude-task` StatefulSet pin after the updater runs; `claude-session` revisions | The running pod keeps its digest; the next attempt's Job uses the new pin; the session pods do not roll (partition 3) | not run |
 | 5.15 | Dispatcher rollout under an active session worker | Start 5.16 (the disposable card, label removed, on a session pod). With that attempt running and no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The worker's later `POST /worker-events` 200 in the new pod's log; the card moving | Reports after the rollout are accepted and the command finishes normally | not run |
 | 5.16 | Rollback selection | After 5.1 has reached Done (or any attempt has settled: its Job gone, its record `finished`), remove `backend:job` (or set `backend:session`) and move the card to To Do | `start` with `pod: claude-session-N`; the record's `backend: session` | The next attempt lands in a session pod. Then the reverse: add the label back, move to To Do, and the next attempt is a Job. The first attempt (section 2) already shows an unlabelled card on a session pod | not run |
-| 5.17 | Dispatcher rollout under a running Job | During 5.1's author stage, with no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The Job unchanged across the restart; the next sweep's lines for the card; the worker's later `POST /worker-events` 200 | The sweep does not re-dispatch the card (the Job's existence is the lock); the attempt's reports are accepted and it finishes normally | not run |
+| 5.17 | Dispatcher rollout under a running Job | On its own card, during the author stage, with no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The Job unchanged across the restart; the next sweep's lines for the card; the worker's later `POST /worker-events` 200 | The sweep does not re-dispatch the card (the Job's existence is the lock); the attempt's reports are accepted and it finishes normally | not run |
 
 ## 6. Found on 2026-12-08
 
@@ -234,9 +236,10 @@ Open:
   (replace with "the dispatcher's unclaimed and stale timers", as
   README.md now says); the label comment offers
   `kubectl delete jobs -l app=kaneo-worker` as cleanup without saying
-  that it now matches live attempts. README.md ("Running one command
-  as a Job") says why the file is edited in two back-to-back merges;
-  these four comments are the pending edit.
+  that it now matches live attempts; and nothing in the file says that
+  editing it is two back-to-back merges. README.md ("Running one
+  command as a Job") says why; these four comments, plus a header line
+  pointing there, are the pending edit.
 
 ## Earlier runs
 

@@ -136,7 +136,8 @@ What one attempt looks like:
   condition with foreground propagation (an API delete of a batch/v1
   Job without it orphans the pod), waiting until it is gone, because
   the condition precedes the pod's exit and the pod may still be
-  pushing its checkpoint. So a finished Job disappears when its report
+  pushing its checkpoint (seen live: Failed at once, with the pod still
+  terminating and no retry pod). So a finished Job disappears when its report
   is processed; the day-long `ttlSecondsAfterFinished` is the fallback
   for one nobody settles, and the log outlives both in Loki ("Logs").
   Inspect and delete a Job that cannot start (for example, a permanent
@@ -276,14 +277,9 @@ is the current state. The signal path itself (PID 1 is the worker,
 ## Known gaps
 
 - **A Job that never reaches a terminal condition** (a permanent image
-  pull failure) holds its card until someone inspects and deletes it:
-  the dispatcher settles only terminal Jobs ("One attempt per Job"),
-  and a Job's status alone would not tell it more - a Job turns Failed
-  the moment its pod starts terminating, while the worker may still
-  have up to 180 s of grace to push its `stash:` checkpoint (seen live:
-  Failed at once, with the pod still terminating and no retry pod).
-  There is no flock between Jobs as there is between stages on a
-  session pod; the Job's existence is the lock.
+  pull failure) holds its card until someone inspects and deletes it,
+  because the dispatcher settles only terminal Jobs ("One attempt per
+  Job").
 - **The worker is PID 1.** Nothing reaps orphans it did not spawn. Its
   tools run in their own process groups and are killed as groups, so
   stragglers are bounded by the pod's life, but a long test run that

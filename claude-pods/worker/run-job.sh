@@ -38,8 +38,7 @@ case "$stage" in author|test|merge) ;; *) usage ;; esac
 # that would pass it: the worker clones https://github.com/<repo>.git, so
 # a slug already ending in .git names a URL GitHub has no repository at
 # and the attempt fails at the clone, blocking the card, instead of here.
-# The check belongs in the worker and moves there when it gets its own
-# (../task/README.md notes it too).
+# The check belongs in the worker and moves there when it gets its own.
 [[ "$task" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] || usage
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.[Gg][Ii][Tt]$ ]] || usage
