@@ -129,17 +129,17 @@ What one attempt looks like:
   a failed attempt stays failed and visible, and the dispatcher's own
   unclaimed and stale timers decide what happens next. A second pod on
   the same branch would overlap the first, so no Kubernetes retry may
-  create one. The Job's existence is the lock: when the dispatcher
-  processes the stage's report, and before it issues a replacement
-  command, it looks for the command's Job by name, leaves a running one
-  alone whatever its age, and deletes one that reached a terminal
-  condition with foreground propagation (an API delete of a batch/v1
-  Job without it orphans the pod), waiting until it is gone, because
-  the condition precedes the pod's exit and the pod may still be
-  pushing its checkpoint (seen live: Failed at once, with the pod still
-  terminating and no retry pod). So a finished Job disappears when its report
-  is processed; the day-long `ttlSecondsAfterFinished` is the fallback
-  for one nobody settles, and the log outlives both in Loki ("Logs").
+  create one. Before replacing an unfinished attempt, the dispatcher
+  looks up that command's Job. A running Job keeps its claim. For a
+  terminal Job the dispatcher requests foreground deletion, then waits
+  until the Job is gone before issuing the replacement. This lets a
+  terminating pod finish pushing its checkpoint.
+
+  Once a command has successfully reported, later stages can start
+  while Kubernetes retains the completed Job and pod. Their configured
+  TTL is 24 hours. In the CLA-43 run, the author pod had exited before
+  the tester ran, and both pods were in Succeeded when the merge Job
+  ran. Use the command ID to find retained logs in Loki (see "Logs").
   Inspect and delete a Job that cannot start (for example, a permanent
   image pull failure) before retrying. To cancel a single Job, run
   `kubectl delete job <name> -n claude-pods --cascade=foreground`, which

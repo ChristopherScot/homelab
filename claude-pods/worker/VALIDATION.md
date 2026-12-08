@@ -9,9 +9,8 @@ already survive?
 
 Sections 1 to 4 were run on 2026-12-08 from inside the cluster, by the
 author command of that card (a session-pod worker, which can read the
-cluster but cannot write to the board). Section 5 needs a hand on the
-board and has not been run; each scenario says exactly what to do and
-what to keep. "Earlier runs" at the end holds the records from before
+cluster but cannot write to the board). Section 5 records the operator-run scratch cards and identifies the
+scenarios that still need evidence. "Earlier runs" at the end holds the records from before
 this document existed.
 
 ## Rules for the attended run
@@ -193,30 +192,75 @@ timers, caps, holds and recovery are the dispatcher README's
 One difference from the session pods to keep in mind while reading the
 rows: the worker's command archive (`verdict.txt`, `merge-intent.json`,
 `merge-completed.json`, the Claude attempt records) is an emptyDir on
-a Job and goes with the pod, which the dispatcher deletes once the
-stage's report is processed. To keep it, `kubectl cp` it out of the
+a Job and goes with the pod. A completed pod can remain until its
+24-hour TTL expires, but kubectl exec and kubectl cp require a running
+container. To keep it, `kubectl cp` it out of the
 running pod before the worker exits; afterwards the evidence is the
 worker's report lines in Loki and GitHub.
 
 | # | Scenario | Setup and action | Evidence to capture | Pass condition | Status |
 |---|---|---|---|---|---|
-| 5.1 | Happy path | Move the card to To Do. Let author, test and merge run. | Three command IDs, three Job names (`kaneo-author-*`, `kaneo-test-*`, `kaneo-merge-*`); for each, the dispatcher's `start` line and the worker's first `POST /worker-events` 200 with their timestamps (the Job column of section 4); the PR; the merge SHA; the worker's `reported` lines in Loki | Card reaches Done; one PR, one merge; each finished Job deleted by the dispatcher once its report is processed and before the next stage's Job appears, its lines still in Loki | not run |
+| 5.1 | Happy path | Move the card to To Do. Let author, test and merge run. | Three command IDs, three Job names (`kaneo-author-*`, `kaneo-test-*`, `kaneo-merge-*`); for each, the dispatcher's `start` line and the worker's first `POST /worker-events` 200 with their timestamps (the Job column of section 4); the PR; the merge SHA; the worker's `reported` lines in Loki | Card reaches Done; one PR, one merge; each finished Job deleted by the dispatcher once its report is processed and before the next stage's Job appears, its lines still in Loki | CLA-43 reached Done with operator recovery after one merge. Completed objects remained. See attended run. |
 | 5.2 | Rework | Give the card an acceptance criterion the author will miss on purpose (a named file that must contain a given line). Let test fail it. | The test command's verdict, the rework note on the card, the second author command and Job | The second author Job is created only after the first author Job is gone; the second attempt resumes the same branch | not run |
 | 5.3 | Human-review routing | Repeat 5.2 until the dispatcher's rework cap holds the card, or push to the scratch repository's default branch one more time than its base-update cap allows during the attempt ("Keeping a PR current with its base") | Column `needs-human-review`, the dispatcher's reason on the card | No Job exists for a held card; moving it back issues a fresh command | not run |
-| 5.4 | Duplicate webhook | Move the card to To Do, then in Kaneo's webhook settings redeliver the same payload within seconds | Dispatcher log: one `start`, one command record, one Job; the second delivery finds the issued command and creates nothing | Exactly one Job and one record for the card | not run |
+| 5.4 | Duplicate webhook | Move the card to To Do, then in Kaneo's webhook settings redeliver the same payload within seconds | Dispatcher log: one `start`, one command record, one Job; the second delivery finds the issued command and creates nothing | Exactly one Job and one record for the card | CLA-44: two identical signed deliveries accepted at 22:17:26. One issued command, neither delivery launched another Job. |
 | 5.5 | Missed dispatch | Create the card directly in To Do, so no status-change webhook is sent | The reconcile sweep's `reconcile: stuck card, re-dispatching` line | The sweep issues the command without a webhook | not run |
-| 5.6 | Unclaimed and stale attempts | Unclaimed: delete the Job by name (`--cascade=foreground`) before its worker reaches `POST /worker-events` (the reference pull is the window; the Job name is in the dispatcher's `start` line). Stale: not injected; a running Job is left alone whatever its age, and the stale timer only replaces a command whose Job is gone or terminal | The issued command's unclaimed timer expiring, the replacement command and Job | No replacement before the timer; the replacement Job is created only once the old one is absent | not run |
-| 5.7 | Account and model failover | Watch a real attempt's Claude lines | `attempt`, `account`, `model` fields; the probe and fallback messages if quota is hit | Failover lines appear only on quota; the frozen prompt is retried on the next account, never rewritten. Cannot be forced without revoking a token; record what the probe reported | not run |
+| 5.6 | Unclaimed and stale attempts | Unclaimed: delete the Job by name (`--cascade=foreground`) before its worker reaches `POST /worker-events` (the reference pull is the window; the Job name is in the dispatcher's `start` line). Stale: not injected; a running Job is left alone whatever its age, and the stale timer only replaces a command whose Job is gone or terminal | The issued command's unclaimed timer expiring, the replacement command and Job | No replacement before the timer; the replacement Job is created only once the old one is absent | CLA-44: unclaimed Job deleted at 22:17:17. Waiting for timer and replacement. |
+| 5.7 | Account and model failover | Watch a real attempt's Claude lines | `attempt`, `account`, `model` fields; the probe and fallback messages if quota is hit | Failover lines appear only on quota; the frozen prompt is retried on the next account, never rewritten. Cannot be forced without revoking a token; record what the probe reported | CLA-43 used its work account. Quota replay observed earlier on CNY-1 with a scoped quota injection; see [canary report](https://github.com/ChristopherScot/kaneo-dispatcher/pull/32). |
 | 5.8 | Claude failure, timeout, exhausted failover | Observe when they occur; the only safe injection is a card whose instructions make Claude exceed its budget | `Claude attempt failed`, `command failed`, the blocked report, `preserving author work`/`author work preserved` with `sha` | Unfinished source is a `stash:` commit on the task branch on GitHub; the card note names branch and SHA; nothing reports success | not run |
 | 5.9 | Pod SIGTERM | During the author stage, `kubectl delete pod <exact worker pod> -n claude-pods` | The checkpoint lines and `sha`, the Job turning `Failed` while the pod is still `Terminating`, the blocked note, then after moving the card to To Do: the new command, the new Job created only after the old Job is gone, the new worker's checkout at that SHA | The fresh worker resumes from GitHub at the pushed SHA; no second pod exists while the first is terminating | not run |
-| 5.10 | Failed push | Not injected live (revoking the token or cutting egress would affect the session pods too). Held by the worker tests in kaneo-dispatcher (`internal/worker`): a failed push is reported as such and the local commit kept | - | - | covered by unit tests |
-| 5.11 | Lost report around merge | During the merge stage, with no other `phase: running` record in `kaneo-commands`, `kubectl delete pod` the dispatcher pod right after it logs the worker's merge-authorization report (`route: worker-events`, before the worker's completion report). `kubectl cp` the merge pod's command archive out while it still runs if you want the intent files | The worker's report lines in Loki, the record held for recovery, GitHub showing one merge, the archive copy if taken | Exactly one merge on GitHub; the record is recovered per "Recovering an uncertain command", never replayed. If the recovery steps there need the archive files, that is a gap in them for the Job backend: note it on the card | not run |
+| 5.10 | Failed push | Not injected live (revoking the token or cutting egress would affect the session pods too). Held by the worker tests in kaneo-dispatcher (`internal/worker`): a failed push is reported as such and the local commit kept | - | - | Passed, including rejected push, at deployed worker revision 8914c50. |
+| 5.11 | Lost report around merge | During the merge stage, with no other `phase: running` record in `kaneo-commands`, `kubectl delete pod` the dispatcher pod right after it logs the worker's merge-authorization report (`route: worker-events`, before the worker's completion report). `kubectl cp` the merge pod's command archive out while it still runs if you want the intent files | The worker's report lines in Loki, the record held for recovery, GitHub showing one merge, the archive copy if taken | Exactly one merge on GitHub; the record is recovered per "Recovering an uncertain command", never replayed. If the recovery steps there need the archive files, that is a gap in them for the Job backend: note it on the card | CLA-43: worker stopped after GitHub merge, before completion report. Operator recovered from matching records, CI and GitHub. Dispatcher crash at authorization not exercised. |
 | 5.12 | Immediate kill | `kubectl delete pod <exact worker pod> --grace-period=0 --force` during the author stage. The kubelet still sends SIGTERM and allows a short grace, so `preserving author work` may appear | The Job `Failed`, no `author work preserved` (no `sha`), the unclaimed or stale timer, the replacement | Nothing reports success; work since the last push is lost and the card note says so | not run |
 | 5.13 | Logs through a collector restart | After 5.1's Jobs finish, `kubectl delete pod -n monitoring <the alloy-logs pod on the node that ran one>`; this interrupts every namespace's logs on that node for the restart. Count that command's lines with the per-command query before and after | The two counts | The count does not grow (no re-ingest) and the lines stay queryable | not run |
-| 5.14 | New image publication under a running attempt | While a Job runs, `gh workflow run claude-task-image.yml` (publishes `:latest` from main) | The running pod's `.spec.containers[0].image` before and after; the `claude-task` StatefulSet pin after the updater runs; `claude-session` revisions | The running pod keeps its digest; the next attempt's Job uses the new pin; the session pods do not roll (partition 3) | not run |
+| 5.14 | New image publication under a running attempt | While a Job runs, `gh workflow run claude-task-image.yml` (publishes `:latest` from main) | The running pod's `.spec.containers[0].image` before and after; the `claude-task` StatefulSet pin after the updater runs; `claude-session` revisions | The running pod keeps its digest; the next attempt's Job uses the new pin; the session pods do not roll (partition 3) | New publication and pinned running Job verified on CLA-43. Next Job digest checked separately. |
 | 5.15 | Dispatcher rollout under an active session worker | Start 5.16 (the disposable card, label removed, on a session pod). With that attempt running and no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The worker's later `POST /worker-events` 200 in the new pod's log; the card moving | Reports after the rollout are accepted and the command finishes normally | not run |
 | 5.16 | Rollback selection | After 5.1 has reached Done (or any attempt has settled: its Job gone, its record `finished`), remove `backend:job` (or set `backend:session`) and move the card to To Do | `start` with `pod: claude-session-N`; the record's `backend: session` | The next attempt lands in a session pod. Then the reverse: add the label back, move to To Do, and the next attempt is a Job. The first attempt (section 2) already shows an unlabelled card on a session pod | not run |
 | 5.17 | Dispatcher rollout under a running Job | On its own card, during the author stage, with no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The Job unchanged across the restart; the next sweep's lines for the card; the worker's later `POST /worker-events` 200 | The sweep does not re-dispatch the card (the Job's existence is the lock); the attempt's reports are accepted and it finishes normally | not run |
+
+### Attended run, 2026-12-08 (UTC)
+
+The production dispatcher issued these commands for standalone CLA-43
+against `ChristopherScot/scratch-pr61-revert-test`. The session set
+was at zero. All three Job pods ran on pop-os with image digest
+`103d9b39…`. The Job name is the pod name without the final suffix.
+
+| Stage | Command | Pod | Accepted start |
+|---|---|---|---|
+| Author | HM6FVBVEOUGFWQ2M5APQCJN7U7 | kaneo-author-hm6fvbveougfwq2m5apqcjn7u7-gb8kg | 21:58:04.873 |
+| Test | ZXURV2BBRSLBGE4LVWHHK46ADK | kaneo-test-zxurv2bbrslbge4lvwhhk46adk-5wnbz | 22:01:59.857 |
+| Merge | 33I2MKNYN4PXA7JB75M7H3HRIT | kaneo-merge-33i2mknyn4pxa7jb75m7h3hrit-g8fdh | 22:04:12.067 |
+
+- The author started 12.6 seconds after the dispatcher's 21:57:52.268
+  launch. Its work account probe succeeded on claude-fable-5-1. The
+  tester passed head `0a2f57f`. [Scratch PR #7](https://github.com/ChristopherScot/scratch-pr61-revert-test/pull/7)
+  merged once at `123d8a3`. The scratch CI initially had only a
+  pull-request trigger, so the merge worker correctly continued waiting
+  for a run on main. Push CI is now installed on the scratch default branch.
+- The operator verified the intent and completion receipts from the
+  merge pod, [fixture CI on the merge SHA](https://github.com/ChristopherScot/scratch-pr61-revert-test/actions/runs/48173407029),
+  and the absence of a revert. Then the operator stopped the exact
+  merge pod before its final report. The Job failed, the record retained
+  its merge authorization, and the card stayed Mergeable. After confirming
+  the worker had exited, the operator backed up the command store,
+  conditionally updated only its matching record to finished/merge-succeeded,
+  and moved the card to Done. No second merge was attempted.
+- The author and test pods had exited but their Job objects were still
+  present during merge. Normal reported stages use Kubernetes' 24-hour
+  TTL. Immediate deletion before the next stage in the original 5.1
+  expectation did not occur. Unfinished attempts have a separate
+  foreground-deletion gate before retry. Loki returned 222 author lines
+  and 96 tester lines after both had exited.
+- The [new task image publication](https://github.com/ChristopherScot/homelab/actions/runs/48173201717)
+  advanced the task StatefulSet to digest `7b843b56…`. The running
+  merge pod stayed on `103d9b39…`, and the session StatefulSet stayed
+  at revision `claude-session-787cc696c5`.
+- At worker revision `8914c50`, the race-enabled worker tests passed
+  for rejected checkpoint pushes, cancellation, quota retry and model
+  fallback, merge receipts and revert authorization. At dispatcher
+  revision `6f5dba19`, the command reservation, duplicate delivery,
+  stale Job, lost create response, lost revert outcome and backend
+  switching tests passed. These are local fault-injection results.
 
 ## 6. Found on 2026-12-08
 
