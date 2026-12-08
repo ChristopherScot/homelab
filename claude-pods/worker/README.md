@@ -7,7 +7,8 @@ run against the live cluster. Since kaneo-dispatcher #32 (CLA-25) the
 dispatcher creates one of these Jobs for a card labelled `backend:job`,
 from its byte-for-byte copy of `job.yaml`, filled the way `run-job.sh`
 fills it. A card without the label still execs into a session pod,
-which stays the default until the cutover (#27). VALIDATION.md is the
+which stays the default until the dispatcher is told to send unlabelled
+cards to Jobs and the session pods retire (CLA-27). VALIDATION.md is the
 procedure for proving the Job backend against that session baseline,
 with what has been run of it and what still needs a hand on the board.
 
@@ -84,6 +85,14 @@ frozen prompt by it, and the dispatcher refuses an ID it does not know -
 so the launcher cannot start work the board did not ask for, and a
 made-up ID is a failed Job, not a stage.
 
+The dispatcher launches a `backend:job` card's command from the same
+template: `worker-job.yaml` in kaneo-dispatcher is a byte-for-byte copy
+of `job.yaml`, and its CI (`TestWorkerJobTemplateMatchesHomelab`, run
+against homelab main) fails when the two differ, comments included.
+So an edit to `job.yaml`, however small, goes to the dispatcher's copy
+first and lands here afterwards; the other order turns the
+dispatcher's CI red until the copy catches up.
+
 What one attempt looks like:
 
 - **Identity is passed, never derived.** The pod's hostname under a Job
@@ -115,21 +124,33 @@ What one attempt looks like:
   a running one keeps the image it started on.
 - **One attempt per Job.** `backoffLimit: 0` and `restartPolicy: Never`:
   a failed attempt stays failed and visible, and the dispatcher's own
-  retry timers (15 minutes unclaimed, 4 hours stale) decide what happens
-  next. A second pod on the same branch would overlap the first, so no
-  Kubernetes retry may create one. When replacing an old command, the dispatcher
-  checks its named Job and waits for a terminal condition. A running Job continues until completion
-  or explicit cancellation. Pod termination gives the worker time to checkpoint.
-  Finished Jobs keep their log for a day. Inspect and delete a Job that cannot
-  start (for example, a permanent image pull failure) before retrying. To cancel
-  a single Job, run `kubectl delete job <name> -n claude-pods --cascade=foreground`.
-  This keeps the Job visible to reconciliation until its pod finishes checkpointing.
+  unclaimed and stale timers decide what happens next. A second pod on
+  the same branch would overlap the first, so no Kubernetes retry may
+  create one. The Job's existence is the lock: before issuing a
+  replacement command the dispatcher looks for the old command's Job by
+  name, leaves a running one alone whatever its age, and deletes one
+  that reached a terminal condition with foreground propagation,
+  waiting until it is gone, because the condition precedes the pod's
+  exit and the pod may still be pushing its checkpoint. So a finished
+  Job disappears when the dispatcher settles it; the day-long
+  `ttlSecondsAfterFinished` is the fallback for one nobody settles, and
+  the log outlives both in Loki ("Logs"). Inspect and delete a Job that
+  cannot start (for example, a permanent image pull failure) before
+  retrying. To cancel a single Job, run
+  `kubectl delete job <name> -n claude-pods --cascade=foreground`, which
+  keeps the Job visible to reconciliation until its pod finishes
+  checkpointing.
 - **Distinct labels, narrow cleanup.** `app=kaneo-worker` plus
   `kaneo/stage`, `kaneo/task` and `kaneo/command`. session-sleep selects
   `app=claude-session` and the pool StatefulSet `app=claude-task`, so
-  nothing counts, sleeps or adopts a worker Job. Cleanup is
-  `kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker`, which
-  matches nothing else in the namespace.
+  nothing counts, sleeps or adopts a worker Job, and
+  `-l app=kaneo-worker` matches nothing else in the namespace. Since
+  the dispatcher creates these Jobs for real cards, that selector also
+  matches every live attempt on the Job backend: clean up by name, as
+  above, and reach for
+  `kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker`
+  only when `kubectl get jobs -n claude-pods -l app=kaneo-worker` shows
+  nothing you mean to keep.
 
 The ServiceAccount is the session pods' `claude-session`
 (cluster-admin, ../rbac.yaml), for the same reason task/statefulset.yaml
@@ -143,10 +164,9 @@ one-command shape; task/image-smoke.sh checks it inside the built image.
 
 ## Logs
 
-A worker pod is gone a day after it finishes (`ttlSecondsAfterFinished`),
-or at once when its Job is deleted - which the dispatcher does as soon
-as it settles a finished attempt to issue the next one - and
-`kubectl logs` with it. Its log outlives it in Loki. The monitoring stack's Alloy collectors
+A worker pod is gone when the dispatcher settles its finished Job, or
+a day after it finishes at the latest ("One attempt per Job" above),
+and `kubectl logs` with it. Its log outlives it in Loki. The monitoring stack's Alloy collectors
 (app-of-apps/apps/monitoring.yaml, `podLogsViaLoki`) tail every
 container in `claude-pods`, the `fetch-reference` init container
 included, and Loki (monitoring/loki.yaml, `retention_period`) keeps what
@@ -224,75 +244,36 @@ the live cluster" below.
 
 ## Verified on the live cluster
 
-One run on 2026-11-28, with two deliberate differences from `job.yaml`
-as it now stands: the container's command was set to `kaneo-worker`
-directly, because the published task image predated the entrypoint's
-one-command shape, and the init container's gate was the three
-directories of that moment (`agents` joined afterwards and the bucket
-has not been reseeded since). The command ID was one the dispatcher had
-never issued, so the worker had to stop at its first authenticated call.
+The dated records are in VALIDATION.md ("Earlier runs" for 2026-11-28
+and 2026-12-04, sections 1 to 4 for 2026-12-08). What they add up to,
+for a Job whose command the dispatcher never issued:
 
-- The Job scheduled with only emptyDir and secret volumes and ran the
-  digest the claude-task Application pins.
-- The init container pulled the bucket with the read-only key as uid
-  1000: 74 MB in 11 seconds, books, skills and plugins present.
-- The worker started as PID 1, read its mounted credentials, took its
-  lock and asked the dispatcher for the command; the dispatcher refused
-  the unknown ID with HTTP 409 and the worker exited 1. The Job reached
-  Failed (BackoffLimitExceeded, one attempt) with the reason in its
-  log, and nothing on the board moved. The log showed the line twice:
-  the worker at that pin forwarded to `/proc/1/fd/1` as well as its own
-  stdout, which the streaming worker no longer does when they are the
-  same file ("Logs").
-- The task image's pull took 34 minutes on that node, which was pulling
-  the session image at the same time.
+- The Job schedules with only emptyDir and secret volumes, on the
+  digest the claude-task Application pins; the init container pulls
+  the bucket with the read-only key as uid 1000 (75 MB in 7 to 11 s)
+  and the four-directory gate passes against the reseeded bucket; the
+  published image's entrypoint takes the four-argument shape and the
+  worker is PID 1 a second later.
+- The worker reads its mounted credentials, asks the dispatcher for
+  the command and is refused with HTTP 409; the Job reaches Failed
+  with one attempt, no command record is written and nothing on the
+  board moves.
+- Both containers' lines reach Loki with the `kaneo_*` labels, the
+  worker's JSON line parses with `backend="job"` and `host` the pod
+  name, and all of it is still found by command after the Job and pod
+  are deleted with foreground propagation.
 
-Logs, on 2026-12-04, with disposable Jobs (`run-job.sh --render`, task
-`disposable-loki-verify`, commands the dispatcher never issued):
+Not shown yet, each with its scenario in VALIDATION.md:
 
-- The init container's line reached Loki 11 s after the Job was created,
-  while the pod was still running, and the `pod` metadata query still
-  returned it 16 s after `kubectl delete job --cascade=foreground` had
-  removed Job and pod.
-- A second Job, its init gate relaxed to the three directories the
-  bucket held that day, ran the worker to its expected HTTP 409 refusal,
-  and none of the worker's lines reached Loki: the collector was tailing
-  new files from their end. The `onlyGatherNewLogLines` comment in
-  app-of-apps/apps/monitoring.yaml has the measurement and the fix.
-
-Logs again, on 2026-12-06 after the collector change landed (PR 270's
-own test, disposable Jobs with unissued commands), and on 2026-12-08
-with the task image at its current pin and the bucket reseeded that
-morning with `agents/` (VALIDATION.md has the full record):
-
-- The `kaneo_*` labels arrived end to end on both containers' lines,
-  and the first query under "Logs" found them by command.
-- The streaming worker's JSON line from a Job parsed with `| json`,
-  `backend="job"` and `host` the pod name, and was found that way
-  after the Job and pod had been deleted with foreground propagation.
-- The published image's entrypoint took the four-argument shape and
-  the init gate passed against the reseeded bucket: 75 MB in 10 s,
-  then the worker as PID 1 one second later, refused by the dispatcher
-  with HTTP 409 and the Job Failed with one attempt. No command record
-  and nothing on the board.
-
-Not verified, and why:
-
-- **What a collector pod restart re-ingests under the new setting**,
-  which the `onlyGatherNewLogLines` comment states as an expectation:
-  once a Job has finished, `kubectl delete pod` the alloy-logs pod on
-  its node, then count the Job's lines before and after. Restarting a
-  collector interrupts every namespace's logs on that node, so it is a
-  step for the attended run.
-- **A real dispatcher-issued command, account failover, and a
-  checkpoint resumed from a second pod.** These need a disposable
-  standalone card labelled `backend:job`, which only the board can
-  issue; the worker runs here cannot write to it. The procedure, the
-  exact fault targets and the evidence to capture are in
-  VALIDATION.md.
-- **SIGTERM against a live Claude run** follows from the above; the
-  signal path itself (PID 1 is the worker, 180 s grace, no preStop) is
-  held by the tests.
+- What a collector pod restart re-ingests under the new setting (5.13;
+  it interrupts every namespace's logs on that node, so it waits for
+  the attended run).
+- A real dispatcher-issued command, account failover, a checkpoint
+  resumed from a second pod, and SIGTERM against a live Claude run
+  (5.1, 5.7, 5.9). These need a disposable standalone card labelled
+  `backend:job`, which only the board can issue. The signal path
+  itself (PID 1 is the worker, 180 s grace, no preStop) is held by the
+  tests.
 
 ## Known gaps
 
@@ -375,4 +356,4 @@ the production launcher's `--render IMAGE STAGE TASK REPO COMMAND` mode.
 The check inspects the admitted Pod, reproduces the old token-mount regression,
 and probes the mounts from both containers with fixture secrets. It deletes
 the cluster on exit. CI publishes the result as `worker-job-evidence`.
-Dispatcher command execution and recovery are covered separately by CLA-25/26.
+Dispatcher command execution and recovery are covered in VALIDATION.md.
