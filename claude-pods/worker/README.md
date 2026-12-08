@@ -88,10 +88,12 @@ made-up ID is a failed Job, not a stage.
 The dispatcher launches a `backend:job` card's command from the same
 template: `worker-job.yaml` in kaneo-dispatcher is a byte-for-byte copy
 of `job.yaml`, and its CI (`TestWorkerJobTemplateMatchesHomelab`, run
-against homelab main) fails when the two differ, comments included.
-So an edit to `job.yaml`, however small, goes to the dispatcher's copy
-first and lands here afterwards; the other order turns the
-dispatcher's CI red until the copy catches up.
+against a fresh checkout of homelab's default branch) fails when the
+two differ, comments included. So an edit to `job.yaml`, however
+small, is two merges back to back: this side first, then the
+dispatcher PR that carries the same bytes, which goes green once
+homelab main has moved. The dispatcher's main is red for the gap
+between them; keep it short.
 
 What one attempt looks like:
 
@@ -110,8 +112,9 @@ What one attempt looks like:
 - **The home is pulled, not mounted.** An init container syncs the
   bucket into an emptyDir with the read-only key, as uid 1000, and fails
   the pod if `books`, `skills`, `plugins` or `agents` did not arrive.
-  Measured on the live cluster: 74 MB in 11 seconds. The image's own
-  skills are copied over the top on boot, as on the pool pods.
+  Measured on the live cluster at about ten seconds (VALIDATION.md,
+  section 3). The image's own skills are copied over the top on boot,
+  as on the pool pods.
 - **The repository is cloned, not carried.** The worker clones the
   commanded repository into a second emptyDir after the dispatcher
   authorizes the start. Its command archive under `/workspace/.nightly`
@@ -126,17 +129,18 @@ What one attempt looks like:
   a failed attempt stays failed and visible, and the dispatcher's own
   unclaimed and stale timers decide what happens next. A second pod on
   the same branch would overlap the first, so no Kubernetes retry may
-  create one. The Job's existence is the lock: before issuing a
-  replacement command the dispatcher looks for the old command's Job by
-  name, leaves a running one alone whatever its age, and deletes one
-  that reached a terminal condition with foreground propagation,
-  waiting until it is gone, because the condition precedes the pod's
-  exit and the pod may still be pushing its checkpoint. So a finished
-  Job disappears when the dispatcher settles it; the day-long
-  `ttlSecondsAfterFinished` is the fallback for one nobody settles, and
-  the log outlives both in Loki ("Logs"). Inspect and delete a Job that
-  cannot start (for example, a permanent image pull failure) before
-  retrying. To cancel a single Job, run
+  create one. The Job's existence is the lock: when the dispatcher
+  processes the stage's report, and before it issues a replacement
+  command, it looks for the command's Job by name, leaves a running one
+  alone whatever its age, and deletes one that reached a terminal
+  condition with foreground propagation (an API delete of a batch/v1
+  Job without it orphans the pod), waiting until it is gone, because
+  the condition precedes the pod's exit and the pod may still be
+  pushing its checkpoint. So a finished Job disappears when its report
+  is processed; the day-long `ttlSecondsAfterFinished` is the fallback
+  for one nobody settles, and the log outlives both in Loki ("Logs").
+  Inspect and delete a Job that cannot start (for example, a permanent
+  image pull failure) before retrying. To cancel a single Job, run
   `kubectl delete job <name> -n claude-pods --cascade=foreground`, which
   keeps the Job visible to reconciliation until its pod finishes
   checkpointing.
@@ -144,13 +148,13 @@ What one attempt looks like:
   `kaneo/stage`, `kaneo/task` and `kaneo/command`. session-sleep selects
   `app=claude-session` and the pool StatefulSet `app=claude-task`, so
   nothing counts, sleeps or adopts a worker Job, and
-  `-l app=kaneo-worker` matches nothing else in the namespace. Since
-  the dispatcher creates these Jobs for real cards, that selector also
-  matches every live attempt on the Job backend: clean up by name, as
-  above, and reach for
-  `kubectl delete jobs --cascade=foreground -n claude-pods -l app=kaneo-worker`
-  only when `kubectl get jobs -n claude-pods -l app=kaneo-worker` shows
-  nothing you mean to keep.
+  `kubectl get jobs -n claude-pods -l app=kaneo-worker` is the whole
+  inventory of attempts and nothing else. Since the dispatcher creates
+  these Jobs for real cards, that selector is for looking, not
+  deleting: clean up one card's Jobs with
+  `kubectl delete jobs --cascade=foreground -n claude-pods -l kaneo/task=<task>`,
+  which cannot reach another card's attempt, or one Job by name as
+  above.
 
 The ServiceAccount is the session pods' `claude-session`
 (cluster-admin, ../rbac.yaml), for the same reason task/statefulset.yaml
@@ -244,16 +248,16 @@ the live cluster" below.
 
 ## Verified on the live cluster
 
-The dated records are in VALIDATION.md ("Earlier runs" for 2026-11-28
-and 2026-12-04, sections 1 to 4 for 2026-12-08). What they add up to,
-for a Job whose command the dispatcher never issued:
+The dated records are in VALIDATION.md (sections 1 to 4 and "Earlier
+runs"). What they add up to, for a Job whose command the dispatcher
+never issued:
 
 - The Job schedules with only emptyDir and secret volumes, on the
   digest the claude-task Application pins; the init container pulls
-  the bucket with the read-only key as uid 1000 (75 MB in 7 to 11 s)
-  and the four-directory gate passes against the reseeded bucket; the
-  published image's entrypoint takes the four-argument shape and the
-  worker is PID 1 a second later.
+  the bucket with the read-only key as uid 1000 and the four-directory
+  gate passes against the reseeded bucket; the published image's
+  entrypoint takes the four-argument shape and the worker is PID 1 a
+  second later.
 - The worker reads its mounted credentials, asks the dispatcher for
   the command and is refused with HTTP 409; the Job reaches Failed
   with one attempt, no command record is written and nothing on the
@@ -263,34 +267,23 @@ for a Job whose command the dispatcher never issued:
   name, and all of it is still found by command after the Job and pod
   are deleted with foreground propagation.
 
-Not shown yet, each with its scenario in VALIDATION.md:
-
-- What a collector pod restart re-ingests under the new setting (5.13;
-  it interrupts every namespace's logs on that node, so it waits for
-  the attended run).
-- A real dispatcher-issued command, account failover, a checkpoint
-  resumed from a second pod, and SIGTERM against a live Claude run
-  (5.1, 5.7, 5.9). These need a disposable standalone card labelled
-  `backend:job`, which only the board can issue. The signal path
-  itself (PID 1 is the worker, 180 s grace, no preStop) is held by the
-  tests.
+Everything past that refusal - a dispatcher-issued command, failover,
+a checkpoint resumed by a second pod, SIGTERM under a live Claude run,
+the collector restart - is VALIDATION.md section 5, whose Status column
+is the current state. The signal path itself (PID 1 is the worker,
+180 s grace, no preStop) is held by the tests.
 
 ## Known gaps
 
-- **No shared lock between Jobs.** On a session pod the flock keeps two
-  stages from overlapping; each Job holds its own `/tmp`, so the Job's
-  existence is the lock. The dispatcher's `settleJob` (kaneo-dispatcher
-  #32) deletes a previous Job that reached a terminal condition with
-  foreground propagation (`propagationPolicy: Foreground`; an API
-  delete of a batch/v1 Job without one orphans its pod) and waits for
-  it to be gone before issuing a replacement, and leaves a running one
-  alone whatever its age. The Job's status alone would not be enough:
-  it turns Failed the moment its pod starts terminating, while the
-  worker may still have up to 180 s of grace to push its `stash:`
-  checkpoint (seen live: Failed at once, with the pod still terminating
-  and no retry pod). A Job that never reaches a terminal condition (a
-  permanent image pull failure) holds its card until someone inspects
-  and deletes it.
+- **A Job that never reaches a terminal condition** (a permanent image
+  pull failure) holds its card until someone inspects and deletes it:
+  the dispatcher settles only terminal Jobs ("One attempt per Job"),
+  and a Job's status alone would not tell it more - a Job turns Failed
+  the moment its pod starts terminating, while the worker may still
+  have up to 180 s of grace to push its `stash:` checkpoint (seen live:
+  Failed at once, with the pod still terminating and no retry pod).
+  There is no flock between Jobs as there is between stages on a
+  session pod; the Job's existence is the lock.
 - **The worker is PID 1.** Nothing reaps orphans it did not spawn. Its
   tools run in their own process groups and are killed as groups, so
   stragglers are bounded by the pod's life, but a long test run that
@@ -332,7 +325,8 @@ not rest on assumption:
   running" - a pod in the cluster uploaded an object, listed it,
   downloaded it and diffed it byte-for-byte: upload 632ms, download
   578ms, round trip OK. The worker Job's init container is the same path
-  in production shape: 74 MB in 11 s with the read-only key.
+  in production shape, with the read-only key (VALIDATION.md, section
+  3, has each pull's size and time).
 
 Author cleanup commits remaining tracked and untracked, non-ignored changes as
 `stash: unfinished work for <task> (<command>)` and pushes the task branch, even
