@@ -200,23 +200,23 @@ worker's report lines in Loki and GitHub.
 
 | # | Scenario | Setup and action | Evidence to capture | Pass condition | Status |
 |---|---|---|---|---|---|
-| 5.1 | Happy path | Move the card to To Do. Let author, test and merge run. | Three command IDs, three Job names (`kaneo-author-*`, `kaneo-test-*`, `kaneo-merge-*`); for each, the dispatcher's `start` line and the worker's first `POST /worker-events` 200 with their timestamps (the Job column of section 4); the PR; the merge SHA; the worker's `reported` lines in Loki | Card reaches Done; one PR, one merge; each finished Job deleted by the dispatcher once its report is processed and before the next stage's Job appears, its lines still in Loki | CLA-43 reached Done with operator recovery after one merge. Completed objects remained. See attended run. |
+| 5.1 | Happy path | Move the card to To Do. Let author, test and merge run. | Three command IDs, three Job names (`kaneo-author-*`, `kaneo-test-*`, `kaneo-merge-*`); for each, the dispatcher's `start` line and the worker's first `POST /worker-events` 200 with their timestamps (the Job column of section 4); the PR; the merge SHA; the worker's `reported` lines in Loki | Card reaches Done; one PR, one merge; each finished Job deleted by the dispatcher once its report is processed and before the next stage's Job appears, its lines still in Loki | CLA-44 passed the automated lifecycle including post-merge CI and Done; normal Job objects remain until TTL cleanup. CLA-43 separately exercised operator recovery. |
 | 5.2 | Rework | Give the card an acceptance criterion the author will miss on purpose (a named file that must contain a given line). Let test fail it. | The test command's verdict, the rework note on the card, the second author command and Job | The second author Job is created only after the first author Job is gone; the second attempt resumes the same branch | not run |
 | 5.3 | Human-review routing | Repeat 5.2 until the dispatcher's rework cap holds the card, or push to the scratch repository's default branch one more time than its base-update cap allows during the attempt ("Keeping a PR current with its base") | Column `needs-human-review`, the dispatcher's reason on the card | No Job exists for a held card; moving it back issues a fresh command | not run |
 | 5.4 | Duplicate webhook | Move the card to To Do, then in Kaneo's webhook settings redeliver the same payload within seconds | Dispatcher log: one `start`, one command record, one Job; the second delivery finds the issued command and creates nothing | Exactly one Job and one record for the card | CLA-44: two identical signed deliveries accepted at 22:17:26. One issued command, neither delivery launched another Job. |
-| 5.5 | Missed dispatch | Create the card directly in To Do, so no status-change webhook is sent | The reconcile sweep's `reconcile: stuck card, re-dispatching` line | The sweep issues the command without a webhook | not run |
+| 5.5 | Missed dispatch | Create the card directly in To Do, so no status-change webhook is sent | The reconcile sweep's `reconcile: stuck card, re-dispatching` line | The sweep issues the command without a webhook | Passed on CLA-46. Created directly in To Do at 22:48:36, discovered on the 22:50 scheduled sweep. |
 | 5.6 | Unclaimed and stale attempts | Unclaimed: delete the Job by name (`--cascade=foreground`) before its worker reaches `POST /worker-events` (the reference pull is the window; the Job name is in the dispatcher's `start` line). Stale: not injected; a running Job is left alone whatever its age, and the stale timer only replaces a command whose Job is gone or terminal | The issued command's unclaimed timer expiring, the replacement command and Job | No replacement before the timer; the replacement Job is created only once the old one is absent | CLA-44 unclaimed retry passed. The old Job was gone at 22:17:31. The 22:20, 22:25 and 22:30 sweeps kept its reservation. The first eligible scheduled sweep launched one replacement at 22:35:07; it started at 22:35:19. Stale-running-job behavior covered by dispatcher tests. |
 | 5.7 | Account and model failover | Watch a real attempt's Claude lines | `attempt`, `account`, `model` fields; the probe and fallback messages if quota is hit | Failover lines appear only on quota; the frozen prompt is retried on the next account, never rewritten. Cannot be forced without revoking a token; record what the probe reported | CLA-43 used its work account. Quota replay observed earlier on CNY-1 with a scoped quota injection; see [canary report](https://github.com/ChristopherScot/kaneo-dispatcher/pull/32#issuecomment-7504178165). |
 | 5.8 | Claude failure, timeout, exhausted failover | Observe when they occur; the only safe injection is a card whose instructions make Claude exceed its budget | `Claude attempt failed`, `command failed`, the blocked report, `preserving author work`/`author work preserved` with `sha` | Unfinished source is a `stash:` commit on the task branch on GitHub; the card note names branch and SHA; nothing reports success | Controlled local exhaustion and deadline passed at 8914c50; live cluster injection pending. |
-| 5.9 | Pod SIGTERM | During the author stage, `kubectl delete pod <exact worker pod> -n claude-pods` | The checkpoint lines and `sha`, the Job turning `Failed` while the pod is still `Terminating`, the blocked note, then after moving the card to To Do: the new command, the new Job created only after the old Job is gone, the new worker's checkout at that SHA | The fresh worker resumes from GitHub at the pushed SHA; no second pod exists while the first is terminating | not run |
+| 5.9 | Pod SIGTERM | During the author stage, `kubectl delete pod <exact worker pod> -n claude-pods` | The checkpoint lines and `sha`, the Job turning `Failed` while the pod is still `Terminating`, the blocked note, then after moving the card to To Do: the new command, the new Job created only after the old Job is gone, the new worker's checkout at that SHA | The fresh worker resumes from GitHub at the pushed SHA; no second pod exists while the first is terminating | Passed on CLA-46. The worker pushed untracked source as 08b2eb1. A fresh Job checked out that SHA and read the file. |
 | 5.10 | Failed push | Not injected live (revoking the token or cutting egress would affect the session pods too). Held by the worker tests in kaneo-dispatcher (`internal/worker`): a failed push is reported as such and the local commit kept | - | - | Passed, including rejected push, at deployed worker revision 8914c50. |
 | 5.11 | Lost report around merge | During the merge stage, with no other `phase: running` record in `kaneo-commands`, `kubectl delete pod` the dispatcher pod right after it logs the worker's merge-authorization report (`route: worker-events`, before the worker's completion report). `kubectl cp` the merge pod's command archive out while it still runs if you want the intent files | The worker's report lines in Loki, the record held for recovery, GitHub showing one merge, the archive copy if taken | Exactly one merge on GitHub; the record is recovered per "Recovering an uncertain command", never replayed. If the recovery steps there need the archive files, that is a gap in them for the Job backend: note it on the card | CLA-43: worker stopped after GitHub merge, before completion report. Operator recovered from matching records, CI and GitHub. Dispatcher crash at authorization not exercised. |
 | 5.12 | Immediate kill | `kubectl delete pod <exact worker pod> --grace-period=0 --force` during the author stage. The kubelet still sends SIGTERM and allows a short grace, so `preserving author work` may appear | The Job `Failed`, no `author work preserved` (no `sha`), the unclaimed or stale timer, the replacement | Nothing reports success; work since the last push is lost and the card note says so | not run |
-| 5.13 | Logs through a collector restart | After 5.1's Jobs finish, `kubectl delete pod -n monitoring <the alloy-logs pod on the node that ran one>`; this interrupts every namespace's logs on that node for the restart. Count that command's lines with the per-command query before and after | The two counts | The count does not grow (no re-ingest) and the lines stay queryable | not run |
+| 5.13 | Logs through a collector restart | After 5.1's Jobs finish, `kubectl delete pod -n monitoring <the alloy-logs pod on the node that ran one>`; this interrupts every namespace's logs on that node for the restart. Count that command's lines with the per-command query before and after | The two counts | The count does not grow (no re-ingest) and the lines stay queryable | Isolated collector replacement replayed six lines from the scratch test pod. Loki returned six before and after. Production collector restart outstanding. |
 | 5.14 | New image publication under a running attempt | While a Job runs, `gh workflow run claude-task-image.yml` (publishes `:latest` from main) | The running pod's `.spec.containers[0].image` before and after; the `claude-task` StatefulSet pin after the updater runs; `claude-session` revisions | The running pod keeps its digest; the next attempt's Job uses the new pin; the session pods do not roll (partition 3) | Passed on CLA-43 and CLA-44. The running merge kept 103d9b39, the next author Job used 7b843b56, and session revisions stayed equal. |
-| 5.15 | Dispatcher rollout under an active session worker | Start 5.16 (the disposable card, label removed, on a session pod). With that attempt running and no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The worker's later `POST /worker-events` 200 in the new pod's log; the card moving | Reports after the rollout are accepted and the command finishes normally | not run |
+| 5.15 | Dispatcher rollout under an active session worker | Start 5.16 (the disposable card, label removed, on a session pod). With that attempt running and no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The worker's later `POST /worker-events` 200 in the new pod's log; the card moving | Reports after the rollout are accepted and the command finishes normally | Fresh dispatcher against preserved external state accepted the active session command in a local fixture. Kubernetes rollout pending. |
 | 5.16 | Rollback selection | After 5.1 has reached Done (or any attempt has settled: its Job gone, its record `finished`), remove `backend:job` (or set `backend:session`) and move the card to To Do | `start` with `pod: claude-session-N`; the record's `backend: session` | The next attempt lands in a session pod. Then the reverse: add the label back, move to To Do, and the next attempt is a Job. The first attempt (section 2) already shows an unlabelled card on a session pod | not run |
-| 5.17 | Dispatcher rollout under a running Job | On its own card, during the author stage, with no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The Job unchanged across the restart; the next sweep's lines for the card; the worker's later `POST /worker-events` 200 | The sweep does not re-dispatch the card (the Job's existence is the lock); the attempt's reports are accepted and it finishes normally | not run |
+| 5.17 | Dispatcher rollout under a running Job | On its own card, during the author stage, with no other `phase: running` record in `kaneo-commands`, `kubectl rollout restart deploy/kaneo-dispatcher -n claude-pods` | The Job unchanged across the restart; the next sweep's lines for the card; the worker's later `POST /worker-events` 200 | The sweep does not re-dispatch the card (the Job's existence is the lock); the attempt's reports are accepted and it finishes normally | Fresh dispatcher against preserved external state accepted the active Job command in a local fixture. Kubernetes rollout pending. |
 
 ### Attended run, 2026-12-08 (UTC)
 
@@ -272,6 +272,14 @@ was at zero. All three Job pods ran on pop-os with image digest
   branch and SHA with `author-blocked`. No live account quota was consumed
   for these two faults.
 
+To test log replay without interrupting other workloads, the operator ran
+the deployed Alloy v1.15.0 and Loki 3.2.1 on an isolated Docker network.
+The source file contained six original timestamps and event names from the
+CLA-43 tester. Alloy used the production CRI parser, file source,
+`tail_from_end=false` and an ephemeral positions directory. Replacing
+the collector caused it to send all six entries again. Loki returned six
+both times. The observable query count stayed stable despite retransmission.
+
 CLA-44 ran the unclaimed retry with command
 `TKOWN3BG3ZY52D5GML23S6ULZO` (pod
 `kaneo-author-tkown3bg3zy52d5gml23s6ulzo-6rss2`, pop-os).
@@ -281,6 +289,33 @@ attempt. The replacement `YZI4JI34WYLG3JIC3KEUSEJOK4` ran in
 `kaneo-author-yzi4ji34wylg3jic3keusejok4-mjrzz` on pop-os using
 the new image digest. The 17m51s delay includes the five-minute
 scheduler cadence.
+
+The CLA-44 replacement completed all three stages without operator
+intervention. The test command was `XZBPDLHR5PAPNHM6EACK5AX2RI` and
+the merge command was `IEZ44E6AA7SDSQILXPFWEGVUDQ`.
+[Scratch PR #9](https://github.com/ChristopherScot/scratch-pr61-revert-test/pull/9)
+merged once at `2deace0`. The worker confirmed
+[main-branch CI on the merge SHA](https://github.com/ChristopherScot/scratch-pr61-revert-test/actions/runs/48180191019)
+and reported merge-succeeded. Kaneo moved the card to Done.
+
+CLA-46 was created directly in To Do at 22:48:36. The 22:50 sweep
+issued `CJ6UC2UCACBTSNHKJB3RYO4AL5` without a status-change webhook.
+At 22:50:42 the operator confirmed that `fixtures/cla26/checkpoint.txt`
+was still untracked and sent SIGTERM to the exact author pod
+`kaneo-author-cj6uc2ucacbtsnhkjb3ryo4al5-pztgr`. The worker pushed
+[stash commit 08b2eb1](https://github.com/ChristopherScot/scratch-pr61-revert-test/commit/08b2eb156ac0675ced68bef024603352c260c211)
+and reported author-blocked with the branch and SHA. On requeue, the
+dispatcher issued `A5YYYQ5QP6W7LHGI7IUZE5SSZW` in resume mode. The
+old pod had exited. In `kaneo-author-a5yyyq5qp6w7lhgi7iuze5sszw-rqj8b`
+the operator read the marker and verified that Git HEAD was exactly
+the checkpoint SHA. Both pods ran on pop-os.
+
+The scoped dispatcher restart fixture used two independent dispatcher
+instances at 6f5dba19 with the same external command store, Job client,
+board and GitHub test doubles. For both a started session command and a
+started Job command, the new instance retained the original reservation
+through a reconcile and accepted the original worker's success report.
+Kubernetes control-plane availability during rollout is outside that fixture.
 
 ## 6. Found on 2026-12-08
 
