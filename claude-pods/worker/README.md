@@ -12,6 +12,8 @@ cards to Jobs and the session pods retire (CLA-27). VALIDATION.md is the
 procedure for proving the Job backend against that session baseline,
 with what has been run of it and what still needs a hand on the board.
 
+The [CLA-27 cutover and rollback procedure](CUTOVER.md) covers the operator handoff after validation.
+
 ## Why this shape
 
 Four constraints drove it:
