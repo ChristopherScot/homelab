@@ -148,12 +148,14 @@ replace any session pod, change the session image or its workflow, or
 enrol a second image on the `claude-pods` Application.
 
 This image also runs one command at a time as a Job: `../worker/job.yaml`,
-filled in by `../worker/run-job.sh`, which reads the digest the updater
-pins on the `claude-task` StatefulSet here and writes it into the Job.
-../worker/README.md is the state of that work; launching those Jobs from
-the dispatcher is CLA-25. `run-job.sh` refuses a repository slug ending
-in `.git` on the worker's behalf (the worker appends the suffix itself);
-that check moves into the worker when it gets its own.
+filled in by `../worker/run-job.sh` by hand, or by the dispatcher from
+its own copy of that file for a card labelled `backend:job`
+(../worker/README.md, "Running one command as a Job", says why the two
+copies are merged in order). Either reads the digest the updater pins
+on the `claude-task` StatefulSet here and writes it into the Job.
+../worker/README.md is the state of that work. `run-job.sh` refuses a
+repository slug ending in `.git` on the worker's behalf; its comment
+says why.
 
 Retargeting the pool is a later card. It has to:
 
