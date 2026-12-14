@@ -2,9 +2,9 @@
 # Log in to Claude on one pod, then copy the credential to every other pod.
 #
 # The OAuth credential is a plain token pair with no device or host
-# binding, so one interactive login covers the whole StatefulSet. That
+# binding, so one interactive login covers the running interactive pods. That
 # matters because the alternative — logging in per pod — scales with
-# replica count and each login burns a browser round-trip.
+# session count and each login burns a browser round-trip.
 #
 # Pods are discovered by label, so this works for 2 pods or 20.
 #
@@ -16,7 +16,7 @@
 set -uo pipefail
 
 NS="${CLAUDE_PODS_NS:-claude-pods}"
-SELECTOR="${CLAUDE_PODS_SELECTOR:-app=claude-session}"
+SELECTOR="${CLAUDE_PODS_SELECTOR:-app=claude-interactive}"
 CRED=".claude/.credentials.json"
 
 say() { printf '%s\n' "$*"; }

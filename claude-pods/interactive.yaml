@@ -1,0 +1,73 @@
+# GitOps keeps a pinned pod template, with no controller or replicas.
+# rclaude-up selects one existing home and workspace pair by name. The
+# interactive label keeps the pod outside worker and legacy sleep selectors.
+apiVersion: v1
+kind: PodTemplate
+metadata:
+  name: claude-interactive
+  namespace: claude-pods
+template:
+  metadata:
+    labels:
+      app: claude-interactive
+  spec:
+    serviceAccountName: claude-session
+    imagePullSecrets:
+      - name: ghcr-pull
+    securityContext:
+      fsGroup: 1000
+    containers:
+      - name: claude
+        image: ghcr.io/christopherscot/claude-pod:latest
+        imagePullPolicy: IfNotPresent
+        command: [bash, -lc, exec /usr/local/bin/entrypoint]
+        # Attaching before the entrypoint resets tmux loses the new session.
+        readinessProbe:
+          exec:
+            command: [tmux, has-session, -t, "=rc"]
+          periodSeconds: 5
+        env:
+          - name: HOME
+            value: /home/node
+          - name: OWNER
+            value: chris
+          - name: GIT_AUTHOR_NAME
+            value: "Chris (claude-pod)"
+          - name: GIT_COMMITTER_NAME
+            value: "Chris (claude-pod)"
+          - name: GIT_AUTHOR_EMAIL
+            valueFrom:
+              secretKeyRef: {name: claude-git-identity, key: email, optional: true}
+          - name: GIT_COMMITTER_EMAIL
+            valueFrom:
+              secretKeyRef: {name: claude-git-identity, key: email, optional: true}
+          - name: KERNEL_API_KEY
+            valueFrom:
+              secretKeyRef: {name: kernel-api, key: api_key, optional: true}
+        volumeMounts:
+          - {name: home, mountPath: /home/node}
+          - {name: workspace, mountPath: /workspace}
+          - {name: git-creds, mountPath: /run/secrets/git, readOnly: true}
+          - {name: gcp-deploy, mountPath: /run/secrets/gcp, readOnly: true}
+          - {name: claude-oauth, mountPath: /run/secrets/claude, readOnly: true}
+        resources:
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 2Gi}
+    volumes:
+      - name: home
+        persistentVolumeClaim:
+          claimName: select-home
+      - name: workspace
+        persistentVolumeClaim:
+          claimName: select-workspace
+      - name: git-creds
+        secret:
+          secretName: claude-git-creds
+      - name: gcp-deploy
+        secret:
+          secretName: gcp-deploy
+          optional: true
+      - name: claude-oauth
+        secret:
+          secretName: claude-oauth
+          optional: true
