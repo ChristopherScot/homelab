@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The trigger manifest must use a pullable image and no shell wrapper.
 #
-# bitnami/kubectl is gone from Docker Hub, so the job sat in
+# Both facts are already recorded in claude-pods/nightly-cronjobs.yaml,
+# and this manifest reintroduced both by being written from an older
+# copy: bitnami/kubectl is gone from Docker Hub, so the job sat in
 # ErrImagePull for three nights and reported DeadlineExceeded; and the
 # registry.k8s.io image's entrypoint is kubectl with no shell, so an
 # `sh -c` form exits 128 before running anything.
