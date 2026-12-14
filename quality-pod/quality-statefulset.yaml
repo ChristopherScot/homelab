@@ -32,8 +32,8 @@ spec:
               podAffinityTerm:
                 topologyKey: kubernetes.io/hostname
                 labelSelector:
-                  matchLabels:
-                    app: claude-session
+                  matchExpressions:
+                    - {key: app, operator: In, values: [claude-interactive, kaneo-worker]}
       securityContext:
         fsGroup: 1000
       imagePullSecrets:

@@ -9,13 +9,12 @@ metadata:
     # The task-worker image, digest-pinned the same way as claude-pods;
     # see that Application for the reasoning. Its own Application so a
     # claude-task build writes its digest here and never touches the
-    # session StatefulSet or the CronJobs on the claude-pods Application.
+    # interactive template or CronJobs on the claude-pods Application.
     argocd-image-updater.argoproj.io/image-list: claude-task=ghcr.io/christopherscot/claude-task:latest
     argocd-image-updater.argoproj.io/claude-task.update-strategy: digest
     # A stable name= key avoids duplicate tag/digest override entries.
     argocd-image-updater.argoproj.io/claude-task.kustomize.image-name: ghcr.io/christopherscot/claude-task
-    # Track the digest even before the cache pod has started. The task
-    # worker StatefulSet stays at zero during this stage of the rollout.
+    # Track the digest even before the cache pod has started.
     argocd-image-updater.argoproj.io/claude-task.force-update: "true"
     # Private image; the pull secret lives in claude-pods and
     # claude-pods/rbac.yaml grants the updater get on it.

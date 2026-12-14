@@ -5,24 +5,8 @@
 # tree-sitter CLI LazyVim/nvim-treesitter use (needs GLIBC_2.39+), which broke
 # grammar builds + cascaded into LSP/parse errors.
 #
-# Rebuilt by .github/workflows/claude-pod-image.yml: pushing to main with
-# changes under claude-pods/ builds and pushes ghcr.io/christopherscot/
-# claude-pod:latest. To build a branch, `gh workflow run
-# claude-pod-image.yml --ref <branch>`. argocd-image-updater sees the new
-# :latest digest within its poll interval and rolls the StatefulSet and
-# the dispatcher Deployment itself; the CronJobs pick the new digest up
-# on their next run. There is nothing to restart by hand (see
-# kustomization.yaml).
-# Built from the reviewed dispatcher source; shares its typed wire contract.
-FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=274dc3bfcbd293667ae45cebb72f2f792e885382
-WORKDIR /src
-RUN git init -q \
-    && git fetch --depth=1 https://github.com/ChristopherScot/kaneo-dispatcher.git "${KANEO_WORKER_REF}" \
-    && git checkout --quiet --detach FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = "${KANEO_WORKER_REF}" \
-    && CGO_ENABLED=0 go build -mod=readonly -o /out/kaneo-worker ./cmd/kaneo-worker
-
+# Image Updater pins the interactive template and Kaneo trigger CronJobs.
+# Running workspaces keep their original image until the next start.
 FROM node:22-trixie-slim
 
 ARG CLAUDE_CODE_VERSION=2.1.325
@@ -345,36 +329,13 @@ COPY rclaude-layout.sh /usr/local/bin/rclaude-layout
 COPY tmux-sessionizer.sh /usr/local/bin/tmux-sessionizer
 # dp: deploy-ephemeral wrapper (deploy to webapp--$OWNER or an explicit env).
 COPY dp.sh /usr/local/bin/dp
-# Boot orchestration — the pod's entrypoint (was an inline command in the
-# StatefulSet; baked here now that it's stable + testable).
 COPY entrypoint.sh /usr/local/bin/entrypoint
 # kbrowser: provision a Kernel cloud browser + wire agent-browser to it over CDP
 # (this image has no local browser). Reads KERNEL_API_KEY from the env.
 COPY kbrowser.sh /usr/local/bin/kbrowser
 
-# Ticket->PR pipeline. Work starts when a card moves on the Kaneo board,
-# not on a clock: the dispatcher (github.com/ChristopherScot/kaneo-dispatcher, its own
-# image) receives the webhook and execs one of these three in the pod
-# that owns that stage. pod 0 authors, pod 2 hunts for bugs, pod 1 gives
-# an independent merge verdict.
-#
-# The CronJobs that used to run these on a clock were removed 2026-11-10;
-# the dispatcher is the only caller now.
-# Prompt instructions and task context come from immutable dispatcher commands.
-# Only the local tool permission settings ship in this image.
-COPY --from=kaneo-worker /out/kaneo-worker /usr/local/bin/kaneo-worker
-COPY --chmod=0755 stop-worker.sh /usr/local/bin/stop-kaneo-worker
-COPY --chmod=0755 stage-author.sh /usr/local/bin/stage-author
-COPY --chmod=0755 stage-merge.sh /usr/local/bin/stage-merge
-COPY --chmod=0755 stage-test.sh  /usr/local/bin/stage-test
-# Disk maintenance and the account helper still used by desloppify.
-COPY lib/ /usr/local/share/claude-pods/lib/
-COPY prompts/ /usr/local/share/claude-pods/prompts/
-# The scoped Bash allow-list ships inside prompts/ (copied above). It
-# lives there rather than beside the manifests because Argo, in the
-# directory mode this app used before kustomization.yaml, parsed every
-# top-level .json in claude-pods/ as a Kubernetes manifest — a settings file
-# there has no 'kind' and broke the whole Application's sync.
+# Remote Control uses the same subscription selection as Desloppify.
+COPY lib/claude-account.sh /usr/local/share/claude-pods/lib/claude-account.sh
 
 RUN chmod +x /usr/local/bin/rclaude-layout /usr/local/bin/tmux-sessionizer /usr/local/bin/dp /usr/local/bin/entrypoint /usr/local/bin/kbrowser
 

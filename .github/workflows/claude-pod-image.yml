@@ -14,8 +14,8 @@ on:
       - 'claude-pods/*.sh'
       - 'claude-pods/*.lua'
       - 'claude-pods/tmux.conf'
-      - 'claude-pods/lib/**'
-      - 'claude-pods/prompts/**'
+      - 'claude-pods/lib/claude-account.sh'
+      - 'claude-pods/claude-settings.json'
       - 'claude-pods/skills/**'
       - '.github/workflows/claude-pod-image.yml'
   workflow_dispatch:

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Run by claude-task-image.yml inside the freshly built image with
 # --network=none, a read-only root and empty /home/node and /workspace:
-# everything the worker, the dispatcher's launch line and the agent's
-# allow-list need must come from the image alone, and nothing interactive
-# may have crept back in. A failure here stops the publish.
+# the worker must be able to start without a persistent home.
 set -euo pipefail
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -11,16 +9,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 test "$(id -u)" = 1000 || fail "not running as uid 1000"
 test -w "$HOME" || fail "$HOME is not writable"
 
-# The worker and what it execs: git, gh, claude, bash for maintenance.sh.
-# flock/setsid/nohup/mktemp are what the dispatcher's launch line and busy
-# probe run through `sh -c` in this container; pkill is what the preStop
-# hook sends the worker.
-for tool in kaneo-worker stop-kaneo-worker stage-author stage-test stage-merge \
-            claude git gh bash sh flock setsid nohup mktemp timeout pkill; do
+for tool in kaneo-worker claude git gh bash sh timeout; do
   command -v "$tool" >/dev/null || fail "missing worker tool: $tool"
 done
-# The hook on an idle pod: no worker to signal, nothing holding the lock.
-NIGHTLY_LOCK=/tmp/smoke.lock stop-kaneo-worker || fail "stop-kaneo-worker failed on an idle pod"
 # Build/test tools the image is meant to ship for the agent. This is the
 # image's contract, not a transcription of the allow-list: that file also
 # permits golangci-lint, python3 and pytest, which neither image installs.
@@ -40,16 +31,6 @@ test ! -e /opt/home-skel || fail "/opt/home-skel (interactive home skeleton) pre
 # The worker binary runs and refuses the wrong argv before touching anything.
 rc=0; kaneo-worker >/dev/null 2>&1 || rc=$?
 test "$rc" = 2 || fail "kaneo-worker without arguments exited $rc, expected usage (2)"
-# Each entrypoint carries the protocol marker the dispatcher greps for and
-# execs the worker, which rejects an empty command id before credentials.
-for stage in author test merge; do
-  script=/usr/local/bin/stage-$stage
-  test -x "$script" || fail "$script is not executable"
-  grep -qx '# dispatcher-command-protocol: 3' "$script" || fail "$script lacks protocol marker 3"
-  rc=0; "$script" task owner/repo '' >/dev/null 2>&1 || rc=$?
-  test "$rc" = 1 || fail "$script with an empty command id exited $rc, expected 1"
-done
-
 # What the worker looks for by path.
 settings=/usr/local/share/claude-pods/prompts/nightly-settings.json
 jq -e '.permissions.allow | length > 0' "$settings" >/dev/null || fail "$settings has no allow-list"
@@ -69,17 +50,13 @@ kubectl version --client >/dev/null
 helm version >/dev/null
 tofu version >/dev/null
 
-# The entrypoint reaches its idle loop with no repo list and no network:
-# timeout(1) reports 124 when it had to kill the sleep.
+# A missing command must never leave a waiting worker. A complete argv
+# reaches the worker, which rejects an empty command ID before fetching.
 rc=0; timeout 5 /usr/local/bin/entrypoint >/dev/null 2>&1 || rc=$?
-test "$rc" = 124 || fail "entrypoint exited $rc before idling"
-test -f "$HOME/.claude.json" || fail "entrypoint did not write $HOME/.claude.json"
-test -f "$HOME/.claude/skills/kernel/SKILL.md" || fail "entrypoint did not seed skills"
-# Given a command (worker/job.yaml) it becomes the worker instead, which
-# rejects an empty command id before credentials; a partial argv is usage.
+test "$rc" = 2 || fail "missing command exited $rc, expected usage (2)"
 rc=0; timeout 5 /usr/local/bin/entrypoint author task owner/repo '' >/dev/null 2>&1 || rc=$?
-test "$rc" = 1 || fail "entrypoint with an empty command id exited $rc, expected the worker's 1"
-rc=0; timeout 5 /usr/local/bin/entrypoint author >/dev/null 2>&1 || rc=$?
-test "$rc" = 2 || fail "entrypoint with a partial command exited $rc, expected usage (2)"
+test "$rc" = 1 || fail "empty command ID exited $rc, expected the worker's 1"
+jq -e '.projects["/workspace/repo"].hasTrustDialogAccepted' "$HOME/.claude.json" >/dev/null
+test -f "$HOME/.claude/skills/kernel/SKILL.md" || fail "entrypoint did not seed skills"
 
-echo "PASS: task image carries the worker, its entrypoints and tools, and no interactive tooling ($(claude --version))"
+echo "PASS: task image runs one worker with its tools and skills ($(claude --version))"

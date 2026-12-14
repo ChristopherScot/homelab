@@ -2,9 +2,8 @@
 # worker/run-job.sh creates a Job nobody watches start, so what it gets
 # wrong is found hours later on the card. This drives it against a fake
 # kubectl and checks the Job it would create: the worker's exact argv,
-# the digest-pinned image and the refusal of a bare tag, labels that keep
-# it out of every selector written for the session and pool pods, no
-# PVC, no seed key, no ordinal repo lists, and the retry and shutdown
+# the digest-pinned image and the refusal of a bare tag, labels for log
+# collection, no PVC or seed key, and the retry and shutdown
 # settings the dispatcher-owned attempt model depends on; and that the
 # log collector maps the Job's labels, reads a new file from its start,
 # and has redaction stages shaped so they replace.
@@ -25,7 +24,8 @@ cat > "$tmp/bin/kubectl" <<EOF
 #!/bin/sh
 echo "kubectl \$*" >> "$tmp/calls.log"
 case "\$*" in
-  "get statefulset claude-task -n claude-pods -o jsonpath={.spec.template.spec.containers[0].image}") printf '%s' "\$FAKE_IMAGE" ;;
+  "get deployment claude-task-image-cache -n claude-pods -o json")
+    printf '{"spec":{"template":{"spec":{"containers":[{"name":"cache","image":"%s"}]}}}}' "\$FAKE_IMAGE" ;;
   "create -f -") cat > "$tmp/job.yaml" ;;
   *) echo "unexpected kubectl \$*" >&2; exit 99 ;;
 esac
@@ -65,21 +65,19 @@ printf '%s' "$out" | grep -q 'not digest-pinned' || { echo "FAIL: a mutable tag 
 check "creates nothing on a mutable tag" 0 "$(grep -c '^kubectl create' "$tmp/calls.log")"
 
 # 3. Identity: a name per command, labels that match no other selector.
-FAKE_IMAGE=$pinned run test abc123task Owner/Repo ABCDEFGHIJKLMNOPQRSTUV2345 >/dev/null
+out=$(FAKE_IMAGE=$pinned run test abc123task Owner/Repo ABCDEFGHIJKLMNOPQRSTUV2345)
 check "name is the stage and lowercased command" "kaneo-test-abcdefghijklmnopqrstuv2345" "$(job '.metadata.name')"
 check "namespace" "claude-pods" "$(job '.metadata.namespace')"
 for path in .metadata.labels .spec.template.metadata.labels; do
   check "$path app" "kaneo-worker" "$(job "$path.app")"
-  check "$path stage" "test" "$(job "$path[\"kaneo/stage\"]")"
-  check "$path task" "abc123task" "$(job "$path[\"kaneo/task\"]")"
-  check "$path command" "ABCDEFGHIJKLMNOPQRSTUV2345" "$(job "$path[\"kaneo/command\"]")"
+  check "$path stage" "test" "$(job "${path}[\"kaneo/stage\"]")"
+  check "$path task" "abc123task" "$(job "${path}[\"kaneo/task\"]")"
+  check "$path command" "ABCDEFGHIJKLMNOPQRSTUV2345" "$(job "${path}[\"kaneo/command\"]")"
   # backend is the template's own, not run-job.sh's (job.yaml says why).
-  check "$path backend" "job" "$(job "$path[\"kaneo/backend\"]")"
+  check "$path backend" "job" "$(job "${path}[\"kaneo/backend\"]")"
 done
 check "repository is recorded" "Owner/Repo" "$(job '.metadata.annotations["kaneo/repo"]')"
-check "matches no session-sleep or pool selector" 0 \
-  "$(grep -cE 'app: *(claude-session|claude-task)\b' "$tmp/job.yaml")"
-FAKE_IMAGE=$pinned run merge abc123task Owner/Repo ZZZZZZZZZZZZZZZZZZZZZZZZZZ >/dev/null
+out=$(FAKE_IMAGE=$pinned run merge abc123task Owner/Repo ZZZZZZZZZZZZZZZZZZZZZZZZZZ)
 check "a second command gets its own name" "kaneo-merge-zzzzzzzzzzzzzzzzzzzzzzzzzz" "$(job '.metadata.name')"
 
 # 4. Nothing durable, nothing shared, nothing the seed Job holds.
@@ -157,29 +155,8 @@ check "completions" "1" "$(job '.spec.completions')"
 grace=$(job '.spec.template.spec.terminationGracePeriodSeconds')
 [ "$grace" -ge 180 ] 2>/dev/null || { echo "FAIL: terminationGracePeriodSeconds is $grace, below the worker's 180s shutdown budget"; fail=1; }
 check "no preStop hook: SIGTERM reaches PID 1 directly" "null" "$(job '.spec.template.spec.containers[0].lifecycle')"
-# Applied unfilled, the template must fail as usage, never boot the
-# entrypoint's no-argument pool shape and idle.
-check "the unfilled template carries one placeholder argument" 1 \
-  "$(yq '.spec.template.spec.containers[0].args | length' "$here/worker/job.yaml")"
-
-# 6b. The same worker as the pool StatefulSet runs, with what it needs
-#     written in both manifests (their headers say so). Hold the parts
-#     that are the worker's needs rather than the pod's shape equal, so
-#     a secret or variable added to one cannot be missed in the other.
-#     The per-ordinal repo lists are the pool's alone, and the backend
-#     name is the Job's alone (job.yaml says why at its entry).
 check "the Job names its backend for the worker's log lines" "job" \
   "$(job '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value')"
-check "the pool StatefulSet leaves the backend name to the dispatcher's launch.sh" "" \
-  "$(yq '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_WORKER_BACKEND") | .value' "$here/task/statefulset.yaml")"
-for path in '[.spec.template.spec.containers[0].env[] | select(.name != "KANEO_WORKER_BACKEND")]' \
-            '.spec.template.spec.containers[0].resources' \
-            '.spec.template.spec.terminationGracePeriodSeconds' '.spec.template.spec.serviceAccountName' \
-            '.spec.template.spec.imagePullSecrets' \
-            '[.spec.template.spec.containers[0].volumeMounts[] | select(.mountPath | test("^/run/secrets/") and .name != "repos")]'; do
-  check "worker container agrees with task/statefulset.yaml on $path" \
-    "$(yq -o=json -I=0 "$path" "$here/task/statefulset.yaml")" "$(yq -o=json -I=0 "$path" "$here/worker/job.yaml")"
-done
 
 # 7. Bad input is refused before the cluster is asked anything. Owner/Repo.git
 #    is a slug the worker would clone from a URL that does not exist

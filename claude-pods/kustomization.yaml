@@ -20,19 +20,15 @@ resources:
   - kaneo-promote-cron.yaml
   - kaneo-reconcile-cron.yaml
   - kaneo-secrets.yaml
-  - nightly-cronjobs.yaml
   - rbac.yaml
   - secrets.yaml
-  - session-sleep-cron.yaml
-  - statefulset.yaml
   - storageclass.yaml
 # Names the image the updater's override targets. The override itself
 # (spec.source.kustomize.images on the live Application) creates the
 # entry if absent, so this is not load-bearing; it is here so the file
 # says which image is managed, and so the test can check that name
 # against the Application's annotation. Whatever the entry resolves to
-# applies to every reference across the resources above: the session
-# StatefulSet and the CronJobs move together.
+# applies to the interactive PodTemplate and both Kaneo trigger CronJobs.
 images:
   - name: ghcr.io/christopherscot/claude-pod
     newTag: latest

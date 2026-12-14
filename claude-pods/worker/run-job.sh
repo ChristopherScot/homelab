@@ -9,9 +9,7 @@
 # ID it does not know, so a made-up one produces a failed Job and no
 # work. Nothing here talks to the board.
 #
-# The image is read from the claude-task StatefulSet, where the updater
-# pins it by digest. A bare tag is refused rather than launched: an
-# attempt has to record the exact image it ran.
+# Read the same digest as the dispatcher from the cache Deployment.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ns=claude-pods
@@ -38,20 +36,18 @@ case "$stage" in author|test|merge) ;; *) usage ;; esac
 # that would pass it: the worker clones https://github.com/<repo>.git, so
 # a slug already ending in .git names a URL GitHub has no repository at
 # and the attempt fails at the clone, blocking the card, instead of here.
-# The check belongs in the worker and moves there when it gets its own
-# (../task/README.md notes it with CLA-25, the card that launches these
-# Jobs from the dispatcher).
 [[ "$task" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] || usage
 [[ "$command" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,48}[A-Za-z0-9])?$ ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && ! "$repo" =~ \.[Gg][Ii][Tt]$ ]] || usage
 
 if ! "$render"; then
-  image=$(kubectl get statefulset claude-task -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
+  image=$(kubectl get deployment claude-task-image-cache -n "$ns" -o json |
+    yq -p=json -er '.spec.template.spec.containers | select(length == 1 and .[0].name == "cache") | .[0].image')
 fi
-case "$image" in
-  *@sha256:*) ;;
-  *) echo "claude-task image is '$image', not digest-pinned; refusing to launch an attempt on a mutable tag" >&2; exit 1 ;;
-esac
+if [[ ! "$image" =~ ^[^@[:space:]]+@sha256:[a-f0-9]{64}$ ]]; then
+  echo "claude-task image '$image' is not digest-pinned" >&2
+  exit 1
+fi
 
 name="kaneo-$stage-$(tr '[:upper:]' '[:lower:]' <<<"$command")"
 render_job() {

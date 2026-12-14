@@ -1,9 +1,7 @@
 name: claude-task image
 
-# The task-worker image, separate from claude-pod (the interactive session
-# image) so building or merging it never rolls the session StatefulSet or
-# the CronJobs that run on claude-pod. Only the claude-task Application
-# consumes this image.
+# The cache Deployment tracks the task image independently of the
+# interactive template and the scheduled Kaneo triggers.
 #
 # Pull requests build and smoke-test but do not publish: a PR run proves
 # the image and reports its size without putting anything on :latest.
@@ -20,8 +18,6 @@ on:
       - 'claude-pods/task/Dockerfile'
       - 'claude-pods/task/entrypoint.sh'
       - 'claude-pods/task/image-smoke.sh'
-      - 'claude-pods/stage-*.sh'
-      - 'claude-pods/stop-worker.sh'
       - 'claude-pods/lib/maintenance.sh'
       - 'claude-pods/prompts/**'
       - 'claude-pods/skills/**'
@@ -32,8 +28,6 @@ on:
       - 'claude-pods/task/Dockerfile'
       - 'claude-pods/task/entrypoint.sh'
       - 'claude-pods/task/image-smoke.sh'
-      - 'claude-pods/stage-*.sh'
-      - 'claude-pods/stop-worker.sh'
       - 'claude-pods/lib/maintenance.sh'
       - 'claude-pods/prompts/**'
       - 'claude-pods/skills/**'

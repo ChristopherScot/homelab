@@ -32,7 +32,7 @@ spec:
   # at the first 06:30.
   #
   # Partition above the only ordinal: a new image never restarts a
-  # running pod; the next wake starts on it. Same as claude-session.
+  # running pod. The next wake starts on it.
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -46,11 +46,8 @@ spec:
         app: desloppify
     spec:
       serviceAccountName: desloppify
-      # Keep this pod off the nodes running the session pods. Those are
-      # three replicas with 2Gi limits each and no anti-affinity of
-      # their own; co-located with this pod's 9.5Gi the ceiling reaches
-      # 15.5Gi on a node with ~11.6Gi allocatable. Preferred rather than
-      # required, so a node drain does not leave this unschedulable.
+      # Prefer a node away from the 2Gi interactive and worker pods.
+      # A soft preference allows scheduling during a node drain.
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -58,8 +55,8 @@ spec:
               podAffinityTerm:
                 topologyKey: kubernetes.io/hostname
                 labelSelector:
-                  matchLabels:
-                    app: claude-session
+                  matchExpressions:
+                    - {key: app, operator: In, values: [claude-interactive, kaneo-worker]}
       securityContext:
         fsGroup: 1000
       imagePullSecrets:

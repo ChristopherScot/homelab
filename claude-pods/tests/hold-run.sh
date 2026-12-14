@@ -1,23 +1,5 @@
 #!/usr/bin/env bash
-# hold-run.sh pins a scale-to-zero pod open for the length of one run.
-# Its whole value is the release: a hold left behind pins the pod at 1
-# replica indefinitely and the next scheduled run never gets a fresh
-# one. So these tests are mostly about cleanup paths.
-#
-# They drive the script against a fake kubectl on PATH, which is the
-# only way to exercise a release-time failure without breaking a real
-# cluster. Three of the four cases here correspond to defects found in
-# review that the script shipped with:
-#
-#   - release re-queried the cluster to decide whether the target was
-#     KEDA-backed, so a transient `kubectl get` failure at cleanup made
-#     it take the wrong branch and never unpin;
-#   - the busy check matched comm == "claude" when the shipped binary is
-#     claude.exe, so it never fired;
-#   - `set -e` aborted before the rc report on exactly the failures
-#     worth reporting.
-#
-# Run: claude-pods/tests/hold-run.sh
+# Exercise manual Desloppify holds without changing the cluster.
 set -uo pipefail
 fail=0
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,26 +9,27 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 log="$tmp/calls.log"
 
-# $FK_GET_SO: ok | fail-after-first | missing
 make_kubectl() {
   cat > "$tmp/bin/kubectl" <<EOF
 #!/bin/sh
 echo "kubectl \$*" >> "$log"
 case "\$1" in
   get)
-    case "\$2" in
-      scaledobject)
-        case "\${FK_GET_SO:-ok}" in
-          missing) exit 1 ;;
-          fail-after-first)
-            n=\$(grep -c "get scaledobject" "$log")
-            [ "\$n" -gt 1 ] && exit 1
-            exit 0 ;;
-          *) exit 0 ;;
-        esac ;;
-      pod) echo true; exit 0 ;;
-    esac ;;
-  annotate|scale) exit 0 ;;
+    if [ "\$2" != scaledobject ]; then echo True; exit 0; fi
+    pause=\${FK_PAUSE:-}
+    owner=\${FK_OWNER:-}
+    if [ -f "$tmp/owner" ]; then pause=1; owner=\$(cat "$tmp/owner"); fi
+    jq -n --arg pause "\$pause" --arg owner "\$owner" '
+      {metadata:{resourceVersion:"7",annotations:{
+        "autoscaling.keda.sh/paused-replicas":\$pause,
+        "homelab.chrisscotmartin.com/hold-run":\$owner
+      } | with_entries(select(.value != ""))}}' ;;
+  annotate)
+    case "\$*" in *--resource-version=7*) ;; *) exit 1 ;; esac
+    for arg in "\$@"; do
+      case "\$arg" in */hold-run=*) echo "\${arg#*=}" > "$tmp/owner" ;; esac
+    done
+    exit 0 ;;
   exec)
     case "\$*" in *flock*) echo "\${FK_BUSY:-idle}"; exit 0 ;; esac
     exit "\${FK_RC:-0}" ;;
@@ -57,7 +40,7 @@ EOF
 }
 make_kubectl
 
-run() { : > "$log"; PATH="$tmp/bin:$PATH" bash "$script" "$@" 2>&1; }
+run() { rm -f "$tmp/owner"; : > "$log"; PATH="$tmp/bin:$PATH" bash "$script" "$@" 2>&1; }
 count() { grep -c "$1" "$log" 2>/dev/null | head -1; }
 unpins() { count 'annotate.*paused-replicas-'; }
 
@@ -70,25 +53,18 @@ check() {
   fi
 }
 
-# 1. The happy path unpins.
+# The happy path unpins.
 out=$(run desloppify)
 check "unpins after a clean run" 1 "$(unpins)"
 
-# 2. A failing run still unpins, and reports the code. Under `set -e` the
+# A failing run still unpins, and reports the code. Under `set -e` the
 #    report line was unreachable, which is the case you most want it.
 out=$(FK_RC=7 run desloppify)
 check "unpins after a failed run" 1 "$(unpins)"
 printf '%s' "$out" | grep -q 'finished rc=7' \
   || { echo "FAIL: a failing run does not report its exit code"; fail=1; }
 
-# 3. The regression that matters: `kubectl get` fails at release time.
-#    The decision must have been captured at startup, not re-queried.
-out=$(FK_GET_SO=fail-after-first run desloppify)
-check "unpins when the cluster is unreachable at release" 1 "$(unpins)"
-printf '%s' "$out" | grep -q 'session-sleep owns it' \
-  && { echo "FAIL: release took the non-KEDA branch after a transient failure"; fail=1; }
-
-# 4. A busy pod is refused, and nothing is pinned on the way out. The
+# A busy pod is refused, and nothing is pinned on the way out. The
 #    probe answers with the real comm, claude.exe - an exact match on
 #    "claude" never fires.
 out=$(FK_BUSY=busy run desloppify)
@@ -97,29 +73,19 @@ printf '%s' "$out" | grep -q 'already running something' \
 check "does not pin when refusing a busy pod" 0 \
   "$(count 'annotate.*paused-replicas=')"
 
-# 4b. `--release` takes an early path that skips startup, so it has to
-#     resolve the KEDA decision itself. It did not, and shipped briefly
-#     taking the wrong branch - found by running it against a real hold,
-#     which it failed to drop while reporting success.
-out=$(run --release desloppify)
+out=$(FK_PAUSE=1 FK_OWNER=previous run --release desloppify)
 check "--release unpins" 1 "$(unpins)"
-printf '%s' "$out" | grep -q 'session-sleep owns it' \
-  && { echo "FAIL: --release took the non-KEDA branch"; fail=1; }
 
-# 4c. And it must still unpin when the lookup fails, for the same reason
-#     the trap path must: this subcommand exists to undo a stuck hold.
-out=$(FK_GET_SO=missing run --release desloppify)
-check "--release unpins even when the lookup fails" 1 "$(unpins)"
+# Neither a manual run nor its recovery command can clear a GitOps pause.
+for action in '' --release; do
+  if FK_PAUSE=0 run $action desloppify >/dev/null || grep -q annotate "$log"; then
+    echo "FAIL: $action overrode a pause at zero"
+    fail=1
+  fi
+done
 
-# 5. Run the probe's OWN logic against a fake /proc holding a process
-#    called claude.exe - the real binary's name. A test that greps the
-#    probe's source passes on any spelling; this one only passes if the
-#    matcher actually fires.
-# Anchored on the probe's own first line, not on the phrase as it also
-# appears in the top-of-file comment - that range started at line 15 and
-# swallowed most of the script, and only worked because the next sed
-# narrowed it back down.
-probe=$(sed -n '/flock -n \/tmp\/nightly.lock true/,/echo idle/p' "$script" \
+# Match the actual CLI process name in the probe.
+probe=$(sed -n '/flock -n /,/echo idle/p' "$script" \
         | sed -e 's/^ *//' -e '/^#/d')
 fakeproc="$tmp/proc"; mkdir -p "$fakeproc/4242"
 printf 'claude.exe\n' > "$fakeproc/4242/comm"
@@ -132,23 +98,15 @@ verdict=$(cd "$fakeproc" && sh -c "
   echo idle" 2>/dev/null)
 check "the busy probe matches claude.exe" "busy" "$verdict"
 
-# 6. env assignments and positional arguments must not be spliced
-#    together: `env` runs the first word that is not NAME=VALUE, so
-#    `env task repo /usr/local/bin/stage-author` dies with
-#    "env: task: No such file or directory".
-out=$(run author CLA-13 app 2>&1)
-grep -q 'env .*CLA-13 app /usr/local/bin/stage-author' "$log" \
-  && { echo "FAIL: positional args are spliced into env"; fail=1; }
-grep -q 'stage-author CLA-13 app' "$log" \
-  || { echo "FAIL: positional args do not reach the stage script"; fail=1; }
+out=$(run desloppify TEST=fixture argument)
+check "env and args reach Desloppify" 1 \
+  "$(count 'env TEST=fixture /usr/local/bin/nightly-desloppify.sh argument')"
 
-# 7. The stage scripts install as stage-*, not nightly-*.
-for kind in author test merge; do
-  grep -q "/usr/local/bin/stage-$kind" "$script" \
-    || { echo "FAIL: $kind does not resolve to /usr/local/bin/stage-$kind"; fail=1; }
-done
-
+if run author CLA-13 app >/dev/null || [ -s "$log" ]; then
+  echo "FAIL: retired author pathway still reaches the cluster"
+  fail=1
+fi
 if [ "$fail" -eq 0 ]; then
-  echo "PASS: hold-run releases its hold on every exit path, refuses a busy pod, and passes arguments through correctly"
+  echo "PASS: hold-run releases Desloppify, refuses busy pods and cannot start workers"
 fi
 exit "$fail"

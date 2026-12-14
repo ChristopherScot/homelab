@@ -20,13 +20,9 @@
 #          killed, so the pod never stays awake all day after a bad night.
 # Move these together: all three inputs live on the CronJob.
 #
-# Manual daytime use: KEDA reverts a bare `kubectl scale` within its
-# polling interval. To hold the pod awake, pause autoscaling instead:
-#   kubectl annotate scaledobject desloppify -n claude-pods \
-#     autoscaling.keda.sh/paused-replicas="1"
-# and remove the annotation to hand control back:
-#   kubectl annotate scaledobject desloppify -n claude-pods \
-#     autoscaling.keda.sh/paused-replicas-
+# The explicit pause below keeps this workload off. Remove it through
+# GitOps before running claude-pods/hold-run.sh desloppify. The helper
+# adds its own temporary KEDA hold for the run and releases it on exit.
 #
 # Requires KEDA core (app-of-apps/apps/keda.yaml); the sync-options
 # annotation keeps this file from blocking the rest of the app's sync
