@@ -19,12 +19,11 @@ discovered by probing (2026-11-10) and this script is their one home:
   POST /api/label                    attach a label; workspaceId required
   GET  /api/label/task/{taskId}      a task's labels
 
-Column semantics (routes in github.com/ChristopherScot/kaneo-dispatcher): moving a card to `to-do`,
-`in-review` or `mergeable` DISPATCHES WORK to a session pod - waking the
-StatefulSet if asleep. `backlog`, `needs-human-review` and `done` are
-inert. `in-progress` is inert for moves. A dispatched card needs exactly
-one `repo:<name>` label or the dispatcher skips it; `create --repo`
-handles that.
+Moving a card to `to-do`, `in-review` or `mergeable` asks the dispatcher
+to check the queue. Each eligible stage runs in its own Kubernetes Job.
+Moving to `backlog`, `needs-human-review`, `done` or `in-progress` does
+not start work. A worker card needs one `repo:<name>` label. Use
+`create --repo` to set it. A parent can group children across repositories.
 
 Dispatch is retried, not fire-and-forget: a reconcile sweep
 re-dispatches across the three dispatching columns above and
@@ -227,7 +226,7 @@ def cmd_move(args):
     # that would report failure for a dispatch that fired.
     shown = out if isinstance(out, dict) else task
     print(f"#{shown.get('number')} -> {shown.get('status', args.column)}"
-          + ("  (dispatches work; wakes the session pods if asleep)"
+          + ("  (requests dispatch of eligible work as a Job)"
              if args.column in DISPATCHING else ""))
 
 

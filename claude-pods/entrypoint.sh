@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Boot orchestration for the Claude pods. Baked into the image and run as the
-# container command (see Dockerfile / statefulset.yaml). Sets up the persistent
-# home, secrets, repos, tmux plugins, and the always-on Remote Control session,
-# then idles. Edit + rebuild the image to change boot behavior.
+# Start an interactive session on an existing home and workspace pair.
+# The template in interactive.yaml mounts the credentials and volumes.
 set +e
 
 # $HOME (/home/node) is mounted on the persistent PVC, so the image's baked
@@ -42,18 +40,7 @@ git config --global credential.helper store
 cp /run/secrets/git/.git-credentials "$HOME/.git-credentials" 2>/dev/null || true
 chmod 600 "$HOME/.git-credentials" 2>/dev/null || true
 
-# Authenticate the gh CLI into its own store (~/.config/gh/hosts.yml).
-#
-# Exporting GH_TOKEN from a $ZSH_CUSTOM drop-in only works in an
-# INTERACTIVE shell. The dispatcher's kubectl exec (and the retired
-# nightly CronJobs before it) invokes scripts via `sh -c`, and
-# Claude itself shells out non-interactively, so neither saw the token and
-# every `gh` call came back "not logged into any GitHub hosts" — while a
-# human attaching to the pod saw it working fine.
-#
-# hosts.yml is read by every gh invocation regardless of shell, so this
-# covers the pods' own scripts, Claude's subprocesses, and interactive use
-# from one place.
+# Authenticate gh for interactive shells and Claude subprocesses alike.
 if [ -r /run/secrets/git/token ]; then
   GH_TOKEN="$(cat /run/secrets/git/token)" gh auth login --with-token \
     < /run/secrets/git/token >/dev/null 2>&1 \
@@ -70,40 +57,8 @@ if [ -f /run/secrets/gcp/key.json ]; then
     && echo "gcloud authed for deploy" || echo "WARN: gcloud auth failed"
 fi
 
-# Per-pod repos by StatefulSet ordinal, read from a Vault-backed secret file
-# (/run/secrets/repos/pod<ordinal>) so specific repo names aren't committed to
-# this repo. Falls back to CLONE_REPOS.
-ORD="${HOSTNAME##*-}"
-REPOS="$(cat "/run/secrets/repos/pod${ORD}" 2>/dev/null || echo "${CLONE_REPOS:-}")"
-echo "pod ordinal=$ORD -> $(echo "$REPOS" | wc -w) repo(s)"
-# space/comma/newline-separated; full URLs or owner/repo slugs (assumed
-# github.com). Idempotent: skips a repo dir that exists.
-primary=""
-for r in $(echo "${REPOS:-}" | tr ',\n' '  '); do
-  [ -z "$r" ] && continue
-  case "$r" in
-    http*://*|git@*) url="$r" ;;
-    */*)             url="https://github.com/$r.git" ;;
-    *)               echo "skip unrecognized repo ref: $r"; continue ;;
-  esac
-  dir="/workspace/$(basename "$r" .git)"
-  [ -z "$primary" ] && primary="$dir"   # first repo = primary
-  if [ -d "$dir/.git" ]; then
-    echo "repo present: $dir"
-  else
-    echo "cloning $url -> $dir"
-    git clone "$url" "$dir" || echo "WARN: clone failed: $url"
-  fi
-done
-# record the primary repo dir so `rclaude` opens there by default
-[ -n "$primary" ] && echo "$primary" > /workspace/.primary-repo
-
-# Pre-trust every cloned repo. The image bakes trust for /workspace, but the
-# RC session opens in the PRIMARY REPO, and Claude Code asks per directory —
-# so the always-on `claude --remote-control` loop sat at "Is this a project
-# you trust?" forever and the pod never appeared in the session list at all.
-# Nothing attaches to that tmux session, so nobody ever saw the prompt.
-# These are repos this pod just cloned from the owner's own account.
+# Keep the operator's existing checkouts and .primary-repo selection.
+# Remote Control starts unattended, so set per-directory trust before tmux.
 node -e '
 const fs = require("fs"), os = require("os"), path = require("path");
 const f = path.join(os.homedir(), ".claude.json");
@@ -137,15 +92,7 @@ fi
 # is running yet, so every swap file in this dir is by definition an orphan.
 rm -f "$HOME"/.local/state/nvim/swap/*.sw[a-p] 2>/dev/null || true
 
-# Load the mounted OAuth token into the environment before anything runs
-# claude. The statefulset mounts claude-oauth at /run/secrets/claude, but
-# nothing here read it: CLAUDE_CODE_OAUTH_TOKEN was never exported, so the
-# RC session below fell through to ~/.claude/.credentials.json -- the file
-# the statefulset's own comment says "keeps arriving blanked with
-# expiresAt=0". All three pods sat at "Not logged in · Run /login", so no
-# session ever registered with claude.ai and none appeared in the session
-# list, while a perfectly good token sat unread on disk.
-#
+# Load the mounted subscription before starting Remote Control.
 # Same helper and same path the desloppify runner uses, so the two pods
 # authenticate the same way. preflight_credential prefers the work token,
 # falls back to personal, and only then to the CLI's own login file --

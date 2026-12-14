@@ -88,9 +88,10 @@ bucket before resuming consumers.
 
 For a fresh installation with no existing bucket, initialize the layout
 and use `claude-pods/worker/seed-reference-job.yaml` to populate it from
-`home-claude-session-0`. The session StatefulSet must be at zero replicas
-while that RWO volume is mounted by the seed job. Verify the expected
-source directories and contents: the seed job skips missing directories.
+`home-claude-session-0`. Follow the [seeding procedure](../claude-pods/worker/README.md#seeding-the-bucket).
+Stop interactive workspace 0 and check for other mounts first. Verify
+all four source directories before mirroring. The seed Job uses `--delete`
+and skips missing directories.
 
 ## Re-admitting a node after its disk was lost
 

@@ -1,9 +1,6 @@
-# The Claude session pods operate the cluster the same way the human-driven
-# session does (cluster-admin). They began as interactive sessions driven
-# via /remote-control; the dispatcher-commanded stages now run in them
-# unattended with the same account, and task/statefulset.yaml binds the
-# task-worker pods to it too. Narrowing it is deferred to the card that
-# retargets the dispatcher (task/README.md).
+# The interactive template and worker Jobs share the existing privileged
+# identity. The Job projects the token into the worker container only.
+# The dispatcher and the quota probe use separate permissions.
 ---
 apiVersion: v1
 kind: Namespace

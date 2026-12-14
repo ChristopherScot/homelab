@@ -125,9 +125,7 @@ spec:
               # bitnami/kubectl:1.30 was deleted from Docker Hub, so the
               # job sat in ErrImagePull until its deadline killed it -
               # three silent failures, reported as DeadlineExceeded
-              # rather than as a missing image. nightly-cronjobs.yaml
-              # already carries this fix; this manifest was written from
-              # an older copy and reintroduced it.
+              # instead of a missing image.
               #
               # No `sh -c` wrapper: this image's entrypoint IS kubectl
               # and it ships no shell, so a shell form exits 128 before

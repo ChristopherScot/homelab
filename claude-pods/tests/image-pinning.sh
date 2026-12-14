@@ -9,8 +9,8 @@
 #      is simply not deployed).
 #   2. Every ref to our own images in those directories is IfNotPresent,
 #      and each directory references only the one image its Application
-#      enrols - so a claude-task build can never roll the session
-#      StatefulSet. (codex-pods/ also runs claude-pod and is not
+#      enrols - so a task build leaves the interactive image alone.
+#      (codex-pods/ also runs claude-pod and is not
 #      enrolled; it keeps its own pull story.)
 #   3. Each Application carries the updater annotations, including the
 #      pull secret, and the updater is granted that secret.

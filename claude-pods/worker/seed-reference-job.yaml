@@ -51,10 +51,8 @@ spec:
               mountPath: /src
               readOnly: true
       volumes:
-        # The source of truth for reference material today: whatever a
-        # session pod has in its home. Once workers are ephemeral this
-        # becomes the ONLY copy outside the bucket, which is the point -
-        # books live here and in Garage, never in git or an image.
+        # Interactive home 0 is the retained seed source. The worker
+        # reads the bucket and never mounts this volume.
         - name: src
           persistentVolumeClaim:
             claimName: home-claude-session-0

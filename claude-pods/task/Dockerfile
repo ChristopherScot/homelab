@@ -1,22 +1,7 @@
-# Task-worker image: the dispatcher-commanded author/test/merge stages and
-# nothing interactive. Built by .github/workflows/claude-task-image.yml
-# with context claude-pods/, so the stage entrypoints, lib/, prompts/ and
-# skills/ below are the same files ../Dockerfile (the interactive session
-# image) copies. README.md here owns the inventory, the image sizes and
-# what still has to happen before the dispatcher execs into this image.
-
-# Built from the reviewed dispatcher source; shares its typed wire contract.
-#
-# Every toolchain ARG pin below that ../Dockerfile also carries must match
-# it while both images ship the worker; tests/image-pins.sh fails the
-# suite when one is bumped without the other. The worker pin is the one
-# exception: this image carries the streaming worker that the ephemeral
-# Jobs run and Loki collects (../worker/README.md, "Logs"), while the
-# session image stays at the worker the migration is validated against.
-# The worker protocol is the same at both commits. The exception ends at
-# cutover, when ../Dockerfile stops shipping a worker at all.
+# Build the single-command worker from the reviewed dispatcher revision.
+# The build context is claude-pods/. Shared tools track ../Dockerfile.
 FROM golang:1.27 AS kaneo-worker
-ARG KANEO_WORKER_REF=8914c50e40a01304d73c31ed87ead588104d29e4
+ARG KANEO_WORKER_REF=c38b7edae25c837ae79f62fa834109b4e56d213c
 WORKDIR /src
 RUN git init -q \
     && git fetch --depth=1 https://github.com/ChristopherScot/kaneo-dispatcher.git "${KANEO_WORKER_REF}" \
@@ -40,10 +25,7 @@ ENV LANG=C.UTF-8 \
 
 # git + gh for checkout and pull requests; jq/curl/ripgrep for the agent's
 # allow-listed shell; build-essential so `go test` can build cgo packages
-# and `make` targets run; procps for the pkill the preStop hook sends.
-# flock, setsid and nohup (util-linux) and timeout (coreutils) come with
-# the base: the dispatcher's launch line and busy probe need them, and
-# image-smoke.sh checks they are there.
+# and `make` targets run.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git curl ca-certificates jq ripgrep build-essential unzip procps \
     && rm -rf /var/lib/apt/lists/*
@@ -101,13 +83,7 @@ RUN set -eu; \
 # environment variable needs no home at all and survives any PVC state.
 ENV DISABLE_UPDATES=1
 
-# git authenticates through gh, and gh reads GH_TOKEN: the worker puts that
-# token into every tool's environment (git, gh, claude) and the entrypoint
-# exports it for its boot-time clones, so no login step, hosts.yml or
-# ~/.git-credentials is needed. System scope, not global: $HOME may be a
-# fresh PVC. The empty helper first is git's idiom for "reset the inherited
-# helper list", so a PVC's global `credential.helper store` cannot be
-# consulted ahead of gh.
+# Each Job has an empty home. The worker gives gh a token for Git operations.
 RUN git config --system --add credential.https://github.com.helper '' \
     && git config --system --add credential.https://github.com.helper '!gh auth git-credential' \
     && git config --system --add credential.https://gist.github.com.helper '' \
@@ -116,15 +92,8 @@ RUN git config --system --add credential.https://github.com.helper '' \
 # Every COPY source below must also be in claude-task-image.yml's paths:
 # filter, or a change to it will not rebuild the image.
 #
-# The worker and its three entrypoints. Prompt instructions and task
-# context come from immutable dispatcher commands; only the local tool
-# permission settings ship here.
+# Prompt instructions and task context come from the dispatcher.
 COPY --from=kaneo-worker /out/kaneo-worker /usr/local/bin/kaneo-worker
-# preStop: refuse new commands, signal the worker, wait for its lock.
-COPY --chmod=0755 stop-worker.sh /usr/local/bin/stop-kaneo-worker
-COPY --chmod=0755 stage-author.sh /usr/local/bin/stage-author
-COPY --chmod=0755 stage-merge.sh /usr/local/bin/stage-merge
-COPY --chmod=0755 stage-test.sh  /usr/local/bin/stage-test
 # Paths are the worker's defaults (NIGHTLY_SETTINGS, and the maintenance
 # script it looks for by name). lib/claude-account.sh is not copied: the
 # Go worker does its own account failover, and that file serves desloppify.
@@ -142,10 +111,6 @@ USER node
 ENV HOME=/home/node
 WORKDIR /workspace
 
-# ENTRYPOINT, not CMD: a Kubernetes `args:` replaces CMD but keeps the
-# ENTRYPOINT, and the base image's is node's docker-entrypoint.sh, which
-# would turn `args: [author, ...]` into `node author ...`. Owning the entry
-# here means the pool StatefulSet (no args) boots the repo list and idles,
-# and a worker Job (the worker's argv as args) runs that one command, with
-# neither manifest naming the script.
+# Kubernetes passes the four Job arguments to this entrypoint.
+# The cache Deployment supplies its own sleep command.
 ENTRYPOINT ["/usr/local/bin/entrypoint"]

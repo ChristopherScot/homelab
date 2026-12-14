@@ -1,5 +1,8 @@
 # Validating the Job backend against the session baseline
 
+> Historical CLA-26 evidence. The session backend has been retired.
+> Use [CUTOVER.md](CUTOVER.md) for the current checks and rollback.
+
 The procedure for CLA-26 (card `bsd2vn218up497bmbwsurh8p`, a child of
 the ephemeral-workers migration parent), and its results so far. The
 question it answers: does a command issued to a `backend:job` card

@@ -1,6 +1,6 @@
 # GitOps keeps a pinned pod template, with no controller or replicas.
 # rclaude-up selects one existing home and workspace pair by name. The
-# interactive label keeps the pod outside worker and legacy sleep selectors.
+# interactive label distinguishes it from a disposable worker Job.
 apiVersion: v1
 kind: PodTemplate
 metadata:
