@@ -16,47 +16,64 @@
 #          User <you>
 #      Test:  ssh homelab kubectl get nodes
 #
-# ── COMMANDS ────────────────────────────────────────────────────────────────
-#   rclaude [0|1]      open the tmux WORK layout (neovim + claude + shell)
-#   rclaude-sh [0|1]   plain shell in the pod
-#
-# Remote Control: the claude pane in each `rclaude` WORK session runs with
-# --remote-control, so THAT session is reachable from claude.ai/code + the
-# Claude app, in sync. Start a session with `rclaude N`, then continue it from
-# your phone/web by opening it in the claude.ai/code session list (named
-# "<pod-host>-<session>"). It stays reachable as long as the session runs
-# (tmux keeps it alive after you detach). No separate always-on RC server.
-#
-# Pods: claude-session-0 (homelab repo), claude-session-1 (schoolhouse app+infra).
-# ─────────────────────────────────────────────────────────────────────────────
+# rclaude-up [0|1|2] starts one persistent workspace for remote access.
+# rclaude [0|1|2] [name] [dir] starts it if needed, then opens or reattaches
+# a tmux layout with neovim, Claude and a shell. rclaude-sh opens plain zsh.
+# See claude-pods/INTERACTIVE.md for stopping a workspace and rollback.
 
-# rclaude N [name] [dir] — open a tmux WORK layout (neovim + claude + shell) in pod N.
-#   rclaude               -> pod 0, default "work" session, primary repo
-#   rclaude 1             -> pod 1, default "work" session, primary repo
-#   rclaude 1 feat-x      -> pod 1, independent "work-feat-x" session
-#   rclaude 1 infra infra -> pod 1, "work-infra" session started in /workspace/infra
-# <dir> may be a path under /workspace (e.g. "infra") or absolute; it sets
-# where nvim/claude open (so claude loads that repo's .mcp.json / CLAUDE.md).
-# Multiple names = parallel workspaces; re-running a name re-attaches.
-# Inside tmux: <prefix>s switch sessions, <prefix>d detach, <prefix>f sessionizer.
-rclaude() {
-  local n="${1:-0}"
-  local name="${2:-}"
-  local dir="${3:-}"
-  case "$n" in
-    0|1) ;;
-    *) echo "usage: rclaude [0|1] [session-name] [dir]" >&2; return 2 ;;
-  esac
-  ssh -t homelab kubectl exec -it -n claude-pods "claude-session-${n}" \
-    -- /usr/local/bin/rclaude-layout "$name" "$dir"
+rclaude-up() {
+  _rclaude_start "${1:-0}" ready
 }
 
-# rclaude-sh N — just drop into a plain shell in pod N (no tmux layout).
+_rclaude_start() {
+  local n="$1"
+  case "$n" in
+    0|1|2) ;;
+    *) echo "usage: rclaude-up [0|1|2]" >&2; return 2 ;;
+  esac
+  ssh homelab bash -s -- "$n" "$2" <<'REMOTE'
+set -euo pipefail
+ns=claude-pods
+pod="claude-session-$1"
+# A fixed name makes concurrent starts contend for a single pod. Never
+# attach to a worker left by a rollback or replace a running session.
+existing=$(kubectl -n "$ns" get pod "$pod" --ignore-not-found -o json)
+if [ -n "$existing" ]; then
+  jq -e '.metadata.labels.app == "claude-interactive" and .metadata.deletionTimestamp == null' <<<"$existing" >/dev/null ||
+    { echo "$pod is terminating or belongs to another workload" >&2; exit 1; }
+else
+  kubectl -n "$ns" get pvc "home-$pod" "workspace-$pod" -o json |
+    jq -e '.items | length == 2 and all(.[]; .status.phase == "Bound" and .metadata.deletionTimestamp == null)' >/dev/null ||
+    { echo "$pod needs both retained claims" >&2; exit 1; }
+  # ReadWriteOnce still allows a second mount on the same node.
+  kubectl -n "$ns" get pods -o json |
+    jq -e --arg pod "$pod" 'all(.items[].spec.volumes[]?.persistentVolumeClaim.claimName;
+      . != ("home-" + $pod) and . != ("workspace-" + $pod))' >/dev/null ||
+    { echo "$pod claims are in use or could not be checked" >&2; exit 1; }
+  kubectl -n "$ns" get podtemplate claude-interactive -o json |
+    jq -e --arg pod "$pod" '
+      .template | select(.spec.containers[0].image | test("@sha256:[0-9a-f]{64}$")) |
+      .apiVersion = "v1" | .kind = "Pod" | .metadata.name = $pod |
+      (.spec.volumes[] | select(.persistentVolumeClaim)) |=
+        (.persistentVolumeClaim.claimName = (.name + "-" + $pod))' |
+    kubectl -n "$ns" create -f -
+fi
+# A broken rc session should still be repairable from a plain shell.
+condition=condition=Ready
+if [ "$2" = shell ]; then condition='jsonpath={.status.phase}=Running'; fi
+kubectl -n "$ns" wait --for="$condition" "pod/$pod" --timeout=40m
+REMOTE
+}
+
+rclaude() {
+  local n="${1:-0}"
+  rclaude-up "$n" || return
+  # ssh joins its arguments into a remote shell command.
+  ssh -t homelab "kubectl exec -it -n claude-pods claude-session-$n -- /usr/local/bin/rclaude-layout $(printf '%q %q' "${2:-}" "${3:-}")"
+}
+
 rclaude-sh() {
   local n="${1:-0}"
-  case "$n" in
-    0|1) ;;
-    *) echo "usage: rclaude-sh [0|1]" >&2; return 2 ;;
-  esac
-  ssh -t homelab kubectl exec -it -n claude-pods "claude-session-${n}" -- zsh
+  _rclaude_start "$n" shell || return
+  ssh -t homelab kubectl exec -it -n claude-pods "claude-session-$n" -- zsh
 }

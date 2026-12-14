@@ -1,14 +1,8 @@
-# Seeds the Garage bucket with reference material from a session pod's
-# home volume. Run once, and again whenever a book is added.
-#
-# Reads from home-claude-session-0 (ReadWriteOnce), so the session pods
-# must be scaled to 0 or this Job will not schedule - the volume cannot
-# be attached twice. session-sleep scales them down when idle, so in
-# practice: check, then run.
-#
-#   kubectl scale statefulset claude-session -n claude-pods --replicas=0
-#   kubectl apply -f claude-pods/worker/seed-reference-job.yaml
-#   kubectl logs -n claude-pods job/seed-reference -f
+# Manual mirror of reference material from home-claude-session-0.
+# Follow README.md, "Seeding the bucket". Stop interactive workspace 0
+# and check all consumers of the claim first. ReadWriteOnce permits a
+# second mount on the same node. This Job uses --delete, so verify the
+# source is authoritative and keep it idle until the seed pod is gone.
 #
 # Uses the READ-WRITE key (claude-seed), which is deliberately not the
 # one the workers get. Seed kv/garage/s3-seed with it, or pass it in by

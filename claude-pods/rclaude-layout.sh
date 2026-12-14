@@ -37,7 +37,7 @@ elif [ -f /workspace/.primary-repo ]; then
 fi
 [ -n "$START_DIR" ] && [ -d "$START_DIR" ] || START_DIR=/workspace
 
-if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
   # The work claude pane runs `claude --remote-control` so THIS session is also
   # reachable from claude.ai/code + phone WHILE you're working in it (bonus
   # remote access to your live dev session). Note: an attached interactive RC
@@ -49,9 +49,9 @@ if ! tmux has-session -t "$SESSION" 2>/dev/null; then
   if [ -n "$NAME" ]; then rc_name="$NAME"; else rc_name="$(basename "$START_DIR")"; fi
   # left: nvim | right-top: claude --remote-control | right-bottom: shell.
   tmux new-session    -d -s "$SESSION" -n code -c "$START_DIR" "nvim .; exec zsh"
-  tmux split-window -h -p 40 -t "$SESSION:code"   -c "$START_DIR" "claude --remote-control \"$rc_name\"; exec zsh"
+  tmux split-window -h -p 40 -t "$SESSION:code"   -c "$START_DIR" -e "RC_NAME=$rc_name" 'claude --remote-control "$RC_NAME"; exec zsh'
   tmux split-window -v -p 40 -t "$SESSION:code.1" -c "$START_DIR"
   tmux select-pane -t "$SESSION:code.1"
 fi
 
-exec tmux attach -t "$SESSION"
+exec tmux attach -t "=$SESSION"
