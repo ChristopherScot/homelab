@@ -20,8 +20,10 @@ rclaude-sh 2                 # a plain zsh shell
 Each command starts the selected pod if needed. With no arguments the
 helpers select workspace 0. The launcher checks for bound claims and other
 pod mounts before starting a pod. Wait for any recovery or seed operation
-to finish before starting a workspace. ReadWriteOnce allows two consumers
-on the same node, so avoid racing those operations.
+to finish and its pod to disappear before starting a workspace. A completed
+[seed Job](worker/README.md#seeding-the-bucket) can hold workspace 0 for
+24 hours until cleanup. ReadWriteOnce allows two consumers on the same
+node, so avoid racing those operations.
 
 The interactive pod uses the existing `claude-session` service account
 with cluster-admin privileges. It mounts Git, Claude and optional deployment
@@ -33,6 +35,10 @@ session. The home at `/home/node` and source at `/workspace` survive pod
 replacement. To change the initial directory, put an absolute directory
 path in `/workspace/.primary-repo`. New repositories can be cloned directly
 in `/workspace`.
+
+If Remote Control stops responding, `rclaude-sh 2` waits only for the
+container to run. Inspect `tmux list-sessions` there and save work before
+restarting. The layout helper waits for the `rc` session at boot.
 
 ## Stop or recover
 

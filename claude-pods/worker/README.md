@@ -54,15 +54,30 @@ Workers must never mount the seeder Secret.
 
 ## Seeding the bucket
 
-```sh
-kubectl scale statefulset claude-session -n claude-pods --replicas=0
-kubectl apply -f claude-pods/worker/seed-reference-job.yaml
-kubectl logs -n claude-pods job/seed-reference -f
+The seed Job mirrors four reference directories from `home-claude-session-0`
+with `--delete`. Verify this copy is authoritative before running it. A stale
+home can overwrite newer references or delete files only present in Garage.
+Save work and [stop interactive workspace 0](../INTERACTIVE.md#stop-or-recover)
+first. Keep it stopped throughout seeding. Check for **all** pods referencing
+the claim, including a legacy session or an audit pod. ReadWriteOnce allows
+concurrent mounts on the same node.
+
+```bash
+set -euo pipefail
+kubectl -n claude-pods get pods -o json |
+  jq -e 'all(.items[].spec.volumes[]?.persistentVolumeClaim.claimName;
+    . != "home-claude-session-0")'
+kubectl create -f claude-pods/worker/seed-reference-job.yaml
+kubectl -n claude-pods wait --for=condition=complete job/seed-reference --timeout=40m
+kubectl -n claude-pods logs job/seed-reference
 ```
 
-Run once, and again whenever a book, skill, plugin or agent is added on
-the session pod's home. The Job needs the session pods asleep because it
-reads their ReadWriteOnce volume. `agents/` joined the list with the
+Verify the upload and read it back using the read-only worker key. Let the
+24-hour TTL remove the Job or remove the verified completed Job sooner
+with `kubectl -n claude-pods delete job seed-reference --cascade=foreground`.
+Wait for its pod to disappear before reopening workspace 0.
+
+`agents/` joined the list with the
 worker Job: the author and merge prompts name the reviewer subagents by
 file, and a worker that boots from the bucket has no other copy of them.
 The worker Job's init container requires all four directories, so a

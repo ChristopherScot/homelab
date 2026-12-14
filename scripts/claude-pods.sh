@@ -22,12 +22,16 @@
 # See claude-pods/INTERACTIVE.md for stopping a workspace and rollback.
 
 rclaude-up() {
-  local n="${1:-0}"
+  _rclaude_start "${1:-0}" ready
+}
+
+_rclaude_start() {
+  local n="$1"
   case "$n" in
     0|1|2) ;;
     *) echo "usage: rclaude-up [0|1|2]" >&2; return 2 ;;
   esac
-  ssh homelab bash -s -- "$n" <<'REMOTE'
+  ssh homelab bash -s -- "$n" "$2" <<'REMOTE'
 set -euo pipefail
 ns=claude-pods
 pod="claude-session-$1"
@@ -54,7 +58,10 @@ else
         (.persistentVolumeClaim.claimName = (.name + "-" + $pod))' |
     kubectl -n "$ns" create -f -
 fi
-kubectl -n "$ns" wait --for=condition=Ready "pod/$pod" --timeout=40m
+# A broken rc session should still be repairable from a plain shell.
+condition=condition=Ready
+if [ "$2" = shell ]; then condition='jsonpath={.status.phase}=Running'; fi
+kubectl -n "$ns" wait --for="$condition" "pod/$pod" --timeout=40m
 REMOTE
 }
 
@@ -67,6 +74,6 @@ rclaude() {
 
 rclaude-sh() {
   local n="${1:-0}"
-  rclaude-up "$n" || return
+  _rclaude_start "$n" shell || return
   ssh -t homelab kubectl exec -it -n claude-pods "claude-session-$n" -- zsh
 }

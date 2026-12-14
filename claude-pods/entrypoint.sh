@@ -168,33 +168,20 @@ rm -f "$HOME"/.local/state/nvim/swap/*.sw[a-p] 2>/dev/null || true
 #     stays up + connectable.
 tmux kill-server 2>/dev/null
 tmux start-server 2>/dev/null
-# Name it "<repo>-persistent <MM-DD HH:MM>" so it's distinct in the
-# claude.ai/code list from the per-work-session RC envs ("<repo>" or "<name>"),
-# and the boot timestamp makes the freshest one obvious after a roll (each roll
-# spins up a new persistent RC; the latest timestamp is the live one).
-# Name by ORDINAL and ROLE, not just the primary repo. Pods 0 and 2 both
-# clone homelab first, so both came up as "homelab-persistent <time>" and
-# were indistinguishable in the claude.ai/code session list — exactly when
-# you need to tell the author pod from the tester.
-case "$ORD" in
-  0) RC_ROLE="author" ;;
-  1) RC_ROLE="review" ;;
-  2) RC_ROLE="test"   ;;
-  *) RC_ROLE="agent" ;;
-esac
-RC_NAME="pod$ORD-$RC_ROLE $(basename "$(cat /workspace/.primary-repo 2>/dev/null || echo workspace)") $(date '+%m-%d %H:%M')"
+# Include the workspace name so two copies of the same repo are distinct.
 RC_DIR="$(cat /workspace/.primary-repo 2>/dev/null || echo /workspace)"
 [ -d "$RC_DIR" ] || RC_DIR=/workspace
+RC_NAME="$HOSTNAME $(basename "$RC_DIR") $(date '+%m-%d %H:%M')"
 # -e passes the token into the new session explicitly. Exporting it in
 # this shell is not enough: `tmux kill-server` above discards the server
 # environment, and a new-session's command does not inherit this
 # process's exports -- verified in the pod, where a var exported here
 # arrived empty inside the session. tmux 3.2+ supports -e; the image
 # ships 3.5a.
-tmux new-session -d -s rc -c "$RC_DIR" \
+tmux new-session -d -s rc -c "$RC_DIR" -e "RC_NAME=$RC_NAME" \
   ${CLAUDE_CODE_OAUTH_TOKEN:+-e "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN"} \
   ${CLAUDE_ACCOUNT:+-e "CLAUDE_ACCOUNT=$CLAUDE_ACCOUNT"} \
-  "while true; do claude --remote-control \"$RC_NAME\"; echo 'RC exited; restart 5s'; sleep 5; done"
+  'while true; do claude --remote-control "$RC_NAME"; echo "RC exited. Restarting in 5s"; sleep 5; done'
 
 # The `work` layout (nvim + claude + shell) is built by `rclaude N` on attach
 # (needs a real TTY). It's separate from the `rc` session above. Run
