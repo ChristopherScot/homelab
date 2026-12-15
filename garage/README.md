@@ -5,6 +5,29 @@ Clients talk to `http://garage.garage.svc.cluster.local:3900` with the
 region `garage`; see [PERMISSIONS.md](PERMISSIONS.md) for how a consumer
 gets a key.
 
+## Web UI
+
+[garage-webui](https://github.com/khairul169/garage-webui) at
+https://garage.home.chrisscotmartin.com (webui.yaml): buckets, keys,
+grants, layout and an object browser. Admins only, with 2FA, through
+Authelia - and only through Authelia, because any `/api` path the UI
+does not serve itself is passed to Garage's admin API with the UI's
+token attached. The object browser uses whichever key has access to a
+bucket, so it can upload to and delete from `claude-reference` the way
+`claude-seed` can.
+
+It runs with an admin token scoped to the calls it makes and none of
+the admin-token calls, so it cannot widen itself. `garage-init.sh`
+mints the token and prints it once; put it in Vault:
+
+```sh
+vault kv put kv/garage/webui-admin-token token=<printed token>
+```
+
+Garage cannot import an admin token, so after a cluster rebuild the
+script mints a fresh one and this step repeats. Until Vault holds it the
+`garage-webui` pod sits in CreateContainerConfigError.
+
 ## Where the redundancy lives
 
 Garage replicates; Longhorn does not. Each pod's two volumes are on

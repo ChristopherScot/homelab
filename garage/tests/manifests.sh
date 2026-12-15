@@ -111,5 +111,41 @@ expect "pods run as the bound ServiceAccount" \
   "$(q $sts StatefulSet .spec.template.spec.serviceAccountName)" "$(q rbac.yaml RoleBinding '.subjects[0].name')"
 expect "no static rpc_public_addr (three pods share one file)" "$(tomlval rpc_public_addr)" ""
 
+# --- the web UI: everything behind Authelia, a token that cannot widen itself
+ui=webui.yaml
+webui_env() { # <name> <expr> -> the Deployment's env var, as yq
+  q $ui Deployment ".spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2"
+}
+expect "exactly one Ingress for the UI (no ungated /api next to the gated one)" \
+  "$(yq -r 'select(.kind == "Ingress") | .metadata.name' "$dir/$ui" | wc -l | tr -d ' ')" 1
+expect "the Ingress covers every path" "$(q $ui Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" "/ Prefix"
+expect "the Ingress asks Authelia first" \
+  "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/auth-url"]')" \
+  http://authelia.authelia.svc.cluster.local/api/verify
+expect "the Ingress sends the browser to Authelia's login" \
+  "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/auth-signin"] | sub("\\?.*"; "")')" \
+  https://auth.home.chrisscotmartin.com/
+# A missing annotation reads as "null" (no `//` here: on some yq
+# versions a literal default is emitted once per document the select
+# dropped).
+expect "uploads are not capped at ingress-nginx's 1m default" \
+  "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]' | grep -cvE '^(null|1m|)$')" 1
+host="$(q $ui Ingress '.spec.rules[0].host')"
+expect "Authelia has a rule for the host (default policy is deny)" \
+  "$(grep -c -- "- $host\$" "$dir/../authelia/configmap.yaml")" 1
+expect "the admin API URL is the garage Service's admin port" \
+  "$(webui_env API_BASE_URL .value)" "http://garage.garage.svc.cluster.local:$(q $cm Service '.spec.ports[] | select(.name == "admin") | .port' garage)"
+expect "the S3 region is garage.toml's" "$(webui_env S3_REGION .value)" "$(tomlval s3_region)"
+expect "the token env reads the Secret the ExternalSecret projects" \
+  "$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.name)" "$(q $ui ExternalSecret .spec.target.name)"
+expect "the ExternalSecret projects that key" \
+  "$(q $ui ExternalSecret ".spec.target.template.data[\"$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.key)\"]")" "{{ .token }}"
+expect "the garage Vault role may read the token's path" \
+  "$(grep -c "kv/data/$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')" "$dir/../bootstrap/vault-policies.sh")" 1
+expect "the token's scope cannot mint or widen a token (that would equal *)" \
+  "$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n' | grep -cE 'AdminToken|^\*$')" 0
+expect "the token's scope is the calls the UI makes, none spare" \
+  "$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n' | grep -c .)" 22
+
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"

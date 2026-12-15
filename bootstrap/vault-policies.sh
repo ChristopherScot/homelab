@@ -32,6 +32,8 @@ configure_garage_policies() {
   vault policy write garage - <<EOF
 path "kv/data/garage/rpc"     { capabilities = ["read"] }
 path "kv/metadata/garage/rpc" { capabilities = ["read"] }
+path "kv/data/garage/webui-admin-token"     { capabilities = ["read"] }
+path "kv/metadata/garage/webui-admin-token" { capabilities = ["read"] }
 EOF
   vault write auth/kubernetes/role/garage \
     bound_service_account_names="external-secrets-sa" \

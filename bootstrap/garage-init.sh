@@ -60,6 +60,20 @@ KEY_NPM_SECRET="${GARAGE_KEY_NPM_SECRET-verdaccio/garage-s3-npm-cache}"
 GO_BUCKET="${GARAGE_GO_BUCKET:-go-modules}"
 KEY_GO="${GARAGE_KEY_GO:-athens}"
 KEY_GO_SECRET="${GARAGE_KEY_GO_SECRET-athens/garage-s3-go-modules}"
+# The admin API token garage-webui (garage/webui.yaml) runs with. Scoped
+# to exactly the calls version 1.1.0 of the UI makes, checked against
+# its source; none of the *AdminToken calls, because a scope that can
+# create or update tokens is equivalent to `*`. Unlike the S3 keys this
+# cannot be imported - Garage has no ImportAdminToken - so a rebuilt
+# cluster mints a new one and Vault (kv/garage/webui-admin-token) must
+# be re-seeded from what this script prints.
+WEBUI_TOKEN="${GARAGE_WEBUI_TOKEN:-garage-webui}"
+WEBUI_SCOPE=ListBuckets,GetBucketInfo,CreateBucket,UpdateBucket,DeleteBucket
+WEBUI_SCOPE+=,AddBucketAlias,RemoveBucketAlias,AllowBucketKey,DenyBucketKey
+WEBUI_SCOPE+=,ListKeys,GetKeyInfo,CreateKey,ImportKey,DeleteKey
+WEBUI_SCOPE+=,GetClusterStatus,GetClusterHealth,GetNodeInfo
+WEBUI_SCOPE+=,GetClusterLayout,UpdateClusterLayout,ApplyClusterLayout,RevertClusterLayout
+WEBUI_SCOPE+=,ConnectClusterNodes
 # No capacity knob: each node's capacity is the size of its data PVC,
 # read when the node is assigned. Growing a running cluster is a layout
 # change by hand (garage/README.md), not a re-run of this.
@@ -337,8 +351,22 @@ echo "grant: $KEY_NPM has RW on $NPM_BUCKET"
 g bucket allow --read --write "$GO_BUCKET" --key "$KEY_GO" >/dev/null
 echo "grant: $KEY_GO has RW on $GO_BUCKET"
 
-# 6. Minted keys must be seeded into Vault before consumers can use them.
-if [ "${#created[@]}" -gt 0 ]; then
+# 6. The UI's admin token. Minted if absent; its scope re-asserted
+#    either way, like the grants, so a scope widened by hand is narrowed
+#    back. The secret is shown once, at creation, and nowhere else:
+#    `admin-token info` cannot reveal it later.
+tokens="$(g json-api ListAdminTokens)"
+if [ "$(printf '%s' "$tokens" | jq -r --arg name "$WEBUI_TOKEN" 'any(.[]; .name == $name)')" = true ]; then
+  g admin-token set --scope "$WEBUI_SCOPE" "$WEBUI_TOKEN" >/dev/null
+  echo "admin token: $WEBUI_TOKEN exists (scope re-asserted)"
+  webui_secret=""
+else
+  webui_secret="$(g admin-token create --quiet --scope "$WEBUI_SCOPE" "$WEBUI_TOKEN")"
+  echo "admin token: $WEBUI_TOKEN created"
+fi
+
+# 7. Minted credentials must be seeded into Vault before consumers can use them.
+if [ "${#created[@]}" -gt 0 ] || [ -n "$webui_secret" ]; then
   echo
   echo "=== credentials - put these in Vault, then delete this output ==="
   for entry in "${created[@]}"; do
@@ -347,6 +375,10 @@ if [ "${#created[@]}" -gt 0 ]; then
     g key info "$k" --show-secret | grep -iE '^(Key ID|Secret key):'
     echo "  Seed the Vault path referenced by this consumer's ExternalSecret."
   done
+  if [ -n "$webui_secret" ]; then
+    echo "--- $WEBUI_TOKEN (admin token) ---"
+    echo "  vault kv put kv/garage/webui-admin-token token=$webui_secret"
+  fi
 fi
 
 if [ "$drift" -ne 0 ]; then

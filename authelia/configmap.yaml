@@ -70,6 +70,9 @@ data:
             - qbit.home.chrisscotmartin.com
             - grafana.home.chrisscotmartin.com
             - bitwarden.home.chrisscotmartin.com
+            # garage-webui: every path, including its /api pass-through
+            # to Garage's admin API, is behind this rule (garage/webui.yaml).
+            - garage.home.chrisscotmartin.com
           policy: two_factor
           subject:
             - "group:admins"

@@ -59,6 +59,14 @@ if a[0] == "json-api":
         keys = [{"id": k["id"], "name": n} for n,k in s["keys"].items()]
         if fault == "duplicate": keys = [{"id": "a", "name": "claude-worker"}, {"id": "b", "name": "claude-worker"}]
         out(keys)
+    if api == "ListAdminTokens": out([{"name": t["name"], "scope": t["scope"]} for t in s["tokens"]])
+if a[:2] == ["admin-token", "create"]:
+    s["tokens"].append({"name": a[-1], "scope": a[a.index("--scope")+1].split(",")})
+    out("minted-admin-token-sentinel")
+if a[:2] == ["admin-token", "set"]:
+    token = next((t for t in s["tokens"] if t["name"] == a[-1]), None)
+    if token is None: fail("missing token")
+    token["scope"] = a[a.index("--scope")+1].split(","); out("")
 if a[:2] == ["layout", "assign"]:
     s["staged"].append({"id": a[-1]}); out("")
 if a[:2] == ["layout", "show"]: out("garage layout apply --version 1")
@@ -90,7 +98,7 @@ class BootstrapTests(unittest.TestCase):
         self.directory = Path(self.tmp.name)
         self.state = self.directory / "state.json"
         self.state.write_text(json.dumps(dict(roles=[], staged=[], keys={}, buckets=[],
-                                             grants=[], calls=[], status_calls=0)))
+                                             grants=[], tokens=[], calls=[], status_calls=0)))
         kubectl = self.directory / "kubectl"
         kubectl.write_text(MOCK)
         kubectl.chmod(0o755)
@@ -124,6 +132,23 @@ class BootstrapTests(unittest.TestCase):
                          "the Go module cache key must only be granted its own bucket")
         self.assertFalse([g for g in state["grants"] if "verdaccio" in g and "claude-reference" in g],
                          "the npm cache key must not be granted the reference bucket")
+        # The UI's admin token: minted once, shown once, never re-minted.
+        self.assertEqual([t["name"] for t in state["tokens"]], ["garage-webui"])
+        self.assertEqual(state["calls"].count(["admin-token", "create"]), 1)
+        self.assertIn("minted-admin-token-sentinel", first.stdout)
+        self.assertNotIn("minted-admin-token-sentinel", again.stdout)
+
+    def test_admin_token_scope_is_narrowed_back(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        state = json.loads(self.state.read_text())
+        state["tokens"][0]["scope"] = ["*"]
+        self.state.write_text(json.dumps(state))
+        self.assertEqual(self.run_script().returncode, 0)
+        scope = json.loads(self.state.read_text())["tokens"][0]["scope"]
+        self.assertNotIn("*", scope)
+        self.assertFalse([s for s in scope if "AdminToken" in s],
+                         "a scope that can create or update tokens is equivalent to *")
+        self.assertIn("ListBuckets", scope)
 
     def test_resume_failed_apply(self):
         self.assertNotEqual(self.run_script("apply").returncode, 0)
