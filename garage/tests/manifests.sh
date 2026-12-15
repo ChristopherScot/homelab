@@ -148,12 +148,14 @@ expect "the garage Vault role may read the token's path" \
 expect "the init script prints the Vault path the ExternalSecret reads" \
   "$(grep -c "vault kv put kv/$vault_path " "$init")" 1
 expect "the init script checks the Secret the ExternalSecret projects" \
-  "$(grep -c "_SECRET-garage/$(q $ui ExternalSecret .spec.target.name)}" "$init")" 1
+  "$(grep -c "_SECRET-$(q $ui ExternalSecret .metadata.namespace)/$(q $ui ExternalSecret .spec.target.name)}" "$init")" 1
 scope="$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n')"
 expect "the token's scope cannot mint or widen a token (that would equal *)" \
   "$(printf '%s\n' "$scope" | grep -cE 'AdminToken|^\*$')" 0
 expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-check it if this changes)" \
   "$(printf '%s\n' "$scope" | grep -c .)" 22
+expect "the image is the version the scope was counted from (bump it: re-check WEBUI_SCOPE, then this)" \
+  "$(q $ui Deployment '.spec.template.spec.containers[0].image')" khairul169/garage-webui:1.1.0
 
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"

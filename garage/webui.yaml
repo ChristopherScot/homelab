@@ -106,8 +106,8 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            # Bounded by the Ingress's proxy-body-size below plus the
-            # in-memory part; one upload at a time is the realistic use.
+            # Room for about two uploads of the Ingress's proxy-body-size
+            # (512m) spilled to disk; one at a time is the realistic use.
             sizeLimit: 1Gi
 ---
 apiVersion: v1
