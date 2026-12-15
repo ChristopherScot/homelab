@@ -193,6 +193,7 @@ class BootstrapTests(unittest.TestCase):
                 state = json.loads(self.state.read_text())
                 self.assertEqual(state["keys"], {})
                 self.assertNotIn(["key", "create"], state["calls"])
+                self.assertNotIn(["admin-token", "create"], state["calls"])
 
     def test_existing_secret_lookup_failure_is_fatal(self):
         self.assertEqual(self.run_script().returncode, 0)

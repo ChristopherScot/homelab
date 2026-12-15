@@ -145,8 +145,8 @@ expect "the ExternalSecret projects that key" \
 vault_path="$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')"
 expect "the garage Vault role may read the token's path" \
   "$(grep -c "kv/data/$vault_path" "$dir/../bootstrap/vault-policies.sh")" 1
-expect "the init script prints the Vault path the ExternalSecret reads" \
-  "$(grep -c "vault kv put kv/$vault_path " "$init")" 1
+expect "the init script prints the Vault path and property the ExternalSecret reads" \
+  "$(grep -c "vault kv put kv/$vault_path $(q $ui ExternalSecret '.spec.data[0].remoteRef.property')=" "$init")" 1
 expect "the init script checks the Secret the ExternalSecret projects" \
   "$(grep -c "_SECRET-$(q $ui ExternalSecret .metadata.namespace)/$(q $ui ExternalSecret .spec.target.name)}" "$init")" 1
 scope="$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n')"

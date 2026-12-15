@@ -19,9 +19,11 @@
 #   GARAGE_SMOKE_NS   scratch namespace (default garage-smoke)
 #   GARAGE_SMOKE_KEEP set to keep the namespace afterwards for a look
 #   GARAGE_SMOKE_IMPORT  set to let garage-init.sh import the real keys
-#                     from claude-pods (its default) and so exercise the
-#                     import path; otherwise keys are minted in the
-#                     scratch namespace and never leave it
+#                     from claude-pods (its default) and check the real
+#                     admin-token Secret in garage, and so exercise those
+#                     paths; otherwise keys and the admin token are
+#                     minted in the scratch namespace, nothing real is
+#                     read, and nothing leaves it
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
