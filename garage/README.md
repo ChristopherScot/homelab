@@ -16,17 +16,12 @@ token attached. The object browser uses whichever key has access to a
 bucket, so it can upload to and delete from `claude-reference` the way
 `claude-seed` can.
 
-It runs with an admin token scoped to the calls it makes and none of
-the admin-token calls, so it cannot widen itself. `garage-init.sh`
-mints the token and prints it once; put it in Vault:
-
-```sh
-vault kv put kv/garage/webui-admin-token token=<printed token>
-```
-
-Garage cannot import an admin token, so after a cluster rebuild the
-script mints a fresh one and this step repeats. Until Vault holds it the
-`garage-webui` pod sits in CreateContainerConfigError.
+It runs with an admin token scoped to the calls it makes; the scope,
+and why a rebuilt cluster needs Vault re-seeded, are explained with
+`WEBUI_SCOPE` in `bootstrap/garage-init.sh`. That script mints the
+token and prints the `vault kv put` once. Until Vault
+(`kv/garage/webui-admin-token`) holds it, the `garage-webui` pod sits in
+CreateContainerConfigError, and a re-run of the script says so.
 
 ## Where the redundancy lives
 

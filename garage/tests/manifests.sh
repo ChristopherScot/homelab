@@ -18,6 +18,9 @@ expect() { # <description> <actual> <expected>
   if [ "$2" = "$3" ]; then echo "ok   $1"; else fail "$1: got '$2', want '$3'"; fi
 }
 # yq over a multi-document file, selecting one kind (and optionally name).
+# No `//` defaults in an expression: on some yq versions the literal is
+# emitted once per document the select dropped. A missing field reads
+# as "null"; compare with that, or with has().
 q() { # <file> <kind> <expr> [name]
   local f="$dir/$1" kind="$2" expr="$3" name="${4:-}"
   if [ -n "$name" ]; then
@@ -88,7 +91,7 @@ expect "readiness probes /health" \
 expect "readiness probes the admin port" \
   "$(q $sts StatefulSet '.spec.template.spec.containers[0].readinessProbe.httpGet.port')" admin
 expect "liveness does NOT use /health (quorum loss is not fixed by a restart)" \
-  "$(q $sts StatefulSet '.spec.template.spec.containers[0].livenessProbe.httpGet // "none"')" none
+  "$(q $sts StatefulSet '.spec.template.spec.containers[0].livenessProbe | has("httpGet")')" false
 expect "S3 Service selects the garage pods" \
   "$(q $cm Service .spec.selector.app garage)" "$(q $sts StatefulSet '.spec.template.metadata.labels.app')"
 expect "the S3 Service is still called garage" "$(q $cm Service .metadata.name garage)" garage
@@ -117,7 +120,7 @@ webui_env() { # <name> <expr> -> the Deployment's env var, as yq
   q $ui Deployment ".spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2"
 }
 expect "exactly one Ingress for the UI (no ungated /api next to the gated one)" \
-  "$(yq -r 'select(.kind == "Ingress") | .metadata.name' "$dir/$ui" | wc -l | tr -d ' ')" 1
+  "$(q $ui Ingress .metadata.name | wc -l | tr -d ' ')" 1
 expect "the Ingress covers every path" "$(q $ui Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" "/ Prefix"
 expect "the Ingress asks Authelia first" \
   "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/auth-url"]')" \
@@ -125,9 +128,6 @@ expect "the Ingress asks Authelia first" \
 expect "the Ingress sends the browser to Authelia's login" \
   "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/auth-signin"] | sub("\\?.*"; "")')" \
   https://auth.home.chrisscotmartin.com/
-# A missing annotation reads as "null" (no `//` here: on some yq
-# versions a literal default is emitted once per document the select
-# dropped).
 expect "uploads are not capped at ingress-nginx's 1m default" \
   "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]' | grep -cvE '^(null|1m|)$')" 1
 host="$(q $ui Ingress '.spec.rules[0].host')"
@@ -135,17 +135,25 @@ expect "Authelia has a rule for the host (default policy is deny)" \
   "$(grep -c -- "- $host\$" "$dir/../authelia/configmap.yaml")" 1
 expect "the admin API URL is the garage Service's admin port" \
   "$(webui_env API_BASE_URL .value)" "http://garage.garage.svc.cluster.local:$(q $cm Service '.spec.ports[] | select(.name == "admin") | .port' garage)"
+expect "the S3 URL is the garage Service's S3 port" \
+  "$(webui_env S3_ENDPOINT_URL .value)" "http://garage.garage.svc.cluster.local:$(q $cm Service '.spec.ports[] | select(.name == "s3") | .port' garage)"
 expect "the S3 region is garage.toml's" "$(webui_env S3_REGION .value)" "$(tomlval s3_region)"
 expect "the token env reads the Secret the ExternalSecret projects" \
   "$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.name)" "$(q $ui ExternalSecret .spec.target.name)"
 expect "the ExternalSecret projects that key" \
   "$(q $ui ExternalSecret ".spec.target.template.data[\"$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.key)\"]")" "{{ .token }}"
+vault_path="$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')"
 expect "the garage Vault role may read the token's path" \
-  "$(grep -c "kv/data/$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')" "$dir/../bootstrap/vault-policies.sh")" 1
+  "$(grep -c "kv/data/$vault_path" "$dir/../bootstrap/vault-policies.sh")" 1
+expect "the init script prints the Vault path the ExternalSecret reads" \
+  "$(grep -c "vault kv put kv/$vault_path " "$init")" 1
+expect "the init script checks the Secret the ExternalSecret projects" \
+  "$(grep -c "_SECRET-garage/$(q $ui ExternalSecret .spec.target.name)}" "$init")" 1
+scope="$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n')"
 expect "the token's scope cannot mint or widen a token (that would equal *)" \
-  "$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n' | grep -cE 'AdminToken|^\*$')" 0
-expect "the token's scope is the calls the UI makes, none spare" \
-  "$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n' | grep -c .)" 22
+  "$(printf '%s\n' "$scope" | grep -cE 'AdminToken|^\*$')" 0
+expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-check it if this changes)" \
+  "$(printf '%s\n' "$scope" | grep -c .)" 22
 
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"

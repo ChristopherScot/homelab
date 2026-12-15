@@ -32,6 +32,9 @@ if a[0] == "get":
         if fault == "secret": fail("Forbidden")
         if fault in ("missing-secret", "external"): out("")
         name = a[4]
+        if name == "garage-webui-admin-token":
+            if fault == "token-unprojected": out("")
+            out({"data": {"API_ADMIN_KEY": base64.b64encode(b"projected").decode()}})
         key = ("worker" if name.endswith("reference") else "npm" if name.endswith("npm-cache")
                else "go" if name.endswith("go-modules") else "seed")
         out({"data": {"AWS_ACCESS_KEY_ID": base64.b64encode(("GK-"+key).encode()).decode(),
@@ -149,6 +152,14 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse([s for s in scope if "AdminToken" in s],
                          "a scope that can create or update tokens is equivalent to *")
         self.assertIn("ListBuckets", scope)
+
+    def test_token_garage_holds_but_nothing_projects_is_fatal(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        result = self.run_script("token-unprojected")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not projected", result.stderr)
+        # Reported, not papered over: no second token is minted.
+        self.assertEqual(json.loads(self.state.read_text())["calls"].count(["admin-token", "create"]), 1)
 
     def test_resume_failed_apply(self):
         self.assertNotEqual(self.run_script("apply").returncode, 0)

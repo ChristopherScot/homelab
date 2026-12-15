@@ -57,11 +57,10 @@ worker boots from.
 One credential here is not an S3 key: the admin API token `garage-webui`
 (`kv/garage/webui-admin-token`, projected into
 `garage/garage-webui-admin-token`) that the web UI runs with. Its scope
-is the list in `bootstrap/garage-init.sh`: the bucket, key, layout and
-status calls the UI makes, and none of the `*AdminToken` calls, which
-would let it mint itself `*`. It sees every key and every bucket, and
-the UI's object browser borrows the RW key of whatever bucket it opens,
-which is why the UI is reachable only through Authelia's admin rule.
+is declared and explained with it in `bootstrap/garage-init.sh`. It sees
+every key and every bucket, and the UI's object browser borrows the RW
+key of whatever bucket it opens, which is why the UI is reachable only
+through Authelia's admin rule.
 
 ## Walkthrough: a new service that needs its own bucket
 

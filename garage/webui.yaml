@@ -7,14 +7,11 @@
 # minted. A separate namespace would mean a second Vault role and a
 # second SecretStore for one Deployment.
 #
-# What it may do is the token's scope, declared in
-# bootstrap/garage-init.sh: exactly the admin calls version 1.1.0 makes
-# (checked against its source), and none of the admin-token calls, so a
-# stolen token cannot mint itself a broader one. Garage has no
-# ImportAdminToken, so a rebuilt cluster mints a new token and Vault
-# must be re-seeded; the init script prints it once, like a minted key.
+# What it may do is the token's scope, declared and explained with
+# WEBUI_SCOPE in bootstrap/garage-init.sh, along with why a rebuilt
+# cluster needs Vault re-seeded.
 #
-# Three things to know before trusting it with a browser tab:
+# Two things to know before trusting it with a browser tab:
 #   - every /api path the UI does not handle itself is proxied to the
 #     admin API with the token attached. That is why the Ingress below
 #     has no ungated path: Authelia is the only thing between the
@@ -22,9 +19,9 @@
 #   - the object browser reads and writes a bucket with whatever key
 #     has access to it, so for claude-reference that is claude-seed and
 #     the UI can upload and delete the books the workers boot from.
-#   - its own login (AUTH_USER_PASS) is deliberately unset. Authelia is
-#     the login; a second one would only be held in memory and reset on
-#     every restart.
+# Its own login (AUTH_USER_PASS) is deliberately unset: Authelia is the
+# login, and a second one would only be held in memory and reset on
+# every restart.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,8 +32,6 @@ metadata:
     reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app: garage-webui
@@ -128,11 +123,10 @@ spec:
       port: 80
       targetPort: http
 ---
-# The scoped admin token, from Vault. Seeded by hand from what
-# bootstrap/garage-init.sh prints when it mints the token:
-#   vault kv put kv/garage/webui-admin-token token=<token>
-# Until then this ExternalSecret has nothing to project and the pod sits
-# in CreateContainerConfigError, which is the honest state: there is no
+# The scoped admin token, from Vault. Seeded by hand with the command
+# bootstrap/garage-init.sh prints when it mints the token. Until then
+# this ExternalSecret has nothing to project and the pod sits in
+# CreateContainerConfigError, which is the honest state: there is no
 # token to run with. The garage Vault role may read this path
 # (bootstrap/vault-policies.sh --garage-only).
 apiVersion: external-secrets.io/v1beta1
@@ -156,9 +150,9 @@ spec:
       remoteRef: { key: garage/webui-admin-token, property: token }
 ---
 # One Ingress, every path, all of it behind Authelia. Deliberately NOT
-# the split shape kaneo and picoshare use (an ungated /api next to a
-# gated UI): here /api is the admin-API pass-through, the part that most
-# needs the gate, and nothing non-browser needs to reach it. The host
+# the split shape kaneo uses (an ungated /api next to a gated UI): here
+# /api is the admin-API pass-through, the part that most needs the
+# gate, and nothing non-browser needs to reach it. The host
 # is in the admins / two_factor rule in authelia/configmap.yaml; without
 # a rule Authelia's default policy denies everyone with a bare 403.
 apiVersion: networking.k8s.io/v1
