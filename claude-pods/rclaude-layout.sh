@@ -63,14 +63,16 @@ rex new "$SESSION" --window code --cwd "$START_DIR" --shell=none -- bash -c 'nvi
 # From here a failed step would leave a one-pane session that the next run
 # would take for a finished layout. Own what was started: tear it down.
 trap 'rex kill "$SESSION" >/dev/null 2>&1' ERR
-# `rex new` labels its first block "shell". Rename the focused, just-created
-# block to "editor" so the labels say what runs in them; INTERACTIVE.md and
-# `rex focus` below use these names.
-rex block rename -s "$SESSION" editor
-rex split -s "$SESSION" --ratio 40 --label claude --cwd "$START_DIR" --shell=none -- \
+# `rex new` labels its first block "shell". Rename it to "editor" so the
+# labels say what runs in them; INTERACTIVE.md and `rex focus` below use
+# these names. Every block target is explicit: run from inside a Rex
+# terminal, an omitted target would mean the caller's own block.
+rex block rename -s "$SESSION" shell editor
+rex split -s "$SESSION" -b editor --ratio 40 --label claude --cwd "$START_DIR" --shell=none -- \
   bash -c 'claude --remote-control "$1"; exec zsh' claude-rc "$rc_name" >/dev/null
 rex split -s "$SESSION" -b claude --split below --ratio 40 --label term --cwd "$START_DIR" >/dev/null
-# The layout is complete; a failed focus is cosmetic, not a reason to kill it.
+# The layout is complete; a failed focus is cosmetic, so neither kill the
+# session nor fail the run (the Mac wrapper opens the tunnel only on success).
 trap - ERR
-rex focus -s "$SESSION" editor
+rex focus -s "$SESSION" editor || echo "warning: could not focus the editor block" >&2
 echo "Rex session $SESSION is ready in $START_DIR"

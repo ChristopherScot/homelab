@@ -24,9 +24,9 @@ export PATH="$tmp/bin:$PATH" LOG="$tmp/log" EXISTS="$tmp/exists"
 bash "$script" docs "$tmp/repo" >/dev/null
 grep -qx "session inspect work-docs" "$LOG"
 grep -q "^new work-docs --window code --cwd $tmp/repo --shell=none -- bash -c nvim .; exec zsh\$" "$LOG"
-grep -qx "block rename -s work-docs editor" "$LOG"
+grep -qx "block rename -s work-docs shell editor" "$LOG"
 # The claude pane carries the session name into Remote Control.
-grep -q "^split -s work-docs --ratio 40 --label claude --cwd $tmp/repo --shell=none -- bash -c claude --remote-control \"\$1\"; exec zsh claude-rc docs\$" "$LOG"
+grep -q "^split -s work-docs -b editor --ratio 40 --label claude --cwd $tmp/repo --shell=none -- bash -c claude --remote-control \"\$1\"; exec zsh claude-rc docs\$" "$LOG"
 grep -qx "split -s work-docs -b claude --split below --ratio 40 --label term --cwd $tmp/repo" "$LOG"
 grep -qx "focus -s work-docs editor" "$LOG"
 ! grep -q '^kill ' "$LOG"
@@ -41,7 +41,7 @@ bash "$script" docs "$tmp/repo" >/dev/null
 rm "$EXISTS" "$LOG"
 bash "$script" >/dev/null
 grep -q "^new work --window code --cwd /workspace " "$LOG"
-grep -q "^split -s work --ratio 40 --label claude .* claude-rc workspace\$" "$LOG"
+grep -q "^split -s work -b editor --ratio 40 --label claude .* claude-rc workspace\$" "$LOG"
 
 # A step that fails after the session exists takes the session with it, so
 # the next run builds again instead of accepting a one-pane layout.
@@ -50,6 +50,12 @@ rc=0
 FAIL_ON=split bash "$script" docs "$tmp/repo" >/dev/null 2>&1 || rc=$?
 [ "$rc" != 0 ]
 grep -qx "kill work-docs" "$LOG"
+
+# A failed focus after the layout is complete is cosmetic: the session
+# stays and the run still succeeds, so the Mac wrapper opens the tunnel.
+rm "$LOG"
+FAIL_ON=focus bash "$script" docs "$tmp/repo" >/dev/null 2>&1
+! grep -q '^kill ' "$LOG"
 
 # A server that is not answering (exit 4) stops the script before it
 # builds anything, with that status.
