@@ -75,11 +75,13 @@ rclaude() {
   rclaude-tunnel "$n"
 }
 
-# Hold the tunnel Rex for Mac attaches through: one local port per workspace
-# -> ssh homelab -> kubectl port-forward -> the pod's `rex` containerPort
+# Hold the tunnel Rex for Mac attaches through: one port per workspace,
+# bound on this Mac by ssh -L and on homelab by kubectl port-forward (so it
+# must be free on both), leading to the pod's `rex` containerPort
 # (interactive.yaml). Prints the URL to add as a remote host in the app.
 rclaude-tunnel() {
-  local n="${1:-0}" port=$((7300 + ${1:-0}))
+  local n="${1:-0}"
+  local port=$((7300 + n))
   echo "Rex host: http://127.0.0.1:$port  (Ctrl-C closes the tunnel; sessions keep running)"
   ssh -t -L "$port:127.0.0.1:$port" homelab kubectl -n claude-pods port-forward "claude-session-$n" "$port:rex"
 }

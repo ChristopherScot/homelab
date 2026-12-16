@@ -69,6 +69,8 @@ trap 'rex kill "$SESSION" >/dev/null 2>&1' ERR
 rex block rename -s "$SESSION" editor
 rex split -s "$SESSION" --ratio 40 --label claude --cwd "$START_DIR" --shell=none -- \
   bash -c 'claude --remote-control "$1"; exec zsh' claude-rc "$rc_name" >/dev/null
-rex split -s "$SESSION" --split below --ratio 40 --label term --cwd "$START_DIR" >/dev/null
+rex split -s "$SESSION" -b claude --split below --ratio 40 --label term --cwd "$START_DIR" >/dev/null
+# The layout is complete; a failed focus is cosmetic, not a reason to kill it.
+trap - ERR
 rex focus -s "$SESSION" editor
 echo "Rex session $SESSION is ready in $START_DIR"

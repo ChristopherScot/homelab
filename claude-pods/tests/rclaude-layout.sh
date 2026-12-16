@@ -27,7 +27,7 @@ grep -q "^new work-docs --window code --cwd $tmp/repo --shell=none -- bash -c nv
 grep -qx "block rename -s work-docs editor" "$LOG"
 # The claude pane carries the session name into Remote Control.
 grep -q "^split -s work-docs --ratio 40 --label claude --cwd $tmp/repo --shell=none -- bash -c claude --remote-control \"\$1\"; exec zsh claude-rc docs\$" "$LOG"
-grep -qx "split -s work-docs --split below --ratio 40 --label term --cwd $tmp/repo" "$LOG"
+grep -qx "split -s work-docs -b claude --split below --ratio 40 --label term --cwd $tmp/repo" "$LOG"
 grep -qx "focus -s work-docs editor" "$LOG"
 ! grep -q '^kill ' "$LOG"
 

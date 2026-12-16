@@ -125,11 +125,11 @@ mkdir -p "$REX_RUNTIME_DIR"
 RC_DIR="$(cat /workspace/.primary-repo 2>/dev/null || echo /workspace)"
 [ -d "$RC_DIR" ] || RC_DIR=/workspace
 RC_NAME="$HOSTNAME $(basename "$RC_DIR") $(date '+%m-%d %H:%M')"
-# `bash -c` takes $0 then $1, so the name rides in as $1 and needs no
-# quoting; "rc-loop" is only what bash prints as the script name.
 (
   until rex server status >/dev/null 2>&1; do sleep 1; done
   rex kill rc >/dev/null 2>&1
+  # `bash -c` takes $0 then $1, so the name rides in as $1 and needs no
+  # quoting; "rc-loop" is only what bash prints as the script name.
   rex new rc --cwd "$RC_DIR" --shell=none -- \
     bash -c 'while true; do claude --remote-control "$1"; echo "RC exited. Restarting in 5s"; sleep 5; done' rc-loop "$RC_NAME" \
     || { echo "FATAL: could not start the rc session; stopping the server so the pod restarts" >&2; rex server stop; }
@@ -140,7 +140,8 @@ RC_NAME="$HOSTNAME $(basename "$RC_DIR") $(date '+%m-%d %H:%M')"
 #
 # Listeners: the Unix socket for the CLI here, and loopback HTTP for Rex for
 # Mac/iOS, which reach it through the tunnel `rclaude N` opens (ssh +
-# kubectl port-forward to the `rex` containerPort in interactive.yaml).
+# kubectl port-forward). The port must equal the `rex` containerPort in
+# interactive.yaml, which is what the tunnel forwards to by name.
 # Loopback only: --allow-anonymous grants every connection a shell as this
 # user, so the port must stay behind cluster access. The default log level
 # narrates every CLI request; warn keeps the pod log to what needs attention.
