@@ -12,12 +12,11 @@ if [ ! -f "$HOME/.home-seeded" ]; then
   touch "$HOME/.home-seeded"
 fi
 # Image-managed config files always track the image (not frozen at first-seed):
-# a stale persisted .tmux.conf with continuum auto-restore once kept
-# resurrecting dead rc/work sessions and broke RC auto-start. Re-sync these on
-# every boot. (User-editable state like nvim plugins, shell history, repos is
-# NOT touched; user shell customization belongs in $ZSH_CUSTOM, also untouched.)
-cp -f /opt/home-skel/.tmux.conf "$HOME/.tmux.conf" 2>/dev/null || true
-cp -f /opt/home-skel/.zshrc     "$HOME/.zshrc"     2>/dev/null || true
+# a stale persisted copy once kept old behaviour alive across image updates.
+# Re-sync on every boot. (User-editable state like nvim plugins, shell
+# history, repos is NOT touched; user shell customization belongs in
+# $ZSH_CUSTOM, also untouched.)
+cp -f /opt/home-skel/.zshrc "$HOME/.zshrc" 2>/dev/null || true
 # Claude Code's own settings, re-synced for the same reason and then some: it
 # carries DISABLE_UPDATES, and a PVC holding a copy without it would let the
 # pod self-update again. Merged rather than overwritten - this file is also
@@ -58,7 +57,7 @@ if [ -f /run/secrets/gcp/key.json ]; then
 fi
 
 # Keep the operator's existing checkouts and .primary-repo selection.
-# Remote Control starts unattended, so set per-directory trust before tmux.
+# Remote Control starts unattended, so set per-directory trust before Rex.
 node -e '
 const fs = require("fs"), os = require("os"), path = require("path");
 const f = path.join(os.homedir(), ".claude.json");
@@ -77,60 +76,63 @@ for (const dir of dirs) {
 fs.writeFileSync(f, JSON.stringify(d, null, 2));
 ' /workspace/*/ 2>/dev/null || true
 
-# Install tmux plugins (resurrect/continuum) via tpm if missing.
-# tpm install needs a running tmux server with the conf sourced.
-if [ -d "$HOME/.tmux/plugins/tpm" ] && [ ! -d "$HOME/.tmux/plugins/tmux-resurrect" ]; then
-  tmux new-session -d -s _tpm 2>/dev/null
-  tmux source-file "$HOME/.tmux.conf" 2>/dev/null
-  "$HOME/.tmux/plugins/tpm/bin/install_plugins" >/dev/null 2>&1 || true
-  tmux kill-session -t _tpm 2>/dev/null
-fi
-
 # Clear orphaned nvim swap files. Panes/sessions killed (not :q'd) leave swap
 # files behind, so opening a file later triggers nvim's E325 "swap already
 # exists" recovery prompt — the annoying split-looking dialog. At boot no nvim
 # is running yet, so every swap file in this dir is by definition an orphan.
 rm -f "$HOME"/.local/state/nvim/swap/*.sw[a-p] 2>/dev/null || true
 
-# Load the mounted subscription before starting Remote Control.
-# Same helper and same path the desloppify runner uses, so the two pods
-# authenticate the same way. preflight_credential prefers the work token,
-# falls back to personal, and only then to the CLI's own login file --
-# and it clears ANTHROPIC_API_KEY, which would otherwise silently outrank
-# the token and bill per-token against the API account instead of the
-# subscription.
+# Load the mounted subscription before starting the Rex server: every
+# terminal Rex opens inherits the server's environment, so exporting the
+# token here is what puts it in front of claude. Same helper and same path
+# the desloppify runner uses, so the two pods authenticate the same way.
+# preflight_credential prefers the work token, falls back to personal, and
+# only then to the CLI's own login file -- and it clears ANTHROPIC_API_KEY,
+# which would otherwise silently outrank the token and bill per-token
+# against the API account instead of the subscription.
 # shellcheck source=lib/claude-account.sh
 . "${CLAUDE_ACCOUNT_LIB:-/usr/local/share/claude-pods/lib/claude-account.sh}" 2>/dev/null \
   && preflight_credential \
   || echo "WARNING: no credential helper; RC will use whatever login it finds" >&2
 
-# Always-on Remote Control, the way that actually survives: run interactive
-# `claude --remote-control` in a dedicated `rc` tmux session that we NEVER
-# attach to. Why this works where the others didn't:
-#   - server mode (`claude remote-control`) came up Capacity 0/32 headless
-#     -> phone spun. Avoided.
-#   - interactive RC inside an *attached* pane died on SIGHUP when you closed
-#     the terminal -> phone lost it. Avoided: nothing ever attaches to `rc`,
-#     so there's no terminal to close and no HUP; tmux holds the pty, claude
-#     stays up + connectable.
-tmux kill-server 2>/dev/null
-tmux start-server 2>/dev/null
+# Rex's skill and SessionStart hook for Claude Code. The hook is what lets a
+# restarted server resume Claude Code in the same conversation (Session
+# Restore). Idempotent, and it edits settings.json in place rather than
+# replacing it, so it and the merge above never undo each other.
+rex skill setup --agent claude >/dev/null 2>&1 \
+  || echo "WARNING: rex skill setup failed; Claude Code will not resume after a restart" >&2
+
+# Always-on Remote Control: interactive `claude --remote-control` runs in a
+# Rex session labelled `rc` that nothing ever attaches to. Rex holds the
+# pty, so there is no terminal to close and no SIGHUP; claude stays up and
+# connectable from claude.ai/code + phone. (Server mode, `claude
+# remote-control`, came up Capacity 0/32 headless and the phone spun.)
+#
+# The server is this container's main process: its log is the pod log, and
+# the SIGTERM of a pod stop lets it save its sessions. It listens on its
+# Unix socket for the CLI here and on loopback HTTP for Rex for Mac/iOS,
+# which reach it through the tunnel `rclaude N` opens (ssh + kubectl
+# port-forward). Loopback only: --allow-anonymous grants every connection
+# a shell as this user, so the port must stay behind cluster access.
+#
+# Rex restores the saved sessions from the home PVC on every boot, so a
+# work layout survives a pod replacement. The rc loop is not a resumable
+# program and comes back as a bare shell, which the helper replaces once
+# the server answers. REX_AUTOSTART=0 (image env) keeps the helper's own
+# commands from starting a second server while it waits.
+mkdir -p "$REX_RUNTIME_DIR"
 # Include the workspace name so two copies of the same repo are distinct.
 RC_DIR="$(cat /workspace/.primary-repo 2>/dev/null || echo /workspace)"
 [ -d "$RC_DIR" ] || RC_DIR=/workspace
 RC_NAME="$HOSTNAME $(basename "$RC_DIR") $(date '+%m-%d %H:%M')"
-# -e passes the token into the new session explicitly. Exporting it in
-# this shell is not enough: `tmux kill-server` above discards the server
-# environment, and a new-session's command does not inherit this
-# process's exports -- verified in the pod, where a var exported here
-# arrived empty inside the session. tmux 3.2+ supports -e; the image
-# ships 3.5a.
-tmux new-session -d -s rc -c "$RC_DIR" -e "RC_NAME=$RC_NAME" \
-  ${CLAUDE_CODE_OAUTH_TOKEN:+-e "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN"} \
-  ${CLAUDE_ACCOUNT:+-e "CLAUDE_ACCOUNT=$CLAUDE_ACCOUNT"} \
-  'while true; do claude --remote-control "$RC_NAME"; echo "RC exited. Restarting in 5s"; sleep 5; done'
+(
+  until rex server status >/dev/null 2>&1; do sleep 1; done
+  rex kill rc >/dev/null 2>&1
+  rex new rc --cwd "$RC_DIR" --shell=none -- \
+    bash -c 'while true; do claude --remote-control "$1"; echo "RC exited. Restarting in 5s"; sleep 5; done' rc "$RC_NAME"
+) &
 
-# The `work` layout (nvim + claude + shell) is built by `rclaude N` on attach
-# (needs a real TTY). It's separate from the `rc` session above. Run
-# `rclaude N` from any machine to start/attach work.
-exec sleep infinity
+# The `work` layout (nvim + claude + shell) is built by `rclaude N` in its
+# own Rex session, separate from `rc`. The default log level narrates every
+# CLI request; warn keeps the pod log to what needs attention.
+exec rex server run --extra-listen http://127.0.0.1:7297 --allow-anonymous --log-level warn

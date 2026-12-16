@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# In-pod tmux work layout for hands-on editing + chatting with Claude.
-# Invoked by the `rclaude N [name]` wrapper on the Mac.
+# Build the Rex work layout for hands-on editing + chatting with Claude.
+# Invoked in the pod by the `rclaude N [name] [dir]` wrapper on the Mac,
+# which then holds the tunnel open for Rex for Mac to attach through.
 #
 # Usage (inside the pod):
 #   rclaude-layout                 -> session "work" (the default)
@@ -8,12 +9,13 @@
 #   rclaude-layout <name> <dir>    -> ... starting in <dir>
 #
 # Each session is independent (own nvim + claude + shell), so you can run
-# several for different tasks and switch between them. Idempotent: re-running
-# with the same name re-attaches to that session.
+# several for different tasks and switch between them in the app. Idempotent:
+# an existing session, including one Rex restored from the previous pod, is
+# left exactly as it is.
 #
 # Layout per session "work[-name]" (window "code"):
-#   left: neovim | right-top: claude | right-bottom: shell
-set -u
+#   left: neovim (editor) | right-top: claude | right-bottom: shell (term)
+set -euo pipefail
 
 NAME="${1:-}"
 START_DIR="${2:-}"
@@ -37,21 +39,30 @@ elif [ -f /workspace/.primary-repo ]; then
 fi
 [ -n "$START_DIR" ] && [ -d "$START_DIR" ] || START_DIR=/workspace
 
-if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
-  # The work claude pane runs `claude --remote-control` so THIS session is also
-  # reachable from claude.ai/code + phone WHILE you're working in it (bonus
-  # remote access to your live dev session). Note: an attached interactive RC
-  # session dies on SIGHUP when you close the terminal — so for durable,
-  # always-on phone access the pod ALSO runs a dedicated never-attached `rc`
-  # session (entrypoint). work = live session (remote bonus); rc = persistent.
-  # RC name (in the claude.ai/code list): explicit name if given, else the
-  # start dir's basename (e.g. "app", "infra") so it's identifiable.
-  if [ -n "$NAME" ]; then rc_name="$NAME"; else rc_name="$(basename "$START_DIR")"; fi
-  # left: nvim | right-top: claude --remote-control | right-bottom: shell.
-  tmux new-session    -d -s "$SESSION" -n code -c "$START_DIR" "nvim .; exec zsh"
-  tmux split-window -h -p 40 -t "$SESSION:code"   -c "$START_DIR" -e "RC_NAME=$rc_name" 'claude --remote-control "$RC_NAME"; exec zsh'
-  tmux split-window -v -p 40 -t "$SESSION:code.1" -c "$START_DIR"
-  tmux select-pane -t "$SESSION:code.1"
-fi
+# Exit 3 is "no such session"; anything else (4: no server) is an error to
+# show, not a reason to build.
+rc=0
+rex session inspect "$SESSION" >/dev/null 2>&1 || rc=$?
+case "$rc" in
+  0) echo "Rex session $SESSION already exists; leaving it as it is"; exit 0 ;;
+  3) ;;
+  *) echo "rex: cannot inspect session $SESSION (exit $rc); is the server up?" >&2; exit "$rc" ;;
+esac
 
-exec tmux attach -t "=$SESSION"
+# The claude block runs `claude --remote-control` so THIS session is also
+# reachable from claude.ai/code + phone while you work in it. The pod's `rc`
+# session (entrypoint) stays the durable, never-attached one. RC name (in the
+# claude.ai/code list): the explicit name if given, else the start dir's
+# basename (e.g. "app", "infra") so it's identifiable.
+if [ -n "$NAME" ]; then rc_name="$NAME"; else rc_name="$(basename "$START_DIR")"; fi
+# --shell=none runs the command as given; the login-shell form would not
+# parse the `;`. Each program then execs zsh so the pane stays usable.
+# Labels make the blocks addressable (`rex capture -b claude`); the first
+# block is labelled "shell" by default, which the last split would clash with.
+rex new "$SESSION" --window code --cwd "$START_DIR" --shell=none -- bash -c 'nvim .; exec zsh' >/dev/null
+rex block rename -s "$SESSION" editor
+rex split -s "$SESSION" --ratio 40 --label claude --cwd "$START_DIR" --shell=none -- \
+  bash -c 'claude --remote-control "$1"; exec zsh' rc "$rc_name" >/dev/null
+rex split -s "$SESSION" --split below --ratio 40 --label term --cwd "$START_DIR" >/dev/null
+rex focus -s "$SESSION" editor
+echo "Rex session $SESSION is ready in $START_DIR"

@@ -16,7 +16,7 @@ These are deployment-agnostic and already exist in this repo:
 
 - **The image** (`claude-pods/Dockerfile` → `ghcr.io/christopherscot/claude-pod`):
   Claude CLI + git/gh/kubectl/helm/yq + Go/TS/OpenTofu + LazyVim (Go/TS/HCL
-  LSP+DAP) + zsh/oh-my-zsh/starship/zoxide/eza/fzf + tmux (resurrect) +
+  LSP+DAP) + zsh/oh-my-zsh/starship/zoxide/eza/fzf + Rex (server + CLI) +
   lazygit/delta/direnv. UTF-8 locale. **This is the crown jewel — it's just a
   container, runs anywhere.**
 - **Baked non-secret UX flags** (`~/.claude.json`: `/workspace` trust,
@@ -26,7 +26,7 @@ These are deployment-agnostic and already exist in this repo:
   - Persistent `$HOME` (on fast storage) → Claude login + shell/nvim state
     survive restarts. Login is per-user, NEVER baked into the image.
   - Persistent `/workspace` (can be slower/bulk storage) → repos + changes.
-  - `claude remote-control` auto-starts in tmux (restart-loop) → reachable
+  - `claude remote-control` auto-starts in a Rex session (restart-loop) → reachable
     from claude.ai/code + mobile, survives restarts.
   - Per-env repos via env var(s); first repo = "primary" for `rclaude`.
   - GitHub token from a secret store (never in the image), mounted as
@@ -108,7 +108,7 @@ are containers on the tailnet with Tailscale SSH. It:
 1. Takes a URL/name → resolves to a **tailnet hostname**.
 2. (Friendly pre-check: `tailscale status`; real gate is the network.)
 3. `tailscale ssh <host>` → runs the in-image `rclaude-layout` (nvim + claude +
-   shell tmux layout).
+   shell Rex layout), which Rex for Mac then attaches to over the same host.
 
 VPN-only is **network-enforced**, not a client check: off-tailnet the host
 doesn't resolve/route, so there's nothing to connect to (spoof-proof).

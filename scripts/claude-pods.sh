@@ -17,9 +17,11 @@
 #      Test:  ssh homelab kubectl get nodes
 #
 # rclaude-up [0|1|2] starts one persistent workspace for remote access.
-# rclaude [0|1|2] [name] [dir] starts it if needed, then opens or reattaches
-# a tmux layout with neovim, Claude and a shell. rclaude-sh opens plain zsh.
-# See claude-pods/INTERACTIVE.md for stopping a workspace and rollback.
+# rclaude [0|1|2] [name] [dir] starts it if needed, builds a Rex session
+# with neovim, Claude and a shell, then holds the tunnel Rex for Mac
+# attaches through. rclaude-tunnel holds that tunnel alone. rclaude-sh
+# opens plain zsh. See claude-pods/INTERACTIVE.md for the app setup,
+# stopping a workspace and rollback.
 
 rclaude-up() {
   _rclaude_start "${1:-0}" ready
@@ -69,7 +71,25 @@ rclaude() {
   local n="${1:-0}"
   rclaude-up "$n" || return
   # ssh joins its arguments into a remote shell command.
-  ssh -t homelab "kubectl exec -it -n claude-pods claude-session-$n -- /usr/local/bin/rclaude-layout $(printf '%q %q' "${2:-}" "${3:-}")"
+  ssh homelab "kubectl exec -n claude-pods claude-session-$n -- /usr/local/bin/rclaude-layout $(printf '%q %q' "${2:-}" "${3:-}")" || return
+  rclaude-tunnel "$n"
+}
+
+# The Rex app's path to a running workspace: 127.0.0.1:729N on this Mac ->
+# ssh homelab -> kubectl port-forward -> the pod's loopback Rex listener.
+# Add http://127.0.0.1:729N as a remote host in Rex for Mac once; it
+# reconnects whenever the tunnel is up, and `rex -S http://127.0.0.1:729N`
+# reaches the same server from this Mac's CLI. Ctrl-C closes the tunnel;
+# nothing in the pod notices.
+rclaude-tunnel() {
+  local n="${1:-0}"
+  case "$n" in
+    0|1|2) ;;
+    *) echo "usage: rclaude-tunnel [0|1|2]" >&2; return 2 ;;
+  esac
+  local port=$((7290 + n))
+  echo "Rex host: http://127.0.0.1:$port  (Ctrl-C closes the tunnel; sessions keep running)"
+  ssh -t -L "$port:127.0.0.1:$port" homelab kubectl -n claude-pods port-forward "claude-session-$n" "$port:7297"
 }
 
 rclaude-sh() {

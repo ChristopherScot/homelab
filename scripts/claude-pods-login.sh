@@ -41,25 +41,26 @@ LOGIN_POD="${CLAUDE_LOGIN_POD:-${PODS[0]}}"
 say "Logging in on $LOGIN_POD"
 
 kubectl exec -n "$NS" "$LOGIN_POD" -- sh -c '
-  tmux kill-session -t login 2>/dev/null
-  tmux new-session -d -s login -c /workspace -x 200 -y 50 "claude"
-' 2>/dev/null || die "could not start a login session on $LOGIN_POD"
+  rex kill login 2>/dev/null
+  rex new login --cwd /workspace --shell=none -- claude
+' >/dev/null 2>&1 || die "could not start a login session on $LOGIN_POD"
 
 # Wait for the TUI, then drive /login and pick the subscription option.
 # Option 1 is "Claude account with subscription" — the Console option
 # would bill per token instead of using the existing plan.
 sleep 12
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux send-keys -t login "/login" 2>/dev/null
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex send -s login -- "/login" 2>/dev/null
 sleep 2
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux send-keys -t login Enter 2>/dev/null
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex send-key -s login enter 2>/dev/null
 sleep 8
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux send-keys -t login Enter 2>/dev/null
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex send-key -s login enter 2>/dev/null
 
-# The URL wraps across pane columns, so rejoin it rather than printing the
-# pane as-is — a wrapped URL is not clickable and silently loses characters.
+# The URL wraps across terminal columns, so rejoin it rather than printing
+# the screen as-is — a wrapped URL is not clickable and silently loses
+# characters.
 url=""
 for _ in $(seq 1 20); do
-  url=$(kubectl exec -n "$NS" "$LOGIN_POD" -- tmux capture-pane -p -t login 2>/dev/null \
+  url=$(kubectl exec -n "$NS" "$LOGIN_POD" -- rex capture -s login 2>/dev/null \
     | tr -d '\r' \
     | awk '/https:\/\/claude\.com\/cai\/oauth/{f=1} f&&/Paste code here/{f=0} f' \
     | tr -d '\n' | sed 's/^ *//')
@@ -67,7 +68,7 @@ for _ in $(seq 1 20); do
   [ -n "$url" ] && { url="https$url"; break; }
   sleep 3
 done
-[ -n "$url" ] || die "no login URL appeared; attach with: kubectl exec -it -n $NS $LOGIN_POD -- tmux attach -t login"
+[ -n "$url" ] || die "no login URL appeared; inspect with: kubectl exec -n $NS $LOGIN_POD -- rex capture -s login"
 
 cat <<BANNER
 
@@ -83,11 +84,11 @@ printf 'Paste the code here: '
 read -r code
 [ -n "$code" ] || die "no code entered"
 
-# -l sends the string literally: the code contains a '#', which tmux would
-# otherwise treat as the start of a format specifier.
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux send-keys -t login -l "$code" 2>/dev/null
+# `rex send` types the text exactly as given; `--` keeps a code that starts
+# with a dash from being read as a flag.
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex send -s login -- "$code" 2>/dev/null
 sleep 2
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux send-keys -t login Enter 2>/dev/null
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex send-key -s login enter 2>/dev/null
 
 say ""
 say "Waiting for the credential to be written..."
@@ -106,7 +107,7 @@ done
 $ok || die "login did not produce a valid credential on $LOGIN_POD"
 
 say "Login OK on $LOGIN_POD"
-kubectl exec -n "$NS" "$LOGIN_POD" -- tmux kill-session -t login 2>/dev/null || true
+kubectl exec -n "$NS" "$LOGIN_POD" -- rex kill login >/dev/null 2>&1 || true
 
 # Identity block lives in .claude.json, separate from the token file; both
 # are needed or the pod authenticates but shows no account.

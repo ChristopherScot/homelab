@@ -21,10 +21,12 @@ template:
         image: ghcr.io/christopherscot/claude-pod:latest
         imagePullPolicy: IfNotPresent
         command: [bash, -lc, exec /usr/local/bin/entrypoint]
-        # Attaching before the entrypoint resets tmux loses the new session.
+        # Ready once the Rex server answers and the entrypoint has created
+        # the rc session on it. REX_AUTOSTART=0 in the image keeps this
+        # probe from starting a server of its own while it waits.
         readinessProbe:
           exec:
-            command: [tmux, has-session, -t, "=rc"]
+            command: [rex, session, inspect, rc]
           periodSeconds: 5
         env:
           - name: HOME

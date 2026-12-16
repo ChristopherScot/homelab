@@ -13,7 +13,6 @@ on:
       - 'claude-pods/Dockerfile'
       - 'claude-pods/*.sh'
       - 'claude-pods/*.lua'
-      - 'claude-pods/tmux.conf'
       - 'claude-pods/lib/claude-account.sh'
       - 'claude-pods/claude-settings.json'
       - 'claude-pods/skills/**'

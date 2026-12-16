@@ -27,7 +27,7 @@ ENV LANG=C.UTF-8 \
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git curl ca-certificates jq openssh-client less vim ripgrep gnupg \
-      tmux unzip build-essential procps util-linux \
+      unzip build-essential procps util-linux \
       zsh fzf fd-find \
     && rm -rf /var/lib/apt/lists/*
 
@@ -77,6 +77,34 @@ RUN curl -fsSLo /tmp/kaneo "https://github.com/usekaneo/kaneo/releases/download/
     && echo "$(cat /tmp/kaneo.want)  /tmp/kaneo" | sha256sum -c - \
     && install -m 0755 /tmp/kaneo /usr/local/bin/kaneo \
     && rm -f /tmp/kaneo /tmp/kaneo.sums /tmp/kaneo.want
+
+# Rex (superlogical.com/rex): the multiplexer the pod's sessions run in.
+# Server and CLI are one binary. Rex for Mac/iOS attach to the server
+# through the tunnel `rclaude N` opens (INTERACTIVE.md). Pinned to a stable
+# release by commit and checksum, both copied from the channel's release
+# list (https://blob.superlogical.com/api/releases/rex/stable). The
+# tarball is the bare binary: the .deb would add systemd units, a `rex`
+# system account and a PAM policy that a rootless container never uses.
+# rex-open is the name Rex hands programs as $BROWSER, so a link a tool
+# prints in the pod opens on the Mac with its localhost port forwarded.
+ARG REX_VERSION=1.0.1
+ARG REX_COMMIT=fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0
+ARG REX_SHA256=5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
+RUN curl -fsSLo /tmp/rex.tar.gz \
+      "https://blob.superlogical.com/download/rex/stable/${REX_COMMIT}/rex-linux-amd64.tar.gz" \
+    && echo "${REX_SHA256}  /tmp/rex.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/rex.tar.gz -C /usr/local/bin rex \
+    && ln -sf rex /usr/local/bin/rex-open \
+    && rm /tmp/rex.tar.gz \
+    && rex version | grep -Fx "rex ${REX_VERSION}"
+# No `rex` command may start a server on its own. The entrypoint runs the
+# one server, with its listeners, as the container's main process; a
+# readiness probe or shell that raced it would otherwise leave a second,
+# listener-less server holding the socket. The socket lives in the
+# container, not on the home PVC, so a replaced pod never meets a stale one.
+# Sessions are saved under ~/.local/state/rex, which is on the PVC.
+ENV REX_AUTOSTART=0 \
+    REX_RUNTIME_DIR=/tmp/rex
 
 # gh CLI
 RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -256,14 +284,6 @@ RUN git config --system core.pager delta \
     && git config --system delta.line-numbers true \
     && git config --system merge.conflictStyle zdiff3
 
-# tmux config: focus-events (Claude Code wants it), UTF-8, mouse, big
-# scrollback, sane keybindings, a clean status bar, and tmux-resurrect/
-# continuum for session persistence. tpm is vendored into the skel home; the
-# entrypoint installs the plugins on first boot.
-COPY tmux.conf /home/node/.tmux.conf
-RUN git clone --depth 1 https://github.com/tmux-plugins/tpm /home/node/.tmux/plugins/tpm \
-    && chown -R 1000:1000 /home/node/.tmux.conf /home/node/.tmux
-
 # Baked base ~/.claude.json with NON-SECRET UX flags so fresh homes skip the
 # interactive prompts the auto-start `claude remote-control` server can't
 # answer: /workspace trust + the Remote Control enable dialog + onboarding.
@@ -325,8 +345,6 @@ RUN cp -a /home/node /opt/home-skel && chown -R 1000:1000 /opt/home-skel
 
 # Work-layout script for the `rclaude N` command (nvim + claude + shell).
 COPY rclaude-layout.sh /usr/local/bin/rclaude-layout
-# tmux-sessionizer: fzf-jump to a per-repo tmux session (<prefix>f).
-COPY tmux-sessionizer.sh /usr/local/bin/tmux-sessionizer
 # dp: deploy-ephemeral wrapper (deploy to webapp--$OWNER or an explicit env).
 COPY dp.sh /usr/local/bin/dp
 COPY entrypoint.sh /usr/local/bin/entrypoint
@@ -337,7 +355,7 @@ COPY kbrowser.sh /usr/local/bin/kbrowser
 # Remote Control uses the same subscription selection as Desloppify.
 COPY lib/claude-account.sh /usr/local/share/claude-pods/lib/claude-account.sh
 
-RUN chmod +x /usr/local/bin/rclaude-layout /usr/local/bin/tmux-sessionizer /usr/local/bin/dp /usr/local/bin/entrypoint /usr/local/bin/kbrowser
+RUN chmod +x /usr/local/bin/rclaude-layout /usr/local/bin/dp /usr/local/bin/entrypoint /usr/local/bin/kbrowser
 
 # Run as the base image's existing UID-1000 user (node). Its HOME (/home/node)
 # is where Claude login/session state lives — we persist that on a PVC so the
@@ -345,7 +363,7 @@ RUN chmod +x /usr/local/bin/rclaude-layout /usr/local/bin/tmux-sessionizer /usr/
 USER node
 WORKDIR /workspace
 
-# Keepalive entrypoint: the pod stays up; you `kubectl exec -it` to attach,
-# start an interactive `claude`, then run /remote-control to drive it from
-# any device. (Claude isn't started here so attaching gives a clean TTY.)
+# Keepalive default for a bare `docker run`. The interactive PodTemplate
+# replaces it with the entrypoint, which runs the Rex server as the main
+# process and starts `claude --remote-control` inside it.
 CMD ["sleep", "infinity"]

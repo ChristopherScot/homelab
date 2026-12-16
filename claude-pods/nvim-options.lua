@@ -1,8 +1,8 @@
 
--- These pods are REMOTE (kubectl exec, inside tmux, viewed in Ghostty on a Mac).
+-- These pods are REMOTE (a Rex session in the pod, viewed in Rex for Mac).
 -- Copy/paste between the Mac and nvim is done ENTIRELY with the terminal:
 --   * Cmd-C copies the terminal selection (hold Shift while dragging to select
---     past tmux mouse mode) -> Mac clipboard.
+--     past mouse mode) -> Mac clipboard.
 --   * Cmd-V bracketed-pastes the Mac clipboard into nvim (insert mode).
 -- Neither uses OSC 52, so neither triggers macOS's "an application is attempting
 -- to read from the clipboard" prompt.

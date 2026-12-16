@@ -21,9 +21,9 @@ for tool in go gofmt make gcc node npm npx tsc tsx jq yq rg curl \
 done
 
 # Interactive-only tooling must be gone.
-for tool in tmux nvim vim zsh gcloud gsutil starship zoxide eza fzf lazygit \
+for tool in rex nvim vim zsh gcloud gsutil starship zoxide eza fzf lazygit \
             delta direnv croc kaneo dlv gopls goimports gofumpt \
-            rclaude-layout tmux-sessionizer dp; do
+            rclaude-layout dp; do
   ! command -v "$tool" >/dev/null || fail "interactive tool present: $tool"
 done
 test ! -e /opt/home-skel || fail "/opt/home-skel (interactive home skeleton) present"
