@@ -109,30 +109,39 @@ rex skill setup --agent claude >/dev/null 2>&1 \
 # remote-control`, came up Capacity 0/32 headless and the phone spun.)
 #
 # The server is this container's main process: its log is the pod log, and
-# the SIGTERM of a pod stop lets it save its sessions. It listens on its
-# Unix socket for the CLI here and on loopback HTTP for Rex for Mac/iOS,
-# which reach it through the tunnel `rclaude N` opens (ssh + kubectl
-# port-forward). Loopback only: --allow-anonymous grants every connection
-# a shell as this user, so the port must stay behind cluster access.
+# the SIGTERM of a pod stop lets it save its sessions.
 #
 # Rex restores the saved sessions from the home PVC on every boot, so a
-# work layout survives a pod replacement. The rc loop is not a resumable
-# program and comes back as a bare shell, which the helper replaces once
-# the server answers. REX_AUTOSTART=0 (image env) keeps the helper's own
-# commands from starting a second server while it waits.
+# work layout survives a pod replacement. Whatever the restore brings back
+# under the rc label (a shell, or a resumed claude without the loop around
+# it), the helper below replaces it once the server answers; until then the
+# readiness probe can briefly see the restored one. A pod whose rc cannot
+# start is crippled, not degraded: stop the server so the container
+# restarts and says so, instead of staying Ready without Remote Control.
+# The helper's own commands never start a second server (REX_AUTOSTART=0,
+# Dockerfile).
 mkdir -p "$REX_RUNTIME_DIR"
 # Include the workspace name so two copies of the same repo are distinct.
 RC_DIR="$(cat /workspace/.primary-repo 2>/dev/null || echo /workspace)"
 [ -d "$RC_DIR" ] || RC_DIR=/workspace
 RC_NAME="$HOSTNAME $(basename "$RC_DIR") $(date '+%m-%d %H:%M')"
+# `bash -c` takes $0 then $1, so the name rides in as $1 and needs no
+# quoting; "rc-loop" is only what bash prints as the script name.
 (
   until rex server status >/dev/null 2>&1; do sleep 1; done
   rex kill rc >/dev/null 2>&1
   rex new rc --cwd "$RC_DIR" --shell=none -- \
-    bash -c 'while true; do claude --remote-control "$1"; echo "RC exited. Restarting in 5s"; sleep 5; done' rc "$RC_NAME"
+    bash -c 'while true; do claude --remote-control "$1"; echo "RC exited. Restarting in 5s"; sleep 5; done' rc-loop "$RC_NAME" \
+    || { echo "FATAL: could not start the rc session; stopping the server so the pod restarts" >&2; rex server stop; }
 ) &
 
 # The `work` layout (nvim + claude + shell) is built by `rclaude N` in its
-# own Rex session, separate from `rc`. The default log level narrates every
-# CLI request; warn keeps the pod log to what needs attention.
+# own Rex session, separate from `rc`.
+#
+# Listeners: the Unix socket for the CLI here, and loopback HTTP for Rex for
+# Mac/iOS, which reach it through the tunnel `rclaude N` opens (ssh +
+# kubectl port-forward to the `rex` containerPort in interactive.yaml).
+# Loopback only: --allow-anonymous grants every connection a shell as this
+# user, so the port must stay behind cluster access. The default log level
+# narrates every CLI request; warn keeps the pod log to what needs attention.
 exec rex server run --extra-listen http://127.0.0.1:7297 --allow-anonymous --log-level warn

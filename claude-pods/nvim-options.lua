@@ -1,9 +1,10 @@
 
 -- These pods are REMOTE (a Rex session in the pod, viewed in Rex for Mac).
 -- Copy/paste between the Mac and nvim is done ENTIRELY with the terminal:
---   * Cmd-C copies the terminal selection (hold Shift while dragging to select
---     past mouse mode) -> Mac clipboard.
+--   * Cmd-C copies the terminal selection -> Mac clipboard.
 --   * Cmd-V bracketed-pastes the Mac clipboard into nvim (insert mode).
+-- The prompt below was observed under tmux in Ghostty; the setting is kept
+-- as-is until it is re-checked under Rex for Mac.
 -- Neither uses OSC 52, so neither triggers macOS's "an application is attempting
 -- to read from the clipboard" prompt.
 --

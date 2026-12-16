@@ -21,13 +21,18 @@ template:
         image: ghcr.io/christopherscot/claude-pod:latest
         imagePullPolicy: IfNotPresent
         command: [bash, -lc, exec /usr/local/bin/entrypoint]
-        # Ready once the Rex server answers and the entrypoint has created
-        # the rc session on it. REX_AUTOSTART=0 in the image keeps this
-        # probe from starting a server of its own while it waits.
+        # Ready once the Rex server answers and holds a session labelled rc:
+        # the one the entrypoint creates, or for a moment the restored one
+        # it is about to replace. REX_AUTOSTART=0 (image) keeps the probe
+        # from starting a server of its own.
         readinessProbe:
           exec:
             command: [rex, session, inspect, rc]
           periodSeconds: 5
+        # The loopback listener the entrypoint opens. Named so the Mac
+        # helper forwards to it by name rather than repeating the number.
+        ports:
+          - {name: rex, containerPort: 7297}
         env:
           - name: HOME
             value: /home/node

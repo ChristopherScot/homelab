@@ -25,15 +25,14 @@ rclaude-tunnel 2             # the tunnel alone, for sessions that already exist
 rclaude-sh 2                 # a plain zsh shell
 ```
 
-`rclaude` and `rclaude-tunnel` forward `127.0.0.1:729N` on the Mac to the
+`rclaude` and `rclaude-tunnel` forward a local port per workspace to the
 pod's loopback Rex listener through `ssh homelab` and `kubectl
-port-forward`. Add `http://127.0.0.1:729N` as a remote host in Rex for Mac
-once (**Add Remote Host…**). It reconnects whenever the tunnel is up, and
-the `rex` CLI on the Mac reaches the same server with
-`rex -S http://127.0.0.1:729N ls`. Ctrl-C closes the tunnel; the pod
-notices nothing. The listener admits every connection with a full shell
-as the pod user, which is why it binds loopback only and is reachable
-only through cluster access.
+port-forward`, and print the URL. Add it as a remote host in Rex for Mac
+once (**Add Remote Host…**). The app reconnects whenever the tunnel is up,
+and the `rex` CLI on the Mac reaches the same server with `rex -S <url>
+ls`. Ctrl-C closes the tunnel; the pod notices nothing. The listener
+admits every connection with a full shell as the pod user, which is why
+it binds loopback only and is reachable only through cluster access.
 
 The work layout is one Rex session per `rclaude` name: neovim on the left
 (`editor`), `claude --remote-control` top right (`claude`) and a shell
@@ -64,9 +63,11 @@ in `/workspace`.
 
 Rex restores every session, tab and pane from the home claim when a pod
 starts, and resumes Claude Code in the same conversation; other programs
-come back as a shell in their directory. The `rc` session is recreated on
-every boot. To start a layout over, run `rex kill work` in the pod and
-`rclaude` again.
+come back as a shell in their directory. Whether a resumed Claude Code
+keeps Remote Control depends on Rex's rule for its flags; if the `claude`
+block shows a conversation the phone cannot see, run `/remote-control`
+in it. The `rc` session is recreated on every boot. To start a layout
+over, run `rex kill work` in the pod and `rclaude` again.
 
 If Remote Control stops responding, `rclaude-sh 2` waits only for the
 container to run. Inspect `rex ls` and `rex capture -s rc` there and save
