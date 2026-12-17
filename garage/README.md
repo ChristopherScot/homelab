@@ -26,12 +26,19 @@ interceptor also accepts requests from other pods, so the UI pod checks
 the session again against the Garage hostname. A direct interceptor call
 can wake the pod but still needs admin 2FA. The NetworkPolicy permits
 only the LAN controller and the interceptor to reach the auth proxy.
-Neither can call the raw UI on port 3909 once the rollout finishes.
+The UI listens on loopback so even a process on the same node cannot
+use the pod IP to reach the raw admin listener.
 
 Check `kubectl -n garage get deploy,scaledobject,interceptorroute garage-webui`.
 When idle, expect a 0/0 Deployment and a ready, inactive ScaledObject.
-Open the console with an admin session to wake it. Health probes go
-straight to the pod so they cannot keep it awake.
+Open the console with an admin session to wake it. Health probes bypass
+the interceptor so they cannot keep it awake.
+
+To roll back idle shutdown, check that the KEDA operator is running so
+it can finalize the ScaledObject. Reverting the change can briefly
+interrupt the console as Argo removes the route and restores the pod.
+Verify that one UI replica is ready and the Ingress points directly
+to `garage-webui:80`. Storage stays online throughout.
 
 ### Approve the credential before the first merge
 

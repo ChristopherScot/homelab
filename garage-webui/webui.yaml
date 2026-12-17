@@ -84,10 +84,11 @@ spec:
           # and the admin API it speaks is versioned (v2 here, which
           # Garage >= 2.0 serves). amd64 and arm64 images exist.
           image: khairul169/garage-webui:1.1.0
-          ports:
-            - name: ui
-              containerPort: 3909
           env:
+            # Node-local traffic can bypass NetworkPolicy. Only the
+            # authenticated proxy in this pod needs the admin listener.
+            - name: HOST
+              value: "127.0.0.1"
             # No garage.toml is mounted. Without one the UI falls back to
             # these; with one it would also read rpc_public_addr, which
             # is per-pod here and not in the ConfigMap anyway.
@@ -116,17 +117,16 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
-          # The root path serves the UI's index and is what the image's
-          # own HEALTHCHECK curls. There is no deeper health endpoint.
+          # Use the image's own loopback health check. A kubelet HTTP
+          # probe goes to the pod IP, where the UI must not listen.
           readinessProbe:
-            httpGet:
-              path: /
-              port: ui
-            periodSeconds: 2
+            exec: &check-ui
+              command: [/bin/curl, --fail, --silent, --max-time, "1", --output, /dev/null, "http://127.0.0.1:3909/"]
+            timeoutSeconds: 2
+            periodSeconds: 5
           livenessProbe:
-            httpGet:
-              path: /
-              port: ui
+            exec: *check-ui
+            timeoutSeconds: 2
             periodSeconds: 30
             failureThreshold: 5
           resources:
@@ -245,6 +245,7 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-body-size: "512m"
     # Count uploads as active from the start and allow a cold image pull.
     nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
     gethomepage.dev/enabled: "true"
     gethomepage.dev/name: "Garage"

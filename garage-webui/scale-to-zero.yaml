@@ -70,6 +70,9 @@ spec:
         - value: /
   # Hold the first request while the pod starts. A tab left open can
   # wake the UI with an API call that can't use a 503 HTML waking page.
+  coldStart:
+    # Bound this route's queue on the shared proxy during a slow start.
+    maxPendingRequests: 32
   timeouts:
     readiness: 90s
   scalingMetric:

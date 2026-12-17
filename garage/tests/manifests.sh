@@ -161,14 +161,24 @@ expect "the Ingress sends authenticated requests through the wake service" \
   "$(q $scale Service .metadata.name):8080"
 expect "the wake service points at the shared interceptor" \
   "$(q $scale Service .spec.externalName)" keda-add-ons-http-interceptor-proxy.keda.svc.cluster.local
-expect "one held-request route covers the entire host, including cold API writes" \
-  "$(q $scale InterceptorRoute '.spec | .rules[0].hosts[0] + " " + .rules[0].paths[0].value + " " + (has("coldStart") | tostring)')" "$host / false"
+expect "one route covers the entire host, including cold API writes" \
+  "$(q $scale InterceptorRoute '.spec.rules[] | .hosts[] + " " + .paths[].value')" "$host /"
+expect "cold requests wait in a bounded queue without an HTML placeholder" \
+  "$(q $scale InterceptorRoute '.spec.coldStart' | yq '.maxPendingRequests > 0 and (has("placeholder") | not)')" true
+readiness="$(q $scale InterceptorRoute .spec.timeouts.readiness)"
+expect "both upload and response timeouts cover the cold start" \
+  "$(yq -o=json 'select(.kind == "Ingress") | .metadata.annotations' "$dir/$ui" | jq -r --arg wait "${readiness%s}" '
+    all([.["nginx.ingress.kubernetes.io/proxy-send-timeout"], .["nginx.ingress.kubernetes.io/proxy-read-timeout"]][];
+        tonumber > ($wait | tonumber))')" true
 expect "the interceptor targets the UI Service" \
   "$(q $scale InterceptorRoute '.spec.target | .service + ":" + (.port | tostring)')" \
   "$(q $ui Service .metadata.name):$(q $ui Service '.spec.ports[0].port')"
 expect "the Service exposes only the auth proxy" "$(q $ui Service '.spec.ports[].targetPort')" http
 expect "the allowed port belongs to the auth proxy, never the raw admin listener" \
   "$(q $ui Deployment '.spec.template.spec.containers[] | select(.name == "auth-proxy") | .ports[] | .name + ":" + (.containerPort | tostring)')" http:8080
+expect "the raw admin listener is unreachable on the pod IP" "$(webui_env HOST .value)" 127.0.0.1
+expect "both UI probes use loopback inside the container" \
+  "$(q $ui Deployment '.spec.template.spec.containers[0] | (.livenessProbe, .readinessProbe) | .exec.command[-1]' | grep -Fxc 'http://127.0.0.1:3909/')" 2
 proxy="$(q $scale ConfigMap '.data["nginx.conf"]')"
 expect "the proxy requires Authelia even on direct KEDA calls" \
   "$(grep -Fc 'auth_request /_authelia;' <<<"$proxy")" 1
