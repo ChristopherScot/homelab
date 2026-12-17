@@ -9,6 +9,8 @@ on:
   pull_request:
     paths:
       - 'garage/**'
+      - 'authelia/configmap.yaml'
+      - 'authelia/deployment.yaml'
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'
@@ -17,6 +19,8 @@ on:
     branches: [main]
     paths:
       - 'garage/**'
+      - 'authelia/configmap.yaml'
+      - 'authelia/deployment.yaml'
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'

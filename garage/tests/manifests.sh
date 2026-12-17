@@ -129,8 +129,11 @@ expect "the Ingress sends the browser to Authelia's login" \
   "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/auth-signin"] | sub("\\?.*"; "")')" \
   https://auth.home.chrisscotmartin.com/
 expect "uploads are not capped at ingress-nginx's 1m default" \
-  "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]' | grep -cvE '^(null|1m|)$')" 1
+  "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]' | grep -cvE '^(null|1m)?$')" 1
 host="$(q $ui Ingress '.spec.rules[0].host')"
+expect "Authelia mounts the ConfigMap with the Garage rule" \
+  "$(q ../authelia/deployment.yaml Deployment '.spec.template.spec.volumes[] | select(.name == "config") | .configMap.name' authelia)" \
+  "$(q ../authelia/configmap.yaml ConfigMap .metadata.name)"
 expect "Authelia has a rule for the host (default policy is deny)" \
   "$(grep -c -- "- $host\$" "$dir/../authelia/configmap.yaml")" 1
 expect "the admin API URL is the garage Service's admin port" \

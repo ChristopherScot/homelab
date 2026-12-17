@@ -10,8 +10,15 @@ metadata:
     reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
+  # Sessions and persistent state live in Redis and Postgres. Keep the
+  # current pod serving while its replacement passes the readiness probe.
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  # Give the Service and ingress time to pick up the new ready endpoint.
+  minReadySeconds: 5
   selector:
     matchLabels:
       app: authelia
@@ -91,7 +98,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: authelia-config
+            name: authelia-configuration
         - name: users
           secret:
             secretName: authelia-users

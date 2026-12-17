@@ -1,7 +1,9 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: authelia-config
+  # One-time rename so adding Garage cannot trigger Reloader on the old
+  # Recreate Deployment before Argo applies the rolling strategy.
+  name: authelia-configuration
   namespace: authelia
 data:
   configuration.yml: |
