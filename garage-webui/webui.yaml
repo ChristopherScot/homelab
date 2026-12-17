@@ -11,9 +11,9 @@
 #   - the object browser reads and writes a bucket with whatever key
 #     has access to it, so for claude-reference that is claude-seed and
 #     the UI can upload and delete the books the workers boot from.
-# Only the LAN ingress controller should reach the UI. Without this
-# policy, another pod could bypass Authelia by calling the Service.
-# Both selectors belong to the same peer so both conditions must hold.
+# The LAN controller follows the Service's named port across the rollout
+# from the original UI to the auth proxy. KEDA must never get access to
+# the old pods' raw listener, even while both revisions are running.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -38,7 +38,19 @@ spec:
               app.kubernetes.io/component: controller
       ports:
         - protocol: TCP
-          port: 3909
+          port: http
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: keda
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: http-add-on
+              app.kubernetes.io/instance: keda-add-ons-http
+              app.kubernetes.io/component: interceptor
+      ports:
+        - protocol: TCP
+          port: 8080
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -47,10 +59,10 @@ metadata:
   namespace: garage
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    # Restart when the admin token rotates.
+    # Restart when the admin token or auth proxy configuration changes.
     reloader.stakater.com/auto: "true"
 spec:
-  replicas: 1
+  # KEDA owns replicas (0 or 1). Argo self-heal must leave it alone.
   selector:
     matchLabels:
       app: garage-webui
@@ -59,6 +71,7 @@ spec:
       labels:
         app: garage-webui
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -71,10 +84,11 @@ spec:
           # and the admin API it speaks is versioned (v2 here, which
           # Garage >= 2.0 serves). amd64 and arm64 images exist.
           image: khairul169/garage-webui:1.1.0
-          ports:
-            - name: http
-              containerPort: 3909
           env:
+            # Node-local traffic can bypass NetworkPolicy. Only the
+            # authenticated proxy in this pod needs the admin listener.
+            - name: HOST
+              value: "127.0.0.1"
             # No garage.toml is mounted. Without one the UI falls back to
             # these; with one it would also read rpc_public_addr, which
             # is per-pod here and not in the ConfigMap anyway.
@@ -103,17 +117,16 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
-          # The root path serves the UI's index and is what the image's
-          # own HEALTHCHECK curls. There is no deeper health endpoint.
+          # Use the image's own loopback health check. A kubelet HTTP
+          # probe goes to the pod IP, where the UI must not listen.
           readinessProbe:
-            httpGet:
-              path: /
-              port: http
-            periodSeconds: 10
+            exec: &check-ui
+              command: [/bin/curl, --fail, --silent, --max-time, "1", --output, /dev/null, "http://127.0.0.1:3909/"]
+            timeoutSeconds: 2
+            periodSeconds: 5
           livenessProbe:
-            httpGet:
-              path: /
-              port: http
+            exec: *check-ui
+            timeoutSeconds: 2
             periodSeconds: 30
             failureThreshold: 5
           resources:
@@ -122,7 +135,41 @@ spec:
               memory: 64Mi
             limits:
               memory: 256Mi
+        - name: auth-proxy
+          image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+          command: [nginx, -g, "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: auth-proxy
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
       volumes:
+        - name: auth-proxy
+          configMap:
+            name: garage-webui-auth-proxy
+        - name: nginx-cache
+          emptyDir:
+            sizeLimit: 16Mi
         - name: tmp
           emptyDir:
             # Room for about two uploads of the Ingress's proxy-body-size
@@ -181,7 +228,7 @@ metadata:
   name: garage-webui
   namespace: garage
   annotations:
-    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-wave: "3"
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/auth-url: "http://authelia.authelia.svc.cluster.local/api/verify"
     nginx.ingress.kubernetes.io/auth-signin: "https://auth.home.chrisscotmartin.com/?rd=$scheme://$host$escaped_request_uri"
@@ -196,6 +243,10 @@ metadata:
     # uploads files through this Ingress and anything larger would be a
     # 413 before it reached the pod.
     nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    # Count uploads as active from the start and allow a cold image pull.
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
     gethomepage.dev/enabled: "true"
     gethomepage.dev/name: "Garage"
     gethomepage.dev/description: "S3 buckets, keys and grants"
@@ -214,4 +265,4 @@ spec:
         paths:
           - path: /
             pathType: Prefix
-            backend: { service: { name: garage-webui, port: { number: 80 } } }
+            backend: { service: { name: keda-http-interceptor, port: { number: 8080 } } }
