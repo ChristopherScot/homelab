@@ -9,6 +9,12 @@ on:
   pull_request:
     paths:
       - 'garage/**'
+      - 'garage-webui/**'
+      - 'app-of-apps/apps/garage-webui.yaml'
+      - 'bootstrap/garage-vault-policy.hcl'
+      - 'bootstrap/provision.py'
+      - 'authelia/configmap.yaml'
+      - 'authelia/deployment.yaml'
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'
@@ -17,6 +23,12 @@ on:
     branches: [main]
     paths:
       - 'garage/**'
+      - 'garage-webui/**'
+      - 'app-of-apps/apps/garage-webui.yaml'
+      - 'bootstrap/garage-vault-policy.hcl'
+      - 'bootstrap/provision.py'
+      - 'authelia/configmap.yaml'
+      - 'authelia/deployment.yaml'
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'

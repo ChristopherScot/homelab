@@ -1,7 +1,9 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: authelia-config
+  # One-time rename so adding Garage cannot trigger Reloader on the old
+  # Recreate Deployment before Argo applies the rolling strategy.
+  name: authelia-configuration
   namespace: authelia
 data:
   configuration.yml: |
@@ -70,6 +72,9 @@ data:
             - qbit.home.chrisscotmartin.com
             - grafana.home.chrisscotmartin.com
             - bitwarden.home.chrisscotmartin.com
+            # garage-webui: every path, including its /api pass-through
+            # to Garage's admin API, is behind this rule (garage-webui/webui.yaml).
+            - garage.home.chrisscotmartin.com
           policy: two_factor
           subject:
             - "group:admins"

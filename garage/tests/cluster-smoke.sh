@@ -19,7 +19,7 @@
 #   GARAGE_SMOKE_NS   scratch namespace (default garage-smoke)
 #   GARAGE_SMOKE_KEEP set to keep the namespace afterwards for a look
 #   GARAGE_SMOKE_IMPORT  set to let garage-init.sh import the real keys
-#                     from claude-pods (its default) and so exercise the
+#                     from claude-pods, Verdaccio and Athens to exercise the
 #                     import path; otherwise keys are minted in the
 #                     scratch namespace and never leave it
 set -euo pipefail
@@ -123,6 +123,7 @@ step "bootstrap: membership, layout, bucket, keys"
 init_out="$render/init.log"
 if [ -z "${GARAGE_SMOKE_IMPORT:-}" ]; then
   export GARAGE_KEY_RO_SECRET="" GARAGE_KEY_RW_SECRET=""
+  export GARAGE_KEY_NPM_SECRET="" GARAGE_KEY_GO_SECRET=""
 fi
 # On success, an allowlist of the step lines: if the script's credential
 # block is ever reworded, unknown output is dropped rather than echoed.

@@ -1,0 +1,217 @@
+# garage-webui: a browser for Garage's buckets, keys, grants and layout,
+# at https://garage.home.chrisscotmartin.com behind Authelia.
+#
+# A separate Argo CD Application shares Garage's namespace and SecretStore.
+# Keep the optional console's rollout independent of storage health. Run
+# bootstrap/provision.py garage-webui --apply before the first sync.
+#
+# Two things to know before trusting it with a browser tab
+#   - every /api path the UI does not handle itself is proxied to the
+#     admin API with the token attached. All paths require Authelia.
+#   - the object browser reads and writes a bucket with whatever key
+#     has access to it, so for claude-reference that is claude-seed and
+#     the UI can upload and delete the books the workers boot from.
+# Only the LAN ingress controller should reach the UI. Without this
+# policy, another pod could bypass Authelia by calling the Service.
+# Both selectors belong to the same peer so both conditions must hold.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: garage-webui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/instance: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 3909
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    # Restart when the admin token rotates.
+    reloader.stakater.com/auto: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: garage-webui
+  template:
+    metadata:
+      labels:
+        app: garage-webui
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: garage-webui
+          # A release tag, not latest: the project is lightly maintained
+          # and the admin API it speaks is versioned (v2 here, which
+          # Garage >= 2.0 serves). amd64 and arm64 images exist.
+          image: khairul169/garage-webui:1.1.0
+          ports:
+            - name: http
+              containerPort: 3909
+          env:
+            # No garage.toml is mounted. Without one the UI falls back to
+            # these; with one it would also read rpc_public_addr, which
+            # is per-pod here and not in the ConfigMap anyway.
+            - name: API_BASE_URL
+              value: http://garage.garage.svc.cluster.local:3903
+            - name: S3_ENDPOINT_URL
+              value: http://garage.garage.svc.cluster.local:3900
+            # Must match s3_region in garage.toml; Garage rejects the
+            # request otherwise.
+            - name: S3_REGION
+              value: garage
+            - name: API_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: garage-webui-admin-token
+                  key: API_ADMIN_KEY
+          volumeMounts:
+            # Uploads arrive as multipart forms; Go buffers the first
+            # 32 MiB in memory and spills the rest to a temp file. The
+            # image is FROM scratch and has no /tmp, so without this an
+            # upload over 32 MiB fails with "no such file or directory".
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          # The root path serves the UI's index and is what the image's
+          # own HEALTHCHECK curls. There is no deeper health endpoint.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir:
+            # Room for about two uploads of the Ingress's proxy-body-size
+            # (512m) spilled to disk; one at a time is the realistic use.
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  selector:
+    app: garage-webui
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Argo CD waits for External Secrets to project the scoped token before
+# it creates the Deployment. A pending provisioning attempt has no token.
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: garage-webui-admin-token
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    name: vault-garage
+    kind: SecretStore
+  target:
+    name: garage-webui-admin-token
+    template:
+      engineVersion: v2
+      type: Opaque
+      data:
+        API_ADMIN_KEY: '{{ if .token | trim }}{{ .token | trim }}{{ else }}{{ fail "empty Garage admin token" }}{{ end }}'
+  data:
+    - secretKey: token
+      remoteRef: { key: garage/webui-admin-token, property: token }
+---
+# One Ingress, every path, all of it behind Authelia. Deliberately NOT
+# the split shape kaneo uses (an ungated /api next to a gated UI): here
+# /api is the admin-API pass-through, the part that most needs the
+# gate, and nothing non-browser needs to reach it. The host
+# is in the admins / two_factor rule in authelia/configmap.yaml; without
+# a rule Authelia's default policy denies everyone with a bare 403.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/auth-url: "http://authelia.authelia.svc.cluster.local/api/verify"
+    nginx.ingress.kubernetes.io/auth-signin: "https://auth.home.chrisscotmartin.com/?rd=$scheme://$host$escaped_request_uri"
+    nginx.ingress.kubernetes.io/auth-snippet: |
+      proxy_set_header X-Forwarded-Method $request_method;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Forwarded-Host $http_host;
+      proxy_set_header X-Forwarded-Uri $request_uri;
+      proxy_set_header X-Forwarded-For $remote_addr;
+    nginx.ingress.kubernetes.io/auth-response-headers: "Remote-User,Remote-Name,Remote-Email,Remote-Groups"
+    # ingress-nginx's default body limit is 1m; the object browser
+    # uploads files through this Ingress and anything larger would be a
+    # 413 before it reached the pod.
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: "Garage"
+    gethomepage.dev/description: "S3 buckets, keys and grants"
+    gethomepage.dev/group: "Infrastructure"
+    gethomepage.dev/icon: "mdi-garage-variant"
+  labels:
+    app: garage-webui
+spec:
+  ingressClassName: external
+  tls:
+    - hosts: [garage.home.chrisscotmartin.com]
+      secretName: garage-webui-tls
+  rules:
+    - host: garage.home.chrisscotmartin.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: garage-webui, port: { number: 80 } } }
