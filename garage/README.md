@@ -41,8 +41,9 @@ shares Garage's namespace and follows [three sync waves](../garage-webui/webui.y
 The NetworkPolicy and ExternalSecret come first. External Secrets must
 project a nonempty token before the Service and Deployment are applied.
 The Ingress waits for the Deployment. A failed projection blocks only
-the UI and retries automatically. Use `--check` to test authentication
-after a rebuild, since a stale token can still be projected.
+the UI and retries automatically. The ExternalSecret warning can fire
+after 15 minutes. Use `--check` to test authentication after a rebuild,
+since a stale token can still be projected.
 
 ### Recover an interrupted approval or a rebuilt Garage
 
@@ -66,15 +67,19 @@ for the final write.
 
 ### Retire the console
 
-Revoke the console token in Garage by verified ID first so the proxy
-loses access before its NetworkPolicy disappears. The root application
-leaves removed children running. Remove `app-of-apps/apps/garage-webui.yaml`
+Revoke the console token in Garage by verified ID first to stop further
+admin API calls. The [object browser caches S3 credentials for an hour](https://github.com/khairul169/garage-webui/blob/1.1.0/backend/router/browse.go#L287-L325),
+so shut down the UI pods promptly to end their access to bucket objects.
+
+The root application leaves removed children running.
+Remove `app-of-apps/apps/garage-webui.yaml`
 and its checks in `garage/tests/manifests.sh` together. Once the root
 syncs, run `kubectl -n argocd delete application garage-webui --wait=false`.
 If a sync is still retrying, stop it with `argocd app terminate-op garage-webui`.
-Wait for the finalizer to remove the UI resources and verify the Ingress,
-Deployment and projected Secret are gone. Keep the `garage` application,
-namespace and SecretStore.
+Wait for the finalizer to remove the UI resources. Verify the Ingress,
+Deployment and projected Secret are gone and that
+`kubectl -n garage get pods -l app=garage-webui` returns no pods.
+Keep the `garage` application, namespace and SecretStore.
 
 Delete the Vault value with `vault kv delete kv/garage/webui-admin-token`.
 Remove the UI grants from `bootstrap/garage-vault-policy.hcl`, retain both
