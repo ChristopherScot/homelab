@@ -6,7 +6,7 @@
 # on. Argo would apply the result happily and the loss would show up as
 # an outage months later.
 #
-# Needs yq (mikefarah v4). Run: garage/tests/manifests.sh
+# Needs yq (mikefarah v4), jq and Python 3. Run: garage/tests/manifests.sh
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -115,7 +115,24 @@ expect "pods run as the bound ServiceAccount" \
 expect "no static rpc_public_addr (three pods share one file)" "$(tomlval rpc_public_addr)" ""
 
 # --- the web UI: everything behind Authelia, a token that cannot widen itself
-ui=webui.yaml
+ui=../garage-webui/webui.yaml
+ui_app=../app-of-apps/apps/garage-webui.yaml
+expect "UI sync failures stay separate from storage" "$(q "$ui_app" Application .spec.source.path)" garage-webui
+expect "UI reuses the storage namespace" "$(q "$ui_app" Application .spec.destination.namespace)" garage
+expect "failed syncs retry when provisioning catches up" "$(q "$ui_app" Application .spec.syncPolicy.retry.limit)" -1
+for resource in NetworkPolicy:0 ExternalSecret:0 Deployment:1 Service:1 Ingress:2; do
+  expect "sync order for ${resource%:*}" \
+    "$(q "$ui" "${resource%:*}" '.metadata.annotations["argocd.argoproj.io/sync-wave"]')" "${resource#*:}"
+done
+expect "the network policy covers only the console pods" \
+  "$(q "$ui" NetworkPolicy .spec.podSelector.matchLabels.app)" "$(q "$ui" Deployment .spec.template.metadata.labels.app)"
+expect "only the private ingress controller can reach the admin proxy" \
+  "$(yq -o=json 'select(.kind == "NetworkPolicy") | .spec.ingress' "$dir/$ui" | jq -r '
+    length == 1 and (.[0].from | length == 1) and
+    .[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "ingress-nginx" and
+    .[0].from[0].podSelector.matchLabels["app.kubernetes.io/instance"] == "ingress-nginx" and
+    .[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"] == "controller" and
+    .[0].ports == [{"protocol":"TCP","port":3909}]')" true
 webui_env() { # <name> <expr> -> the Deployment's env var, as yq
   q $ui Deployment ".spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2"
 }
@@ -143,21 +160,24 @@ expect "the S3 URL is the garage Service's S3 port" \
 expect "the S3 region is garage.toml's" "$(webui_env S3_REGION .value)" "$(tomlval s3_region)"
 expect "the token env reads the Secret the ExternalSecret projects" \
   "$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.name)" "$(q $ui ExternalSecret .spec.target.name)"
-expect "the ExternalSecret projects that key" \
-  "$(q $ui ExternalSecret ".spec.target.template.data[\"$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.key)\"]")" "{{ .token }}"
+expect "UI uses the Garage SecretStore" "$(q $ui ExternalSecret .spec.secretStoreRef.name)" \
+  "$(q secrets.yaml SecretStore .metadata.name)"
+expect "the ExternalSecret rejects a blank API_ADMIN_KEY" \
+  "$(q $ui ExternalSecret ".spec.target.template.data[\"$(webui_env API_ADMIN_KEY .valueFrom.secretKeyRef.key)\"]" | grep -c 'fail ')" 1
+plan="$(python3 "$dir/../bootstrap/provision.py" garage-webui)" || exit 1
 vault_path="$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')"
-expect "the garage Vault role may read the token's path" \
-  "$(grep -c "kv/data/$vault_path" "$dir/../bootstrap/vault-policies.sh")" 1
-expect "the init script prints the Vault path and property the ExternalSecret reads" \
-  "$(grep -c "vault kv put kv/$vault_path $(q $ui ExternalSecret '.spec.data[0].remoteRef.property')=" "$init")" 1
-expect "the init script checks the Secret the ExternalSecret projects" \
-  "$(grep -c "_SECRET-$(q $ui ExternalSecret .metadata.namespace)/$(q $ui ExternalSecret .spec.target.name)}" "$init")" 1
-scope="$(sed -n 's/^WEBUI_SCOPE+\{0,1\}=//p' "$init" | tr ',' '\n')"
+expect "the operator provisions the path and field the UI consumes" \
+  "$(jq -r '.key + " " + .field' <<<"$plan")" "$vault_path $(q $ui ExternalSecret '.spec.data[0].remoteRef.property')"
+expect "the policy belongs to the role the store uses" "$(jq -r .policy <<<"$plan")" \
+  "$(q secrets.yaml SecretStore .spec.provider.vault.auth.kubernetes.role)"
+expect "the Garage policy grants read access to that path" \
+  "$(jq -r '.grants[]' <<<"$plan" | grep -Fc "path \"kv/data/$vault_path\"")" 1
+scope="$(jq -r '.scope[]' <<<"$plan" | sort -u)"
 expect "the token's scope cannot mint or widen a token (that would equal *)" \
   "$(printf '%s\n' "$scope" | grep -cE 'AdminToken|^\*$')" 0
 expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-check it if this changes)" \
   "$(printf '%s\n' "$scope" | grep -c .)" 22
-expect "the image is the version the scope was counted from (bump it: re-check WEBUI_SCOPE, then this)" \
+expect "the image is the version the scope was counted from (bump it: re-check the declared scope, then this)" \
   "$(q $ui Deployment '.spec.template.spec.containers[0].image')" khairul169/garage-webui:1.1.0
 
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi

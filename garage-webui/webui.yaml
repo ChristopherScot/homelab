@@ -1,33 +1,52 @@
 # garage-webui: a browser for Garage's buckets, keys, grants and layout,
 # at https://garage.home.chrisscotmartin.com behind Authelia.
 #
-# Lives in this namespace and this Argo app rather than its own, because
-# it is an admin console for the cluster next to it and nothing else: it
-# needs Garage's admin port, Garage's SecretStore and a token Garage
-# minted. A separate namespace would mean a second Vault role and a
-# second SecretStore for one Deployment.
+# A separate Argo CD Application shares Garage's namespace and SecretStore.
+# Keep the optional console's rollout independent of storage health. Run
+# bootstrap/provision.py garage-webui --apply before the first sync.
 #
-# What it may do is the token's scope, declared and explained with
-# WEBUI_SCOPE in bootstrap/garage-init.sh, along with why a rebuilt
-# cluster needs Vault re-seeded.
-#
-# Two things to know before trusting it with a browser tab:
+# Two things to know before trusting it with a browser tab
 #   - every /api path the UI does not handle itself is proxied to the
-#     admin API with the token attached. That is why the Ingress below
-#     has no ungated path: Authelia is the only thing between the
-#     internet and ListKeys.
+#     admin API with the token attached. All paths require Authelia.
 #   - the object browser reads and writes a bucket with whatever key
 #     has access to it, so for claude-reference that is claude-seed and
 #     the UI can upload and delete the books the workers boot from.
-# Its own login (AUTH_USER_PASS) is deliberately unset: Authelia is the
-# login, and a second one would only be held in memory and reset on
-# every restart.
+# Only the LAN ingress controller should reach the UI. Without this
+# policy, another pod could bypass Authelia by calling the Service.
+# Both selectors belong to the same peer so both conditions must hold.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  podSelector:
+    matchLabels:
+      app: garage-webui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+              app.kubernetes.io/instance: ingress-nginx
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 3909
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: garage-webui
   namespace: garage
   annotations:
+    argocd.argoproj.io/sync-wave: "1"
     # Restart when the admin token rotates.
     reloader.stakater.com/auto: "true"
 spec:
@@ -115,6 +134,8 @@ kind: Service
 metadata:
   name: garage-webui
   namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   selector:
     app: garage-webui
@@ -123,17 +144,15 @@ spec:
       port: 80
       targetPort: http
 ---
-# The scoped admin token, from Vault. Seeded by hand with the command
-# bootstrap/garage-init.sh prints when it mints the token. Until then
-# this ExternalSecret has nothing to project and the pod sits in
-# CreateContainerConfigError, which is the honest state: there is no
-# token to run with. The garage Vault role may read this path
-# (bootstrap/vault-policies.sh --garage-only).
+# Argo CD waits for External Secrets to project the scoped token before
+# it creates the Deployment. A pending provisioning attempt has no token.
 apiVersion: external-secrets.io/v1beta1
 kind: ExternalSecret
 metadata:
   name: garage-webui-admin-token
   namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
 spec:
   refreshInterval: 1m
   secretStoreRef:
@@ -142,9 +161,10 @@ spec:
   target:
     name: garage-webui-admin-token
     template:
+      engineVersion: v2
       type: Opaque
       data:
-        API_ADMIN_KEY: "{{ .token }}"
+        API_ADMIN_KEY: '{{ if .token | trim }}{{ .token | trim }}{{ else }}{{ fail "empty Garage admin token" }}{{ end }}'
   data:
     - secretKey: token
       remoteRef: { key: garage/webui-admin-token, property: token }
@@ -161,6 +181,7 @@ metadata:
   name: garage-webui
   namespace: garage
   annotations:
+    argocd.argoproj.io/sync-wave: "2"
     cert-manager.io/cluster-issuer: letsencrypt-prod
     nginx.ingress.kubernetes.io/auth-url: "http://authelia.authelia.svc.cluster.local/api/verify"
     nginx.ingress.kubernetes.io/auth-signin: "https://auth.home.chrisscotmartin.com/?rd=$scheme://$host$escaped_request_uri"

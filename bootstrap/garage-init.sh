@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# One-time Garage bootstrap: cluster layout, buckets, access keys, the
-# web UI's admin token.
+# One-time Garage bootstrap: cluster layout, bucket, access keys.
 #
 # Garage nodes start with NO ROLE ASSIGNED and stay that way until a
 # layout is applied. Nothing in the manifests can do this - it is a
@@ -13,9 +12,9 @@
 # assigns only nodes that have no role yet, and refuses to run while a
 # role belongs to a node that is gone - that is the re-admit case, which
 # needs `layout assign --replace` by hand (garage/README.md), and after
-# it this script has nothing left to assign. The buckets, keys and the
-# admin token are created only if missing; the grants and the token's
-# scope are re-applied unconditionally, which repairs a drifted one.
+# it this script has nothing left to assign. The bucket and keys are
+# created only if missing; the grants are re-applied unconditionally,
+# which repairs a drifted one.
 #
 # Keys: the two S3 keys already live in Vault, projected by External
 # Secrets into Secrets in the claude-pods namespace. A key Garage does
@@ -26,9 +25,7 @@
 # exporting an empty GARAGE_KEY_*_SECRET - which is what a first-ever
 # cluster needs, since Argo creates the ExternalSecrets before Vault
 # holds anything. A minted key's secret is printed ONCE at the end for
-# seeding Vault. The one exception to "nothing a consumer holds is
-# invalidated" is the web UI's admin token: Garage cannot import one, so
-# a rebuilt cluster mints it afresh and Vault is re-seeded the same way.
+# seeding Vault.
 #
 # `garage key import` only takes the secret as an argument, so for the
 # length of that one call it is in the argv of kubectl here, in the exec
@@ -49,8 +46,8 @@ BUCKET="${GARAGE_BUCKET:-claude-reference}"
 # overwrite the books every other worker boots from. Object storage
 # gives read isolation structurally; write isolation needs this.
 # Each key names the namespace/Secret it is imported from; empty means
-# never import, always mint. `-` and not `:-` on every *_SECRET
-# default, deliberately: an exported empty value must win, which is how
+# never import, always mint. `-` and not `:-` on the two *_SECRET
+# defaults, deliberately: an exported empty value must win, which is how
 # garage/tests/cluster-smoke.sh keeps the real keys out of its scratch
 # namespace.
 KEY_RO="${GARAGE_KEY_RO:-claude-worker}"
@@ -66,27 +63,6 @@ KEY_GO_SECRET="${GARAGE_KEY_GO_SECRET-athens/garage-s3-go-modules}"
 # No capacity knob: each node's capacity is the size of its data PVC,
 # read when the node is assigned. Growing a running cluster is a layout
 # change by hand (garage/README.md), not a re-run of this.
-
-# The admin API token garage-webui (garage/webui.yaml) runs with. This
-# comment is the one place its policy is explained; the others point here.
-# Scoped to exactly the calls version 1.1.0 of the UI makes, checked
-# against its source (bump the image tag, re-check the list); none of
-# the *AdminToken calls, because a scope that can create or update
-# tokens is equivalent to `*`. Unlike the S3 keys this cannot be
-# imported - Garage has no ImportAdminToken - so a rebuilt cluster mints
-# a new one and Vault must be re-seeded with the `vault kv put` this
-# script prints. *_SECRET names the Secret the ExternalSecret projects
-# the token into, same `-` rule as the keys; empty (as in
-# cluster-smoke.sh) skips the check that an existing token is projected
-# at all.
-WEBUI_TOKEN_NAME="${GARAGE_WEBUI_TOKEN_NAME:-garage-webui}"
-WEBUI_TOKEN_SECRET="${GARAGE_WEBUI_TOKEN_SECRET-garage/garage-webui-admin-token}"
-WEBUI_SCOPE=ListBuckets,GetBucketInfo,CreateBucket,UpdateBucket,DeleteBucket
-WEBUI_SCOPE+=,AddBucketAlias,RemoveBucketAlias,AllowBucketKey,DenyBucketKey
-WEBUI_SCOPE+=,ListKeys,GetKeyInfo,CreateKey,ImportKey,DeleteKey
-WEBUI_SCOPE+=,GetClusterStatus,GetClusterHealth,GetNodeInfo
-WEBUI_SCOPE+=,GetClusterLayout,UpdateClusterLayout,ApplyClusterLayout,RevertClusterLayout
-WEBUI_SCOPE+=,ConnectClusterNodes
 
 # Capture diagnostics without repeating a mutating command. Import failures
 # omit output as well as arguments: either may contain the supplied secret.
@@ -248,13 +224,12 @@ ensure_bucket "$GO_BUCKET"
 #    when there is nothing to import. `key info <name>` resolves a name,
 #    so an existing key is found whichever way it was made.
 #
-#    The Secret is read once, as JSON, with stderr kept. Returns 1 when
-#    absent, 2 on a fault (already reported), since `exit` here would
-#    only leave the $(); callers must never read a fault as absent. For
-#    a key, "No such Secret" is the one answer that may mean mint, and
-#    minting on a denied read or a downed API would hand consumers a key
-#    they do not hold - the outcome the import exists to prevent. Step 6
-#    uses the same distinction for the admin token.
+#    The Secret is read once, as JSON, with stderr kept. "No such Secret"
+#    is the one answer that may mean mint; a denied read or an API that
+#    is down must not be mistaken for it, because minting on a fault
+#    hands consumers a key they do not hold - the outcome the import
+#    exists to prevent. Returns 1 when absent, 2 on a fault (already
+#    reported), since `exit` here would only leave the $().
 secret_json() { # <namespace/secret>
   local out
   out="$(kubectl get secret -n "${1%%/*}" "${1#*/}" --ignore-not-found -o json)" || {
@@ -362,43 +337,8 @@ echo "grant: $KEY_NPM has RW on $NPM_BUCKET"
 g bucket allow --read --write "$GO_BUCKET" --key "$KEY_GO" >/dev/null
 echo "grant: $KEY_GO has RW on $GO_BUCKET"
 
-# 6. The UI's admin token. Minted with its scope if absent; otherwise
-#    the scope is re-asserted, like the grants, so a scope widened by
-#    hand is narrowed back. The secret is shown once, at creation, and
-#    nowhere else: `admin-token info` cannot reveal it later, so an
-#    existing token cannot be compared with Vault the way a key is. What
-#    can be checked is that its Secret is projected at all: a token
-#    Garage holds and nothing projects leaves the UI unable to start,
-#    and a run that leaves it so must not exit 0.
-webui_secret=""
-tokens="$(g json-api ListAdminTokens)"
-have_token="$(printf '%s' "$tokens" | jq -er --arg name "$WEBUI_TOKEN_NAME" '
-  [.[] | select(.name == $name)] |
-  if length > 1 then error("multiple admin tokens share the requested name")
-  elif length == 1 then .[0].name else "" end')"
-if [ -n "$have_token" ]; then
-  g admin-token set --scope "$WEBUI_SCOPE" "$WEBUI_TOKEN_NAME" >/dev/null
-  echo "admin token: $WEBUI_TOKEN_NAME exists (scope re-asserted)"
-  if [ -n "$WEBUI_TOKEN_SECRET" ]; then
-    rc=0
-    secret_json "$WEBUI_TOKEN_SECRET" >/dev/null || rc=$?
-    case "$rc" in
-      0) ;;
-      1)
-        echo "ERROR: admin token $WEBUI_TOKEN_NAME exists in garage but $WEBUI_TOKEN_SECRET is not projected;" >&2
-        echo "       the UI cannot start. Seed Vault with the token printed when it was minted, or" >&2
-        echo "       delete it (garage admin-token delete $WEBUI_TOKEN_NAME) and re-run this to mint a new one." >&2
-        drift=1 ;;
-      *) exit 1 ;;
-    esac
-  fi
-else
-  webui_secret="$(g admin-token create --quiet --scope "$WEBUI_SCOPE" "$WEBUI_TOKEN_NAME")"
-  echo "admin token: $WEBUI_TOKEN_NAME created"
-fi
-
-# 7. Minted credentials must be seeded into Vault before consumers can use them.
-if [ "${#created[@]}" -gt 0 ] || [ -n "$webui_secret" ]; then
+# 6. Minted keys must be seeded into Vault before consumers can use them.
+if [ "${#created[@]}" -gt 0 ]; then
   echo
   echo "=== credentials - put these in Vault, then delete this output ==="
   for entry in "${created[@]}"; do
@@ -407,13 +347,9 @@ if [ "${#created[@]}" -gt 0 ] || [ -n "$webui_secret" ]; then
     g key info "$k" --show-secret | grep -iE '^(Key ID|Secret key):'
     echo "  Seed the Vault path referenced by this consumer's ExternalSecret."
   done
-  if [ -n "$webui_secret" ]; then
-    echo "--- $WEBUI_TOKEN_NAME (admin token) ---"
-    echo "  vault kv put kv/garage/webui-admin-token token=$webui_secret"
-  fi
 fi
 
 if [ "$drift" -ne 0 ]; then
-  echo "FATAL: a credential in garage is not what its consumers hold (see ERROR above)" >&2
+  echo "FATAL: a key in garage does not match the Secret its consumers hold (see ERROR above)" >&2
   exit 1
 fi

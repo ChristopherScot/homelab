@@ -29,12 +29,7 @@ export VAULT_ADDR VAULT_TOKEN
 # Garage and its S3 consumers can be bootstrapped without rewriting every
 # other application's policy. Both roles remain namespace/SA-bound.
 configure_garage_policies() {
-  vault policy write garage - <<EOF
-path "kv/data/garage/rpc"     { capabilities = ["read"] }
-path "kv/metadata/garage/rpc" { capabilities = ["read"] }
-path "kv/data/garage/webui-admin-token"     { capabilities = ["read"] }
-path "kv/metadata/garage/webui-admin-token" { capabilities = ["read"] }
-EOF
+  vault policy write garage - < "$(dirname "$0")/garage-vault-policy.hcl"
   vault write auth/kubernetes/role/garage \
     bound_service_account_names="external-secrets-sa" \
     bound_service_account_namespaces="garage" \

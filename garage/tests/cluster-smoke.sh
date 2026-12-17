@@ -19,11 +19,9 @@
 #   GARAGE_SMOKE_NS   scratch namespace (default garage-smoke)
 #   GARAGE_SMOKE_KEEP set to keep the namespace afterwards for a look
 #   GARAGE_SMOKE_IMPORT  set to let garage-init.sh import the real keys
-#                     from claude-pods (its default) and check the real
-#                     admin-token Secret in garage, and so exercise those
-#                     paths; otherwise keys and the admin token are
-#                     minted in the scratch namespace, nothing real is
-#                     read, and nothing leaves it
+#                     from claude-pods, Verdaccio and Athens to exercise the
+#                     import path; otherwise keys are minted in the
+#                     scratch namespace and never leave it
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -118,26 +116,26 @@ for i in 0 1 2; do
   done
 done
 
-step "bootstrap: membership, layout, buckets, keys, admin token"
+step "bootstrap: membership, layout, bucket, keys"
 # Output goes through a file, not a pipe: the filter below drops the
-# credential lines the script prints for freshly minted keys and the
-# admin token, and a pipe would make its exit status the filter's, not
-# the script's.
+# credential lines the script prints for freshly minted keys, and a
+# pipe would make its exit status the filter's, not the script's.
 init_out="$render/init.log"
 if [ -z "${GARAGE_SMOKE_IMPORT:-}" ]; then
-  export GARAGE_KEY_RO_SECRET="" GARAGE_KEY_RW_SECRET="" GARAGE_WEBUI_TOKEN_SECRET=""
+  export GARAGE_KEY_RO_SECRET="" GARAGE_KEY_RW_SECRET=""
+  export GARAGE_KEY_NPM_SECRET="" GARAGE_KEY_GO_SECRET=""
 fi
 # On success, an allowlist of the step lines: if the script's credential
 # block is ever reworded, unknown output is dropped rather than echoed.
 # On failure the diagnosis is the lines AFTER each FATAL headline (garage's
 # stderr, kubectl's error, the layout the script refused), so the whole
-# log is shown minus the line shapes that carry a secret (a key's two
-# lines, the token's `vault kv put`), before the cleanup trap deletes it.
+# log is shown minus the two line shapes that carry a secret, before the
+# cleanup trap deletes it.
 if ! GARAGE_NS="$NS" bash "$src/../bootstrap/garage-init.sh" >"$init_out" 2>&1; then
-  grep -v -E '^(Key ID|Secret key):|vault kv put ' "$init_out" | tail -40
+  grep -v -E '^(Key ID|Secret key):' "$init_out" | tail -40
   fail "garage-init.sh failed"
 fi
-grep -E '^(membership|layout|bucket|key|grant|admin token)' "$init_out" || true
+grep -E '^(membership|layout|bucket|key|grant)' "$init_out" || true
 
 step "all three Ready through /health"
 kubectl -n "$NS" wait --for=condition=Ready pod -l app=garage-node --timeout=120s >/dev/null

@@ -32,9 +32,6 @@ if a[0] == "get":
         if fault == "secret": fail("Forbidden")
         if fault in ("missing-secret", "external"): out("")
         name = a[4]
-        if name == "garage-webui-admin-token":
-            if fault == "token-unprojected": out("")
-            out({"data": {"API_ADMIN_KEY": base64.b64encode(b"projected").decode()}})
         key = ("worker" if name.endswith("reference") else "npm" if name.endswith("npm-cache")
                else "go" if name.endswith("go-modules") else "seed")
         out({"data": {"AWS_ACCESS_KEY_ID": base64.b64encode(("GK-"+key).encode()).decode(),
@@ -62,14 +59,6 @@ if a[0] == "json-api":
         keys = [{"id": k["id"], "name": n} for n,k in s["keys"].items()]
         if fault == "duplicate": keys = [{"id": "a", "name": "claude-worker"}, {"id": "b", "name": "claude-worker"}]
         out(keys)
-    if api == "ListAdminTokens": out([{"name": t["name"], "scope": t["scope"]} for t in s["tokens"]])
-if a[:2] == ["admin-token", "create"]:
-    s["tokens"].append({"name": a[-1], "scope": a[a.index("--scope")+1].split(",")})
-    out("minted-admin-token-sentinel")
-if a[:2] == ["admin-token", "set"]:
-    token = next((t for t in s["tokens"] if t["name"] == a[-1]), None)
-    if token is None: fail("missing token")
-    token["scope"] = a[a.index("--scope")+1].split(","); out("")
 if a[:2] == ["layout", "assign"]:
     s["staged"].append({"id": a[-1]}); out("")
 if a[:2] == ["layout", "show"]: out("garage layout apply --version 1")
@@ -101,7 +90,7 @@ class BootstrapTests(unittest.TestCase):
         self.directory = Path(self.tmp.name)
         self.state = self.directory / "state.json"
         self.state.write_text(json.dumps(dict(roles=[], staged=[], keys={}, buckets=[],
-                                             grants=[], tokens=[], calls=[], status_calls=0)))
+                                             grants=[], calls=[], status_calls=0)))
         kubectl = self.directory / "kubectl"
         kubectl.write_text(MOCK)
         kubectl.chmod(0o755)
@@ -135,31 +124,6 @@ class BootstrapTests(unittest.TestCase):
                          "the Go module cache key must only be granted its own bucket")
         self.assertFalse([g for g in state["grants"] if "verdaccio" in g and "claude-reference" in g],
                          "the npm cache key must not be granted the reference bucket")
-        # The UI's admin token: minted once, shown once, never re-minted.
-        self.assertEqual([t["name"] for t in state["tokens"]], ["garage-webui"])
-        self.assertEqual(state["calls"].count(["admin-token", "create"]), 1)
-        self.assertIn("minted-admin-token-sentinel", first.stdout)
-        self.assertNotIn("minted-admin-token-sentinel", again.stdout)
-
-    def test_admin_token_scope_is_narrowed_back(self):
-        # What the scope may contain is manifests.sh's check; this one is
-        # that a re-run restores the declared list after it was widened.
-        self.assertEqual(self.run_script().returncode, 0)
-        state = json.loads(self.state.read_text())
-        declared = state["tokens"][0]["scope"]
-        self.assertIn("ListBuckets", declared)
-        state["tokens"][0]["scope"] = ["*"]
-        self.state.write_text(json.dumps(state))
-        self.assertEqual(self.run_script().returncode, 0)
-        self.assertEqual(json.loads(self.state.read_text())["tokens"][0]["scope"], declared)
-
-    def test_token_garage_holds_but_nothing_projects_is_fatal(self):
-        self.assertEqual(self.run_script().returncode, 0)
-        result = self.run_script("token-unprojected")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not projected", result.stderr)
-        # Reported, not papered over: no second token is minted.
-        self.assertEqual(json.loads(self.state.read_text())["calls"].count(["admin-token", "create"]), 1)
 
     def test_resume_failed_apply(self):
         self.assertNotEqual(self.run_script("apply").returncode, 0)
@@ -193,7 +157,6 @@ class BootstrapTests(unittest.TestCase):
                 state = json.loads(self.state.read_text())
                 self.assertEqual(state["keys"], {})
                 self.assertNotIn(["key", "create"], state["calls"])
-                self.assertNotIn(["admin-token", "create"], state["calls"])
 
     def test_existing_secret_lookup_failure_is_fatal(self):
         self.assertEqual(self.run_script().returncode, 0)

@@ -54,13 +54,14 @@ the Write key is only ever mounted by the one Job a human starts. A
 buggy or compromised worker cannot overwrite the books every other
 worker boots from.
 
-One credential here is not an S3 key: the admin API token `garage-webui`
-(`kv/garage/webui-admin-token`, projected into
-`garage/garage-webui-admin-token`) that the web UI runs with. Its scope
-is declared and explained with it in `bootstrap/garage-init.sh`. It sees
-every key and every bucket, and the UI's object browser borrows the RW
-key of whatever bucket it opens, which is why the UI is reachable only
-through Authelia's admin rule.
+The UI uses a separate Garage admin API token. Its
+[approval command](README.md#approve-the-credential-before-the-first-merge)
+manages issuance and storage together. [The declaration](../bootstrap/provision.py)
+lists the 22 calls used by garage-webui 1.1.0. Re-check the list on
+upgrades. Keep token management out of scope because it would let the
+UI grant itself full access. External Secrets projects
+`kv/garage/webui-admin-token` into `garage/garage-webui-admin-token`.
+The UI can see every bucket and key, so the Ingress requires admin 2FA.
 
 ## Walkthrough: a new service that needs its own bucket
 

@@ -7,21 +7,81 @@ gets a key.
 
 ## Web UI
 
-[garage-webui](https://github.com/khairul169/garage-webui) at
-https://garage.home.chrisscotmartin.com (webui.yaml): buckets, keys,
-grants, layout and an object browser. Admins only, with 2FA, through
-Authelia - and only through Authelia, because any `/api` path the UI
-does not serve itself is passed to Garage's admin API with the UI's
-token attached. The object browser uses whichever key has access to a
-bucket, so it can upload to and delete from `claude-reference` the way
-`claude-seed` can.
+The [Garage console](https://garage.home.chrisscotmartin.com) manages
+buckets, keys, grants, layout and objects. Keep every Ingress path behind
+Authelia's admins-only two-factor rule. The UI forwards unhandled `/api`
+requests with its admin token, and its object browser can use the seed
+key to change or delete the workers' reference material. An ingress
+NetworkPolicy limits ordinary pod access to the LAN ingress controller
+so callers cannot skip Authelia by using the ClusterIP.
 
-It runs with an admin token scoped to the calls it makes; the scope,
-and why a rebuilt cluster needs Vault re-seeded, are explained with
-`WEBUI_SCOPE` in `bootstrap/garage-init.sh`. That script mints the
-token and prints the `vault kv put` once. Until Vault
-(`kv/garage/webui-admin-token`) holds it, the `garage-webui` pod sits in
-CreateContainerConfigError, and a re-run of the script says so.
+### Approve the credential before the first merge
+
+Use a reviewed checkout, the homelab kubectl context, Python 3 and a
+current Vault CLI login. Garage must already be bootstrapped with the
+`vault-garage` SecretStore. Preview the permission request offline with
+`./bootstrap/provision.py garage-webui`. To approve and provision it, run
+
+```sh
+./bootstrap/provision.py garage-webui --apply
+```
+
+The command opens loopback port forwards to Vault and Garage in the
+current context. It checks the existing Vault role, applies only the
+[Garage read policy](../bootstrap/garage-vault-policy.hcl), and stores
+the scoped token in `kv/garage/webui-admin-token` without displaying it.
+It verifies the stored token against Garage. Reruns reuse the token and
+repair scope drift. Use `--check` for read-only verification. CI never
+needs operator credentials. Vault replaces an ACL policy as a whole,
+so keep other Garage policy edits, including `vault-policies.sh`, out
+of the approval window.
+
+After merge the [UI application](../app-of-apps/apps/garage-webui.yaml)
+shares Garage's namespace and follows [three sync waves](../garage-webui/webui.yaml).
+The NetworkPolicy and ExternalSecret come first. External Secrets must
+project a nonempty token before the Service and Deployment are applied.
+The Ingress waits for the Deployment. A failed projection blocks only
+the UI and retries automatically. Use `--check` to test authentication
+after a rebuild, since a stale token can still be projected.
+
+### Recover an interrupted approval or a rebuilt Garage
+
+Garage returns the secret only at creation and cannot import it. The
+command reserves a Vault KV version with a `pending` marker before minting
+so two approvals cannot both issue a token. It uses compare-and-set again
+for the final write.
+
+1. Wait for any active run to finish, then run
+   `./bootstrap/provision.py garage-webui --check`. If it passes, the
+   write succeeded. If Vault or Garage is unavailable, restore access first.
+2. If the check reports a token without a stored secret, compare its ID
+   with `kubectl -n garage exec garage-node-0 -- /garage admin-token list`.
+   Investigate duplicates or mismatches. Revoke only a confirmed orphan
+   by its full ID with `kubectl -n garage exec -it garage-node-0 -- /garage admin-token delete ID`.
+3. With no matching Garage token, repeat `--check` for the current Vault
+   version. For a new path (version 0), run the normal approval. For a
+   confirmed stale or pending version N, run
+   `./bootstrap/provision.py garage-webui --apply --recover-version N`.
+   A changed version or a matching Garage token stops recovery.
+
+### Retire the console
+
+Revoke the console token in Garage by verified ID first so the proxy
+loses access before its NetworkPolicy disappears. The root application
+leaves removed children running. Remove `app-of-apps/apps/garage-webui.yaml`
+and its checks in `garage/tests/manifests.sh` together. Once the root
+syncs, run `kubectl -n argocd delete application garage-webui --wait=false`.
+If a sync is still retrying, stop it with `argocd app terminate-op garage-webui`.
+Wait for the finalizer to remove the UI resources and verify the Ingress,
+Deployment and projected Secret are gone. Keep the `garage` application,
+namespace and SecretStore.
+
+Delete the Vault value with `vault kv delete kv/garage/webui-admin-token`.
+Remove the UI grants from `bootstrap/garage-vault-policy.hcl`, retain both
+RPC grants and run `vault policy write garage bootstrap/garage-vault-policy.hcl`
+in the logged-in Vault session. Retire the UI source, remaining UI tests
+and the Garage hostname in Authelia together. Keep Authelia's rolling
+strategy and mounted ConfigMap name together.
 
 ## Where the redundancy lives
 
@@ -139,6 +199,6 @@ changes: the bucket, keys and grants live in the replicated tables.
   surviving pair reads existing objects and accepts new writes. Finally
   all pods restart on their original hosts. Set `GARAGE_SMOKE_RUN=1` to
   run; SKIPs in CI. These are Garage peer failures, not host shutdowns.
-- `tests/bootstrap.sh` - executes bootstrap against a stateful kubectl
-  substitute, including interrupted layout apply, failed lookups,
-  credential import errors, and repeat execution. Runs in CI.
+- `tests/bootstrap.sh` exercises cluster bootstrap and UI provisioning
+  with stateful substitutes, including interrupted writes, conflicting
+  approvals, failed lookups, credential mismatches and reruns. Runs in CI.
