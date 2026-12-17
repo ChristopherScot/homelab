@@ -116,23 +116,31 @@ expect "no static rpc_public_addr (three pods share one file)" "$(tomlval rpc_pu
 
 # --- the web UI: everything behind Authelia, a token that cannot widen itself
 ui=../garage-webui/webui.yaml
+scale=../garage-webui/scale-to-zero.yaml
 ui_app=../app-of-apps/apps/garage-webui.yaml
 expect "UI sync failures stay separate from storage" "$(q "$ui_app" Application .spec.source.path)" garage-webui
 expect "UI reuses the storage namespace" "$(q "$ui_app" Application .spec.destination.namespace)" garage
 expect "failed syncs retry when provisioning catches up" "$(q "$ui_app" Application .spec.syncPolicy.retry.limit)" -1
-for resource in NetworkPolicy:0 ExternalSecret:0 Deployment:1 Service:1 Ingress:2; do
+for resource in NetworkPolicy:0 ExternalSecret:0 Deployment:1 Service:1 Ingress:3; do
   expect "sync order for ${resource%:*}" \
     "$(q "$ui" "${resource%:*}" '.metadata.annotations["argocd.argoproj.io/sync-wave"]')" "${resource#*:}"
 done
+for resource in ConfigMap:0 Service:1 InterceptorRoute:2 ScaledObject:2; do
+  expect "scale-to-zero sync order for ${resource%:*}" \
+    "$(q "$scale" "${resource%:*}" '.metadata.annotations["argocd.argoproj.io/sync-wave"]')" "${resource#*:}"
+done
 expect "the network policy covers only the console pods" \
   "$(q "$ui" NetworkPolicy .spec.podSelector.matchLabels.app)" "$(q "$ui" Deployment .spec.template.metadata.labels.app)"
-expect "only the private ingress controller can reach the admin proxy" \
+expect "only the LAN controller and KEDA interceptor can reach the auth proxy" \
   "$(yq -o=json 'select(.kind == "NetworkPolicy") | .spec.ingress' "$dir/$ui" | jq -r '
-    length == 1 and (.[0].from | length == 1) and
-    .[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "ingress-nginx" and
-    .[0].from[0].podSelector.matchLabels["app.kubernetes.io/instance"] == "ingress-nginx" and
-    .[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"] == "controller" and
-    .[0].ports == [{"protocol":"TCP","port":3909}]')" true
+    def peer($ns; $instance; $component; $port):
+      (.from | length == 1) and
+      .from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == $ns and
+      .from[0].podSelector.matchLabels["app.kubernetes.io/instance"] == $instance and
+      .from[0].podSelector.matchLabels["app.kubernetes.io/component"] == $component and
+      .ports == [{"protocol":"TCP","port":$port}];
+    length == 2 and any(.[]; peer("ingress-nginx"; "ingress-nginx"; "controller"; "http"))
+      and any(.[]; peer("keda"; "keda-add-ons-http"; "interceptor"; 8080))')" true
 webui_env() { # <name> <expr> -> the Deployment's env var, as yq
   q $ui Deployment ".spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2"
 }
@@ -148,6 +156,30 @@ expect "the Ingress sends the browser to Authelia's login" \
 expect "uploads are not capped at ingress-nginx's 1m default" \
   "$(q $ui Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]' | grep -cvE '^(null|1m)?$')" 1
 host="$(q $ui Ingress '.spec.rules[0].host')"
+expect "the Ingress sends authenticated requests through the wake service" \
+  "$(q $ui Ingress '.spec.rules[0].http.paths[0].backend.service | .name + ":" + (.port.number | tostring)')" \
+  "$(q $scale Service .metadata.name):8080"
+expect "the wake service points at the shared interceptor" \
+  "$(q $scale Service .spec.externalName)" keda-add-ons-http-interceptor-proxy.keda.svc.cluster.local
+expect "one held-request route covers the entire host, including cold API writes" \
+  "$(q $scale InterceptorRoute '.spec | .rules[0].hosts[0] + " " + .rules[0].paths[0].value + " " + (has("coldStart") | tostring)')" "$host / false"
+expect "the interceptor targets the UI Service" \
+  "$(q $scale InterceptorRoute '.spec.target | .service + ":" + (.port | tostring)')" \
+  "$(q $ui Service .metadata.name):$(q $ui Service '.spec.ports[0].port')"
+expect "the Service exposes only the auth proxy" "$(q $ui Service '.spec.ports[].targetPort')" http
+expect "the allowed port belongs to the auth proxy, never the raw admin listener" \
+  "$(q $ui Deployment '.spec.template.spec.containers[] | select(.name == "auth-proxy") | .ports[] | .name + ":" + (.containerPort | tostring)')" http:8080
+proxy="$(q $scale ConfigMap '.data["nginx.conf"]')"
+expect "the proxy requires Authelia even on direct KEDA calls" \
+  "$(grep -Fc 'auth_request /_authelia;' <<<"$proxy")" 1
+expect "the auth check pins the Garage host and drops caller-supplied headers" \
+  "$(grep -Fc -e "proxy_set_header X-Original-URL https://$host\$request_uri;" -e 'proxy_pass_request_headers off;' <<<"$proxy")" 2
+expect "Argo leaves the replica count to KEDA" "$(q $ui Deployment '.spec | has("replicas")')" false
+expect "KEDA scales only the UI, with Seerr's idle period" \
+  "$(q $scale ScaledObject '.spec' | yq '[.scaleTargetRef.kind, .scaleTargetRef.name, .minReplicaCount, .maxReplicaCount, .initialCooldownPeriod, .cooldownPeriod] | join(" ")')" \
+  "Deployment $(q $ui Deployment .metadata.name) 0 1 900 900"
+expect "the scaler watches the route that serves the UI" \
+  "$(q $scale ScaledObject '.spec.triggers[].metadata.interceptorRoute')" "$(q $scale InterceptorRoute .metadata.name)"
 expect "Authelia mounts the ConfigMap with the Garage rule" \
   "$(q ../authelia/deployment.yaml Deployment '.spec.template.spec.volumes[] | select(.name == "config") | .configMap.name' authelia)" \
   "$(q ../authelia/configmap.yaml ConfigMap .metadata.name)"

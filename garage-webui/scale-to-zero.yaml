@@ -1,0 +1,105 @@
+# Any pod can send the Garage Host header to the shared interceptor.
+# Authenticate the original session before forwarding to the admin proxy.
+# Never accept the caller's idea of the user, the host or the auth policy.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-webui-auth-proxy
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+data:
+  nginx.conf: |
+    pid /var/cache/nginx/nginx.pid;
+    events {}
+    http {
+      access_log off;
+      server {
+        listen 8080;
+        client_max_body_size 512m;
+
+        location = /_authelia {
+          internal;
+          proxy_pass http://authelia.authelia.svc.cluster.local/api/authz/auth-request;
+          proxy_pass_request_body off;
+          proxy_pass_request_headers off;
+          proxy_set_header Content-Length "";
+          proxy_set_header Cookie $http_cookie;
+          proxy_set_header X-Original-Method $request_method;
+          proxy_set_header X-Original-URL https://garage.home.chrisscotmartin.com$request_uri;
+          proxy_set_header X-Forwarded-For $remote_addr;
+        }
+
+        location / {
+          auth_request /_authelia;
+          proxy_pass http://127.0.0.1:3909;
+          proxy_http_version 1.1;
+          proxy_request_buffering off;
+          proxy_buffering off;
+        }
+      }
+    }
+---
+# Ingress backends must name a Service in their own namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: keda-http-interceptor
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  type: ExternalName
+  externalName: keda-add-ons-http-interceptor-proxy.keda.svc.cluster.local
+---
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  target:
+    service: garage-webui
+    port: 80
+  rules:
+    - hosts: [garage.home.chrisscotmartin.com]
+      paths:
+        - value: /
+  # Hold the first request while the pod starts. A tab left open can
+  # wake the UI with an API call that can't use a 503 HTML waking page.
+  timeouts:
+    readiness: 90s
+  scalingMetric:
+    # Count both short requests between samples and long object transfers.
+    requestRate:
+      targetValue: 100
+    concurrency:
+      targetValue: 1
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: garage-webui
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: garage-webui
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  # Without an initial grace period KEDA can immediately remove the
+  # running pod before Argo switches the old Ingress to the interceptor.
+  initialCooldownPeriod: 900
+  cooldownPeriod: 900
+  triggers:
+    - type: external-push
+      metadata:
+        scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+        interceptorRoute: garage-webui

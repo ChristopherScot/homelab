@@ -11,9 +11,27 @@ The [Garage console](https://garage.home.chrisscotmartin.com) manages
 buckets, keys, grants, layout and objects. Keep every Ingress path behind
 Authelia's admins-only two-factor rule. The UI forwards unhandled `/api`
 requests with its admin token, and its object browser can use the seed
-key to change or delete the workers' reference material. An ingress
-NetworkPolicy limits ordinary pod access to the LAN ingress controller
-so callers cannot skip Authelia by using the ClusterIP.
+key to change or delete the workers' reference material.
+
+### Idle shutdown
+
+[KEDA](../garage-webui/scale-to-zero.yaml) runs zero or one UI pod.
+After the last request leaves the one-minute rate window and transfers
+finish, a 15-minute cooldown starts. Garage's three storage nodes stay
+up. The next authenticated visit or API call waits up to 90 seconds for
+the pod to become ready, then continues with the original request.
+
+The LAN Ingress checks Authelia before waking the UI. The shared KEDA
+interceptor also accepts requests from other pods, so the UI pod checks
+the session again against the Garage hostname. A direct interceptor call
+can wake the pod but still needs admin 2FA. The NetworkPolicy permits
+only the LAN controller and the interceptor to reach the auth proxy.
+Neither can call the raw UI on port 3909 once the rollout finishes.
+
+Check `kubectl -n garage get deploy,scaledobject,interceptorroute garage-webui`.
+When idle, expect a 0/0 Deployment and a ready, inactive ScaledObject.
+Open the console with an admin session to wake it. Health probes go
+straight to the pod so they cannot keep it awake.
 
 ### Approve the credential before the first merge
 
@@ -37,10 +55,11 @@ so keep other Garage policy edits, including `vault-policies.sh`, out
 of the approval window.
 
 After merge the [UI application](../app-of-apps/apps/garage-webui.yaml)
-shares Garage's namespace and follows [three sync waves](../garage-webui/webui.yaml).
-The NetworkPolicy and ExternalSecret come first. External Secrets must
-project a nonempty token before the Service and Deployment are applied.
-The Ingress waits for the Deployment. A failed projection blocks only
+shares Garage's namespace and follows [four sync waves](../garage-webui/webui.yaml).
+The NetworkPolicy, auth proxy configuration and ExternalSecret come first.
+External Secrets must project a nonempty token before the Services and
+Deployment are applied. The KEDA route and scaler follow, then the
+Ingress switches to the interceptor. A failed projection blocks only
 the UI and retries automatically. The ExternalSecret warning can fire
 after 15 minutes. Use `--check` to test authentication after a rebuild,
 since a stale token can still be projected.
