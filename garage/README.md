@@ -166,9 +166,11 @@ API uses the same name for its own calls, which
 ExternalSecret and the init script all name the same host, bucket and
 size limit.
 
-The credential is seeded like every other consumer's; the only
-difference is that Kaneo cannot start without it, which
-[kaneo/externalsecret.yaml](../kaneo/externalsecret.yaml) spells out.
+The credential is seeded like every other consumer's, with one
+difference in what is at stake: the Secret gates an app that already
+runs, so a sync before Vault holds the key is a Kaneo outage, not a
+missing feature. [kaneo/externalsecret.yaml](../kaneo/externalsecret.yaml)
+has the order.
 
 ## Capacity
 

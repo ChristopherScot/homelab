@@ -24,7 +24,7 @@ garage key  ──►  Vault kv path  ──►  Vault policy  ──►  Extern
 | key, bucket, grant | `bootstrap/garage-init.sh` | a human, once per cluster |
 | secret value | `vault kv put kv/garage/<key>` | a human, once per key |
 | which role may read it | `bootstrap/vault-policies.sh` | a human, re-runnable |
-| projection into a namespace | `<app>/secrets.yaml` ExternalSecret | Argo |
+| projection into a namespace | `<app>/secrets.yaml` (or `externalsecret.yaml`) ExternalSecret | Argo |
 | use | `envFrom: secretRef` on the pod | Argo |
 
 The first three are not Kubernetes objects, so Argo does not reconcile
@@ -88,12 +88,16 @@ Say `paperless` wants to archive exports to S3.
    garage key info paperless --show-secret     # once, for step 2
    ```
    Then add the same to `bootstrap/garage-init.sh` so the next rebuild
-   recreates them: a bucket stanza like the one for `claude-reference`,
-   an `ensure_key paperless paperless/garage-s3-paperless` line naming
-   the Secret from step 4, so a rebuilt cluster imports the credential
-   paperless already holds rather than minting one and breaking it, and
-   the `bucket allow` line, because a grant belongs to a key and a
-   rebuilt key has none.
+   recreates them: a bucket stanza like the one for `claude-reference`;
+   a `KEY_PAPERLESS_SECRET="${GARAGE_KEY_PAPERLESS_SECRET-paperless/garage-s3-paperless}"`
+   variable naming the Secret from step 4 and an `ensure_key` line using
+   it, so a rebuilt cluster imports the credential paperless already
+   holds rather than minting one and breaking it; and the `bucket allow`
+   line, because a grant belongs to a key and a rebuilt key has none.
+   The variable form matters: `garage/tests/cluster-smoke.sh` and
+   `garage/tests/test_bootstrap.py` each export every
+   `GARAGE_KEY_*_SECRET` empty by name so a scratch cluster never
+   imports a real key, so add the new one to both lists.
 
 2. **Secret, in Vault.**
    ```sh
