@@ -131,6 +131,10 @@ Garage's and not Longhorn's. What it buys, by event:
 | One node's disk lost | Node comes back as a stranger; re-admit it (below), Garage re-replicates | yes | yes |
 | A fourth k8s node added | Existing volumes retain their host affinity; Garage remains on its original three nodes | yes | yes |
 
+The first readiness probe waits 70 seconds for peer discovery and
+status exchange. This spaces out rolling updates. After a whole-house
+restart the pods start in parallel, so the delay applies once.
+
 Both `metadata_fsync` and `data_fsync` are on, because the nodes share
 one mains supply and "a node lost power" is usually all of them.
 

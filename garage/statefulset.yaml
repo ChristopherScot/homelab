@@ -116,6 +116,10 @@ spec:
           # uses exec, which does not wait on readiness, so there is no
           # lockout.
           readinessProbe:
+            # A restarted member can report quorum before its peers have
+            # learned its new IP. Allow one discovery cycle (60s) and one
+            # status exchange (10s) before the next pod can be replaced.
+            initialDelaySeconds: 70
             httpGet:
               path: /health
               port: admin
