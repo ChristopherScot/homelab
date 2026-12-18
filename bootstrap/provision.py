@@ -72,6 +72,22 @@ class GarageWebUI:
     )
     endpoint = (namespace, "pod/garage-node-0", 3903)
 
+    @classmethod
+    def policy_text(cls):
+        return Path(__file__).with_name(f"{cls.policy}-vault-policy.hcl").read_text()
+
+    @classmethod
+    def preview(cls):
+        return {
+            "name": cls.name, "namespace": cls.namespace, "policy": cls.policy,
+            "grants": cls.policy_text().splitlines(), "key": cls.key, "field": cls.field, "scope": cls.scope,
+        }
+
+    @classmethod
+    def execute(cls, kubectl, args):
+        with forward(kubectl, *cls.endpoint) as admin:
+            provision(cls(kubectl, admin), cls.policy_text(), args.apply, args.recover_version)
+
     def __init__(self, kubectl, port):
         self.port = port
         self.command = (*kubectl, "-n", self.namespace, "exec", "garage-node-0", "--", "/garage")
@@ -124,12 +140,27 @@ class KaneoUploads:
     user = "kaneo"
     permissions: ClassVar = {"read": True, "write": True, "owner": False}
 
+    @classmethod
+    def preview(cls):
+        return {"bucket": cls.name, "key": cls.key, "user": cls.user, "permissions": cls.permissions}
+
+    @classmethod
+    def execute(cls, kubectl, args):
+        cls(kubectl).provision(args.apply)
+
     def __init__(self, kubectl):
         self.command = (*kubectl, "-n", "garage", "exec", "-i", "garage-node-0", "--", "/garage", "json-api")
 
     def garage(self, operation, **data):
         # Even the import payload travels on stdin, outside the exec URL and argv.
         return json.loads(run(*self.command, operation, "-", stdin=json.dumps(data)))
+
+    def store(self, pair, version):
+        run("vault", "kv", "put", f"-cas={version}", f"kv/{self.key}", "-", stdin=json.dumps(pair))
+        saved = read(f"kv/data/{self.key}")
+        if saved["data"] != pair:
+            raise Failure("Kaneo credential readback failed.")
+        return saved
 
     def provision(self, apply):
         stored = read(f"kv/data/{self.key}", optional=True)
@@ -144,14 +175,17 @@ class KaneoUploads:
         if not stored:
             if not apply or keys:
                 raise Failure("Missing Kaneo credentials in Vault. Check for an existing Garage key.")
-            # Reserve the pair once. Retries and rebuilds import the same identity.
-            pair = {"access-key-id": "GK" + secrets.token_hex(12), "secret-access-key": secrets.token_hex(32)}
-            run("vault", "kv", "put", "-cas=0", f"kv/{self.key}", "-", stdin=json.dumps(pair))
-            stored = read(f"kv/data/{self.key}")
-            if stored["data"] != pair:
-                raise Failure("Kaneo credential readback failed.")
+            # Reserve the pair once. ESO needs both final names to enable uploads.
+            stored = self.store({"access-key-id": "GK" + secrets.token_hex(12),
+                                 "pending-secret": secrets.token_hex(32)}, 0)
         pair = stored["data"]
-        kid, secret = pair["access-key-id"], pair["secret-access-key"]
+        pending = set(pair) == {"access-key-id", "pending-secret"}
+        if pending and not apply:
+            raise Failure("Kaneo setup is pending. Run --apply to resume.")
+        if not pending and set(pair) != {"access-key-id", "secret-access-key"}:
+            raise Failure("Unexpected Kaneo data in Vault.")
+        kid = pair["access-key-id"]
+        secret = pair["pending-secret" if pending else "secret-access-key"]
         if not re.fullmatch(r"GK[0-9a-f]{24}", kid) or not re.fullmatch(r"[0-9a-f]{64}", secret):
             raise Failure("Invalid Kaneo credentials in Vault.")
         if keys and keys != [kid]:
@@ -174,6 +208,8 @@ class KaneoUploads:
             grants = self.garage("GetKeyInfo", id=kid)["buckets"]
         if len(grants) != 1 or grants[0]["id"] != bucket["id"] or grants[0]["permissions"] != self.permissions:
             raise Failure("Kaneo needs read and write on kaneo-uploads only.")
+        if pending:
+            self.store({"access-key-id": kid, "secret-access-key": secret}, stored["metadata"]["version"])
 
 
 TARGETS = {t.name: t for t in (GarageWebUI, KaneoUploads)}
@@ -273,18 +309,10 @@ def main():
     if args.recover_version is not None and (not args.apply or args.recover_version < 1):
         parser.error("--recover-version requires --apply and a positive version")
     target = TARGETS[args.target]
-    if target is KaneoUploads:
-        if args.recover_version is not None:
-            parser.error("--recover-version is only for garage-webui")
-        plan = {"bucket": target.name, "key": target.key, "user": target.user, "permissions": target.permissions}
-    else:
-        policy = Path(__file__).with_name(f"{target.policy}-vault-policy.hcl").read_text()
-        plan = {
-            "name": target.name, "namespace": target.namespace, "policy": target.policy,
-            "grants": policy.splitlines(), "key": target.key, "field": target.field, "scope": target.scope,
-        }
+    if args.recover_version is not None and target is not GarageWebUI:
+        parser.error("--recover-version is only for garage-webui")
     if not (args.apply or args.check):
-        print(json.dumps(plan, indent=2))
+        print(json.dumps(target.preview(), indent=2))
         return
     # Pin both forwards and every issuer call even if another shell changes context.
     context = run("kubectl", "config", "current-context").strip()
@@ -295,11 +323,7 @@ def main():
         for override in ("VAULT_AGENT_ADDR", "VAULT_PROXY_ADDR", "VAULT_HTTP_PROXY"):
             os.environ.pop(override, None)
         os.environ["VAULT_ADDR"] = f"http://127.0.0.1:{vault}"
-        if target is KaneoUploads:
-            target(kubectl).provision(args.apply)
-        else:
-            with forward(kubectl, *target.endpoint) as admin:
-                provision(target(kubectl, admin), policy, args.apply, args.recover_version)
+        target.execute(kubectl, args)
     print(f"Verified {target.name} identity, scope and kv/{target.key}.")
 
 

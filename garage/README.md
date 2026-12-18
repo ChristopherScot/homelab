@@ -153,8 +153,11 @@ cost that longhorn-settings/config.yaml describes does not apply to them.
 
 ## Kaneo uploads
 
-Kaneo works without storage. To enable uploads, select the homelab
-kubectl context and run this from a trusted checkout with a Vault login.
+Kaneo works without storage. After the Garage rollout, wait for the
+`garage-s3-tls` certificate in `garage` and the `garage-s3-kaneo-uploads`
+ExternalSecret in `kaneo` to be Ready. Check that Reloader is running.
+Run this from a trusted checkout with the homelab kubectl context and
+a Vault login.
 
 ```sh
 ./bootstrap/provision.py kaneo-uploads --apply
@@ -162,12 +165,18 @@ kubectl context and run this from a trusted checkout with a Vault login.
 
 This creates a private bucket and a read/write key for that bucket alone.
 It uses the existing Kaneo policy and stores the pair at
-`kv/kaneo/s3-uploads`. Run the same command after a Garage rebuild to
-import the saved key. Use `--check` to verify it without making changes.
+`kv/kaneo/s3-uploads`. The key stays pending until Garage confirms the
+grant. Repeat the command after an interruption or a Garage rebuild to
+reuse the saved key. Use `--check` to verify it without making changes.
 
 [External Secrets](../kaneo/externalsecret.yaml) checks Vault every
 minute. Reloader rolls Kaneo when the pair appears or changes. Check
-`/api/config` for `hasImageUploads: true` after the rollout.
+`/api/config` for `hasImageUploads: true` after the rollout. If it stays
+false after the Secret has all seven fields, Reloader may have missed
+the update. Run `kubectl -n kaneo rollout restart deployment/kaneo`.
+Upload an image to a test ticket and open it again to confirm access.
+To disable uploads, revert the optional `envFrom` in Git. Preserve the
+bucket and key so existing attachments can be recovered.
 
 Kaneo signs a PUT URL for the browser. The [LAN ingress](s3-ingress.yaml)
 permits the Kaneo origin and routes only `/kaneo-uploads/`.

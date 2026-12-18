@@ -81,6 +81,9 @@ spec:
             - name: admin
               containerPort: 3903
           env:
+            # The HTTP request logger includes temporary S3 signatures in URLs.
+            - name: RUST_LOG
+              value: "garage=info,garage_api_common::generic_server=error"
             # The secret comes from Vault via ExternalSecret rather than
             # the config file, so garage.toml can stay a plain ConfigMap
             # with nothing sensitive in it. Env overrides the file value.

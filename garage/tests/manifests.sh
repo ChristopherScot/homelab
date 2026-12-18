@@ -233,6 +233,11 @@ template="$(q "$kes" ExternalSecret '.spec.target.template.templateFrom[0].liter
 # The template only interpolates the credentials. Read its literal settings.
 upload_setting() { sed -n "s/^$1: \"\(.*\)\"$/\1/p" <<<"$template"; }
 s3_host="$(q $s3 Ingress '.spec.rules[0].host')"
+expect "signed URLs stay out of ingress access logs" \
+  "$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/enable-access-log"]')" false
+garage_log="$(q $sts StatefulSet '.spec.template.spec.containers[0].env[] | select(.name == "RUST_LOG").value')"
+expect "Garage suppresses its full-URI request logger" \
+  "$(grep -c 'garage_api_common::generic_server=error' <<<"$garage_log")" 1
 expect "Kaneo signs upload URLs for the host the S3 Ingress serves" \
   "$(upload_setting S3_ENDPOINT)" "https://$s3_host"
 expect "the S3 Ingress has a certificate for that host" "$(q $s3 Ingress '.spec.tls[0].hosts[0]')" "$s3_host"
