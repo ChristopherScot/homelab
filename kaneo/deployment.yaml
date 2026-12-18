@@ -16,17 +16,15 @@ metadata:
   labels:
     app: kaneo
   annotations:
-    # Restart when a projected Secret changes, so rotating the Garage
-    # key (garage/PERMISSIONS.md) or the auth secrets takes effect
-    # without a manual rollout. Same as the other S3 consumers.
     reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
-  # Single RWO-free deployment, but the API holds a DB connection pool and
-  # a websocket hub; rolling two copies over each other briefly doubles
-  # both for no benefit at this size.
+  # Keep the board available while the replacement passes /api/health.
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: kaneo
@@ -47,6 +45,12 @@ spec:
           ports:
             - name: http
               containerPort: 5173
+          # The endpoint and bucket alone would enable Kaneo's AWS credential
+          # discovery. Project the entire upload configuration together.
+          envFrom:
+            - secretRef:
+                name: garage-s3-kaneo-uploads
+                optional: true
           env:
             # Public URL. The app builds absolute links (invites, OAuth
             # redirects, email assets) from this, so it must be the name
@@ -122,39 +126,6 @@ spec:
             # are not Chris and the pods.
             - name: KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS
               value: "true"
-            # Attachments: Garage's kaneo-uploads bucket, reached by the
-            # browser-facing name rather than the in-cluster Service
-            # because the browser uploads to a URL this API signed (why
-            # one name: garage/s3-ingress.yaml; how the key is seeded:
-            # kaneo/externalsecret.yaml).
-            - name: S3_ENDPOINT
-              value: "https://s3.home.chrisscotmartin.com"
-            - name: S3_BUCKET
-              value: "kaneo-uploads"
-            # garage.toml's s3_region; Garage rejects any other.
-            - name: S3_REGION
-              value: "garage"
-            # /<bucket>/<key> URLs, which is the path the ingress exposes.
-            - name: S3_FORCE_PATH_STYLE
-              value: "true"
-            # Kaneo's default, restated: the S3 ingress's proxy-body-size
-            # must admit the same size, and the test that ties the two
-            # needs a value to read. Covers non-image attachments too,
-            # despite the name.
-            - name: S3_MAX_IMAGE_UPLOAD_BYTES
-              value: "10485760"
-            # The Secret keeps the AWS_* field names garage-init.sh
-            # imports from; Kaneo reads S3_*, hence the mapping.
-            - name: S3_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  name: garage-s3-kaneo-uploads
-                  key: AWS_ACCESS_KEY_ID
-            - name: S3_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: garage-s3-kaneo-uploads
-                  key: AWS_SECRET_ACCESS_KEY
           resources:
             requests:
               cpu: 100m

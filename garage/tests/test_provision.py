@@ -154,5 +154,75 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(self.writes, [])
 
 
+class UploadTests(unittest.TestCase):
+    def setUp(self):
+        self.target = provision.KaneoUploads(("kubectl", "--context", "test"))
+        self.saved = None
+        self.keys = []
+        self.grants = []
+        self.bucket = {"id": "bucket", "globalAliases": ["kaneo-uploads"], "websiteAccess": False, "keys": []}
+        self.writes = []
+
+    def cli(self, *args, stdin="", **kwargs):
+        if args[0] == "vault":
+            self.assertEqual(args, ("vault", "kv", "put", "-cas=0", "kv/kaneo/s3-uploads", "-"))
+            self.assertIsNone(self.saved)
+            self.saved = {"data": json.loads(stdin)}
+            self.writes.append("store")
+            return ""
+        self.assertEqual(args[:-2], self.target.command)
+        self.assertEqual(args[-1], "-")
+        op, payload = args[-2], json.loads(stdin)
+        if op == "ListKeys":
+            return json.dumps(self.keys)
+        if op == "ListBuckets":
+            return json.dumps([self.bucket] if self.bucket else [])
+        if op == "GetBucketInfo":
+            return json.dumps(self.bucket)
+        if op == "GetKeyInfo":
+            return json.dumps(dict(self.key, buckets=self.grants))
+        self.writes.append(op)
+        if op == "ImportKey":
+            self.assertEqual(payload["secretAccessKey"], self.saved["data"]["secret-access-key"])
+            self.key = dict(payload, permissions={"createBucket": False}, expired=False)
+            self.keys.append({"name": payload["name"], "id": payload["accessKeyId"]})
+        elif op == "AllowBucketKey":
+            self.assertEqual(payload["accessKeyId"], self.saved["data"]["access-key-id"])
+            self.grants.append({"id": payload["bucketId"], "permissions": payload["permissions"]})
+        else:
+            self.fail(op)
+        return "{}"
+
+    def reconcile(self, apply=True):
+        with patch.object(provision, "run", self.cli), patch.object(provision, "read", lambda *a, **kw: self.saved):
+            self.target.provision(apply)
+
+    def test_provision_retry_and_rebuild_preserve_one_scoped_key(self):
+        self.reconcile()
+        self.assertEqual(self.writes, ["store", "ImportKey", "AllowBucketKey"])
+        self.assertEqual(self.grants, [{"id": "bucket", "permissions": {"read": True, "write": True, "owner": False}}])
+        self.writes.clear()
+        self.reconcile(False)
+        self.reconcile()
+        self.assertEqual(self.writes, [])
+        self.keys.clear()
+        self.grants.clear()
+        self.reconcile()
+        self.assertEqual(self.writes, ["ImportKey", "AllowBucketKey"])
+
+    def test_rejects_shared_bucket_and_excess_permissions(self):
+        self.bucket["keys"] = [{"accessKeyId": "another-key"}]
+        with self.assertRaises(provision.Failure):
+            self.reconcile()
+        self.assertEqual(self.writes, [])
+        self.bucket["keys"].clear()
+        self.reconcile()
+        self.grants[0]["permissions"]["owner"] = True
+        self.writes.clear()
+        with self.assertRaises(provision.Failure):
+            self.reconcile()
+        self.assertEqual(self.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

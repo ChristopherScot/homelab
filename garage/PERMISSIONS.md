@@ -21,8 +21,8 @@ garage key  ──►  Vault kv path  ──►  Vault policy  ──►  Extern
 
 | Layer | Declared in | Who runs it |
 |---|---|---|
-| key, bucket, grant | `bootstrap/garage-init.sh` | a human, once per cluster |
-| secret value | `vault kv put kv/garage/<key>` | a human, once per key |
+| key, bucket, grant | `bootstrap/garage-init.sh` or `bootstrap/provision.py` for Kaneo | a human, once per cluster |
+| secret value | `vault kv put kv/garage/<key>` or the Kaneo setup command | a human, once per key |
 | which role may read it | `bootstrap/vault-policies.sh` | a human, re-runnable |
 | projection into a namespace | `<app>/secrets.yaml` (or `externalsecret.yaml`) ExternalSecret | Argo |
 | use | `envFrom: secretRef` on the pod | Argo |
@@ -31,7 +31,7 @@ The first three are not Kubernetes objects, so Argo does not reconcile
 them and no diff shows them. That is why they are scripts in git rather
 than commands in a terminal: re-running the script is how you reconcile.
 
-The Vault path is named after the key's purpose, not the consumer:
+Most keys live under `kv/garage` and are named for their purpose.
 `kv/garage/s3-reference` is "the read key for reference material",
 which happens to be used by claude-pods today.
 
@@ -43,29 +43,17 @@ which happens to be used by claude-pods today.
 | `claude-seed` | RW on `claude-reference` | `kv/garage/s3-seed` | `claude-pods/garage-s3-seed` | the seed Job, run by hand |
 | `verdaccio` | RW on `npm-cache` | `kv/garage/s3-npm-cache` | `verdaccio/garage-s3-npm-cache` | the Verdaccio npm cache |
 | `athens` | RW on `go-modules` | `kv/garage/s3-go-modules` | `athens/garage-s3-go-modules` | the Athens Go module cache |
-| `kaneo` | RW on `kaneo-uploads` | `kv/garage/s3-kaneo-uploads` | `kaneo/garage-s3-kaneo-uploads` | Kaneo task attachments |
+| `kaneo` | RW on `kaneo-uploads` | `kv/kaneo/s3-uploads` | `kaneo/garage-s3-kaneo-uploads` | Kaneo task attachments |
 
 `verdaccio` and `athens` are the unattended Write keys: a read-through
 cache has to write what it fetches, and everything in `npm-cache` and
 `go-modules` can be fetched again upstream, so a key that corrupts its
 bucket costs a slow refill, not lost data.
 
-`kaneo` is different: attachments exist nowhere else, and Kaneo needs
-Write (the browser PUTs to a URL the API signed) and Delete (it removes
-oversized or orphaned uploads) as a matter of course. Garage cannot
-express "write but not delete", so this key is the one whose compromise
-means lost data rather than a refill - which is the argument for the
-S3-level copy the README still lists as missing. The bucket is also the
-only one reachable from a browser, through its own Ingress in
-[s3-ingress.yaml](s3-ingress.yaml); the other buckets stay on the
-in-cluster Service.
-
-The split is the house pattern for a shared bucket: whatever runs
-unattended gets Read, and the Write key is only ever mounted by the one
-Job a human starts, so a buggy or compromised worker cannot overwrite
-the books every other worker boots from. A key gets Write unattended
-only where it owns its bucket outright - the two caches and `kaneo` -
-and then the question is what a bad write costs.
+[Kaneo's setup command](README.md#kaneo-uploads) manages its bucket and
+key together. It uses the existing `kaneo` policy. Garage's Write
+permission includes deletion. Keep this key limited to the uploads
+bucket because the attachments cannot be refetched like cache entries.
 
 The UI uses a separate Garage admin API token. Its
 [approval command](README.md#approve-the-credential-before-the-first-merge)
@@ -88,16 +76,12 @@ Say `paperless` wants to archive exports to S3.
    garage key info paperless --show-secret     # once, for step 2
    ```
    Then add the same to `bootstrap/garage-init.sh` so the next rebuild
-   recreates them: a bucket stanza like the one for `claude-reference`;
-   a `KEY_PAPERLESS_SECRET="${GARAGE_KEY_PAPERLESS_SECRET-paperless/garage-s3-paperless}"`
-   variable naming the Secret from step 4 and an `ensure_key` line using
-   it, so a rebuilt cluster imports the credential paperless already
-   holds rather than minting one and breaking it; and the `bucket allow`
-   line, because a grant belongs to a key and a rebuilt key has none.
-   The variable form matters: `garage/tests/cluster-smoke.sh` and
-   `garage/tests/test_bootstrap.py` each export every
-   `GARAGE_KEY_*_SECRET` empty by name so a scratch cluster never
-   imports a real key, so add the new one to both lists.
+   recreates them: a bucket stanza like the one for `claude-reference`,
+   an `ensure_key paperless paperless/garage-s3-paperless` line naming
+   the Secret from step 4, so a rebuilt cluster imports the credential
+   paperless already holds rather than minting one and breaking it, and
+   the `bucket allow` line, because a grant belongs to a key and a
+   rebuilt key has none.
 
 2. **Secret, in Vault.**
    ```sh
@@ -134,11 +118,7 @@ Say `paperless` wants to archive exports to S3.
    and rejects requests naming any other.
 
 5. **Use.** `envFrom: [{secretRef: {name: garage-s3-paperless}}]` on the
-   pod. Any S3 client honours those four variables. A client that reads
-   its own names instead (Kaneo wants `S3_*`) keeps the two credential
-   fields in the Secret under the `AWS_*` names, because that is what
-   `garage-init.sh` imports from, maps them with `secretKeyRef`, and
-   sets endpoint and region as plain env.
+   pod. Any S3 client honours those four variables.
 
 Verify the ExternalSecret reports `SecretSynced`; a Ready SecretStore
 alone does not prove the path is readable, that is what step 3 is for.

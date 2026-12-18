@@ -123,7 +123,7 @@ step "bootstrap: membership, layout, bucket, keys"
 init_out="$render/init.log"
 if [ -z "${GARAGE_SMOKE_IMPORT:-}" ]; then
   export GARAGE_KEY_RO_SECRET="" GARAGE_KEY_RW_SECRET=""
-  export GARAGE_KEY_NPM_SECRET="" GARAGE_KEY_GO_SECRET="" GARAGE_KEY_KANEO_SECRET=""
+  export GARAGE_KEY_NPM_SECRET="" GARAGE_KEY_GO_SECRET=""
 fi
 # On success, an allowlist of the step lines: if the script's credential
 # block is ever reworded, unknown output is dropped rather than echoed.

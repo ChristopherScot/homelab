@@ -16,9 +16,9 @@
 # created only if missing; the grants are re-applied unconditionally,
 # which repairs a drifted one.
 #
-# Keys: every consumer's S3 key already lives in Vault, projected by
-# External Secrets into a Secret in that consumer's namespace. A key
-# Garage does not know yet is IMPORTED from there rather than minted, so rebuilding
+# Keys: the two S3 keys already live in Vault, projected by External
+# Secrets into Secrets in the claude-pods namespace. A key Garage does
+# not know yet is IMPORTED from there rather than minted, so rebuilding
 # the cluster does not invalidate what every consumer already holds. A
 # key is minted only when there is nothing to import: no Secret and no
 # ExternalSecret waiting to project one, or import switched off by
@@ -41,15 +41,13 @@ STS="${GARAGE_STS:-garage-node}"
 # Any member works for admin commands; they proxy to the cluster.
 POD="${GARAGE_POD:-$STS-0}"
 BUCKET="${GARAGE_BUCKET:-claude-reference}"
-# Two keys for the reference bucket, deliberately. Workers get
-# read-only: they all share it, so an RW credential would let a buggy
-# or compromised worker overwrite the books every other worker boots
-# from. Object storage gives read isolation structurally; write
-# isolation needs this. The consumers below each own their bucket and
-# hold one RW key.
+# Two keys, deliberately. Workers get read-only: they all share one
+# bucket, so an RW credential would let a buggy or compromised worker
+# overwrite the books every other worker boots from. Object storage
+# gives read isolation structurally; write isolation needs this.
 # Each key names the namespace/Secret it is imported from; empty means
-# never import, always mint. `-` and not `:-` on every *_SECRET
-# default, deliberately: an exported empty value must win, which is how
+# never import, always mint. `-` and not `:-` on the two *_SECRET
+# defaults, deliberately: an exported empty value must win, which is how
 # garage/tests/cluster-smoke.sh keeps the real keys out of its scratch
 # namespace.
 KEY_RO="${GARAGE_KEY_RO:-claude-worker}"
@@ -62,11 +60,6 @@ KEY_NPM_SECRET="${GARAGE_KEY_NPM_SECRET-verdaccio/garage-s3-npm-cache}"
 GO_BUCKET="${GARAGE_GO_BUCKET:-go-modules}"
 KEY_GO="${GARAGE_KEY_GO:-athens}"
 KEY_GO_SECRET="${GARAGE_KEY_GO_SECRET-athens/garage-s3-go-modules}"
-# Kaneo's attachments: RW over data that exists nowhere else
-# (garage/PERMISSIONS.md).
-KANEO_BUCKET="${GARAGE_KANEO_BUCKET:-kaneo-uploads}"
-KEY_KANEO="${GARAGE_KEY_KANEO:-kaneo}"
-KEY_KANEO_SECRET="${GARAGE_KEY_KANEO_SECRET-kaneo/garage-s3-kaneo-uploads}"
 # No capacity knob: each node's capacity is the size of its data PVC,
 # read when the node is assigned. Growing a running cluster is a layout
 # change by hand (garage/README.md), not a re-run of this.
@@ -225,7 +218,6 @@ ensure_bucket() { # <bucket name>
 ensure_bucket "$BUCKET"
 ensure_bucket "$NPM_BUCKET"
 ensure_bucket "$GO_BUCKET"
-ensure_bucket "$KANEO_BUCKET"
 
 # 4. Keys. Imported from the named Secret when there is one, so the
 #    cluster learns the credential consumers already hold; created only
@@ -284,7 +276,7 @@ ensure_key() { # <key name> <namespace/secret, or empty>
           echo "       If Vault should already hold this key, fix the projection:" >&2
           echo "         kubectl describe externalsecret -n ${from%%/*} ${from#*/}" >&2
           echo "       If Vault has never held it (first-ever cluster), mint and then seed it:" >&2
-          echo "         re-run with every GARAGE_KEY_*_SECRET exported empty (see the header of $0)," >&2
+          echo "         GARAGE_KEY_RO_SECRET= GARAGE_KEY_RW_SECRET= GARAGE_KEY_NPM_SECRET= GARAGE_KEY_GO_SECRET= $0" >&2
           echo "       or switch off import for just the key that has never been in Vault." >&2
           exit 1
         fi
@@ -330,7 +322,6 @@ ensure_key "$KEY_RO" "$KEY_RO_SECRET"
 ensure_key "$KEY_RW" "$KEY_RW_SECRET"
 ensure_key "$KEY_NPM" "$KEY_NPM_SECRET"
 ensure_key "$KEY_GO" "$KEY_GO_SECRET"
-ensure_key "$KEY_KANEO" "$KEY_KANEO_SECRET"
 
 # 5. Grants. deny --write then allow --read, because allow only ADDS:
 #    running `allow --read` against a key that already had RW leaves it
@@ -345,8 +336,6 @@ g bucket allow --read --write "$NPM_BUCKET" --key "$KEY_NPM" >/dev/null
 echo "grant: $KEY_NPM has RW on $NPM_BUCKET"
 g bucket allow --read --write "$GO_BUCKET" --key "$KEY_GO" >/dev/null
 echo "grant: $KEY_GO has RW on $GO_BUCKET"
-g bucket allow --read --write "$KANEO_BUCKET" --key "$KEY_KANEO" >/dev/null
-echo "grant: $KEY_KANEO has RW on $KANEO_BUCKET"
 
 # 6. Minted keys must be seeded into Vault before consumers can use them.
 if [ "${#created[@]}" -gt 0 ]; then

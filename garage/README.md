@@ -2,8 +2,8 @@
 
 In-cluster S3. Three nodes, one per k8s node, every object on all three.
 In-cluster clients talk to `http://garage.garage.svc.cluster.local:3900`
-with the region `garage`; the one browser-reachable bucket goes through
-[s3-ingress.yaml](s3-ingress.yaml) (Browser uploads, below). See
+with the region `garage`. [Kaneo uploads](#kaneo-uploads) use the LAN
+ingress so browsers can reach the bucket. See
 [PERMISSIONS.md](PERMISSIONS.md) for how a consumer gets a key.
 
 ## Web UI
@@ -145,32 +145,34 @@ is: three volumes restored from the same week's backups give Garage a
 cluster whose tables merge (they are CRDTs) and whose blocks it
 re-checks, which is recoverable but not a point-in-time. A bucket whose
 contents cannot be re-created deserves an S3-level copy (rclone from the
-bucket to the Synology, one copy, not three). `kaneo-uploads` is the
-first such bucket and does not have one yet; until it does, the weekly
-Longhorn backup is the only copy of Kaneo's attachments.
+bucket to the Synology, one copy, not three). Kaneo attachments currently
+rely on weekly Longhorn backups. There is no separate S3 backup.
 
 Single-replica strict-local volumes never rebuild, so the snapshot-chain
 cost that longhorn-settings/config.yaml describes does not apply to them.
 
-## Browser uploads
+## Kaneo uploads
 
-Kaneo's attachments go browser-to-bucket: its API signs a PUT URL and
-the browser sends the file to Garage directly, so Garage needs an https
-name the browser can reach. [s3-ingress.yaml](s3-ingress.yaml) is that
-name, `s3.home.chrisscotmartin.com`, on the LAN controller with CORS
-for Kaneo's origin and a path rule that exposes only `/kaneo-uploads/`.
-There is no Authelia on it: the signature is the credential. Kaneo's
-API uses the same name for its own calls, which
-[coredns-custom](../coredns-custom/configmap.yaml) keeps in-cluster.
-`tests/manifests.sh` checks that the Ingress, Kaneo's env, the
-ExternalSecret and the init script all name the same host, bucket and
-size limit.
+Kaneo works without storage. To enable uploads, select the homelab
+kubectl context and run this from a trusted checkout with a Vault login.
 
-The credential is seeded like every other consumer's, with one
-difference in what is at stake: the Secret gates an app that already
-runs, so a sync before Vault holds the key is a Kaneo outage, not a
-missing feature. [kaneo/externalsecret.yaml](../kaneo/externalsecret.yaml)
-has the order.
+```sh
+./bootstrap/provision.py kaneo-uploads --apply
+```
+
+This creates a private bucket and a read/write key for that bucket alone.
+It uses the existing Kaneo policy and stores the pair at
+`kv/kaneo/s3-uploads`. Run the same command after a Garage rebuild to
+import the saved key. Use `--check` to verify it without making changes.
+
+[External Secrets](../kaneo/externalsecret.yaml) checks Vault every
+minute. Reloader rolls Kaneo when the pair appears or changes. Check
+`/api/config` for `hasImageUploads: true` after the rollout.
+
+Kaneo signs a PUT URL for the browser. The [LAN ingress](s3-ingress.yaml)
+permits the Kaneo origin and routes only `/kaneo-uploads/`.
+[CoreDNS](../coredns-custom/configmap.yaml) sends Kaneo's own requests for
+the same HTTPS host to the in-cluster controller.
 
 ## Capacity
 

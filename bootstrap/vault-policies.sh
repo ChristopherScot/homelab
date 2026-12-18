@@ -27,7 +27,7 @@ set -euo pipefail
 export VAULT_ADDR VAULT_TOKEN
 
 # Garage and its S3 consumers can be bootstrapped without rewriting every
-# other application's policy. Every role here remains namespace/SA-bound.
+# other application's policy. Both roles remain namespace/SA-bound.
 configure_garage_policies() {
   vault policy write garage - < "$(dirname "$0")/garage-vault-policy.hcl"
   vault write auth/kubernetes/role/garage \
@@ -61,20 +61,6 @@ EOF
     bound_service_account_names="external-secrets-sa" \
     bound_service_account_namespaces="athens" \
     policies="athens" ttl=1h
-
-  # Kaneo: its own kv/kaneo/* plus the Garage key for the attachments
-  # bucket. Declared here and not in the APPS loop below because that
-  # loop writes one path per policy and Vault replaces a policy on
-  # write, so a second path means the whole policy moves.
-  vault policy write kaneo - <<EOF
-path "kv/data/kaneo/*"                 { capabilities = ["read"] }
-path "kv/metadata/kaneo/*"             { capabilities = ["read", "list"] }
-path "kv/data/garage/s3-kaneo-uploads" { capabilities = ["read"] }
-EOF
-  vault write auth/kubernetes/role/kaneo \
-    bound_service_account_names="external-secrets-sa" \
-    bound_service_account_namespaces="kaneo" \
-    policies="kaneo" ttl=1h
 }
 
 case "${1:-}" in
@@ -108,14 +94,8 @@ vault auth list 2>/dev/null | grep -q '^kubernetes/' || \
 # config.yaml IS the declaration, so there is nothing here to drift from.
 #
 # Each entry: <app-name>|<kv-path-glob>|<bound-namespace>|<bound-sa>
-# Single-path roles are defined here. Roles that read more than one
-# tree are written out by hand: homepage below, kaneo with the Garage
-# consumers above.
-#
-# Known-wrong: the metadata line this loop emits is kv/data/<app>/
-# metadata/*, a data path, not kv v2's kv/metadata/<app>/* (the authelia
-# comment below has the story). Harmless, since nothing lists; the
-# hand-written policies use the real path.
+# Single-path roles are defined here. The homepage role reads from
+# multiple kv paths and is declared separately below.
 APPS=(
   "synology-csi|kv/data/synology/*|synology-csi|external-secrets-sa"
   "authelia|kv/data/authelia/*|authelia|external-secrets-sa"
@@ -130,6 +110,7 @@ APPS=(
   "dead-mans-switch|kv/data/dead-mans-switch/*|dead-mans-switch|external-secrets-sa"
   "longhorn|kv/data/longhorn/*|longhorn-system|external-secrets-sa"
   "picoshare|kv/data/picoshare/*|picoshare|external-secrets-sa"
+  "kaneo|kv/data/kaneo/*|kaneo|external-secrets-sa"
 )
 
 for entry in "${APPS[@]}"; do
@@ -236,7 +217,7 @@ vault write auth/kubernetes/role/monitoring \
   policies="monitoring" \
   ttl=1h
 
-# Garage RPC and every S3 consumer's key; the function is the list.
+# Garage RPC and the Claude namespace's distinct S3 reader/seeder keys.
 configure_garage_policies
 
 # homepage reads keys for every app it shows widgets for. Distinct from

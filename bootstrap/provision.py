@@ -10,11 +10,13 @@ import http.client
 import json
 import os
 import re
+import secrets
 import select
 import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from typing import ClassVar
 
 
 class Failure(Exception):
@@ -116,7 +118,65 @@ class GarageWebUI:
             self.verify(token, token_id, False)
 
 
-TARGETS = {GarageWebUI.name: GarageWebUI}
+class KaneoUploads:
+    name = "kaneo-uploads"
+    key = "kaneo/s3-uploads"
+    user = "kaneo"
+    permissions: ClassVar = {"read": True, "write": True, "owner": False}
+
+    def __init__(self, kubectl):
+        self.command = (*kubectl, "-n", "garage", "exec", "-i", "garage-node-0", "--", "/garage", "json-api")
+
+    def garage(self, operation, **data):
+        # Even the import payload travels on stdin, outside the exec URL and argv.
+        return json.loads(run(*self.command, operation, "-", stdin=json.dumps(data)))
+
+    def provision(self, apply):
+        stored = read(f"kv/data/{self.key}", optional=True)
+        keys = [k["id"] for k in self.garage("ListKeys") if k["name"] == self.user]
+        buckets = [b for b in self.garage("ListBuckets") if self.name in b["globalAliases"]]
+        bucket = None
+        if buckets:
+            bucket = self.garage("GetBucketInfo", globalAlias=self.name)
+            if (bucket["globalAliases"] != [self.name] or bucket["websiteAccess"]
+                    or any(k["accessKeyId"] not in keys for k in bucket["keys"])):
+                raise Failure("Kaneo bucket has unexpected access. Review it before provisioning.")
+        if not stored:
+            if not apply or keys:
+                raise Failure("Missing Kaneo credentials in Vault. Check for an existing Garage key.")
+            # Reserve the pair once. Retries and rebuilds import the same identity.
+            pair = {"access-key-id": "GK" + secrets.token_hex(12), "secret-access-key": secrets.token_hex(32)}
+            run("vault", "kv", "put", "-cas=0", f"kv/{self.key}", "-", stdin=json.dumps(pair))
+            stored = read(f"kv/data/{self.key}")
+            if stored["data"] != pair:
+                raise Failure("Kaneo credential readback failed.")
+        pair = stored["data"]
+        kid, secret = pair["access-key-id"], pair["secret-access-key"]
+        if not re.fullmatch(r"GK[0-9a-f]{24}", kid) or not re.fullmatch(r"[0-9a-f]{64}", secret):
+            raise Failure("Invalid Kaneo credentials in Vault.")
+        if keys and keys != [kid]:
+            raise Failure("Unexpected or duplicate Kaneo key in Garage.")
+        if not keys:
+            if not apply:
+                raise Failure("No Kaneo key in Garage.")
+            self.garage("ImportKey", name=self.user, accessKeyId=kid, secretAccessKey=secret)
+        info = self.garage("GetKeyInfo", id=kid, showSecretKey=True)
+        if (info["name"] != self.user or info["secretAccessKey"] != secret or info["expired"]
+                or info["permissions"]["createBucket"]):
+            raise Failure("Kaneo key identity or permissions differ from the declaration.")
+        grants = info["buckets"]
+        if not bucket:
+            if not apply or grants:
+                raise Failure("No dedicated kaneo-uploads bucket.")
+            bucket = self.garage("CreateBucket", globalAlias=self.name)
+        if not grants and apply:
+            self.garage("AllowBucketKey", bucketId=bucket["id"], accessKeyId=kid, permissions=self.permissions)
+            grants = self.garage("GetKeyInfo", id=kid)["buckets"]
+        if len(grants) != 1 or grants[0]["id"] != bucket["id"] or grants[0]["permissions"] != self.permissions:
+            raise Failure("Kaneo needs read and write on kaneo-uploads only.")
+
+
+TARGETS = {t.name: t for t in (GarageWebUI, KaneoUploads)}
 
 
 def read(path, optional=False):
@@ -213,25 +273,34 @@ def main():
     if args.recover_version is not None and (not args.apply or args.recover_version < 1):
         parser.error("--recover-version requires --apply and a positive version")
     target = TARGETS[args.target]
-    policy = Path(__file__).with_name(f"{target.policy}-vault-policy.hcl").read_text()
-    if not (args.apply or args.check):
-        print(json.dumps({
+    if target is KaneoUploads:
+        if args.recover_version is not None:
+            parser.error("--recover-version is only for garage-webui")
+        plan = {"bucket": target.name, "key": target.key, "user": target.user, "permissions": target.permissions}
+    else:
+        policy = Path(__file__).with_name(f"{target.policy}-vault-policy.hcl").read_text()
+        plan = {
             "name": target.name, "namespace": target.namespace, "policy": target.policy,
-            "grants": policy.splitlines(), "key": target.key, "field": target.field,
-            "scope": target.scope,
-        }, indent=2))
+            "grants": policy.splitlines(), "key": target.key, "field": target.field, "scope": target.scope,
+        }
+    if not (args.apply or args.check):
+        print(json.dumps(plan, indent=2))
         return
     # Pin both forwards and every issuer call even if another shell changes context.
     context = run("kubectl", "config", "current-context").strip()
     if not context:
         raise Failure("Select the homelab Kubernetes context before provisioning.")
     kubectl = ("kubectl", "--context", context)
-    with forward(kubectl, "default", "service/vault", 8200) as vault, forward(kubectl, *target.endpoint) as admin:
+    with forward(kubectl, "default", "service/vault", 8200) as vault:
         for override in ("VAULT_AGENT_ADDR", "VAULT_PROXY_ADDR", "VAULT_HTTP_PROXY"):
             os.environ.pop(override, None)
         os.environ["VAULT_ADDR"] = f"http://127.0.0.1:{vault}"
-        provision(target(kubectl, admin), policy, args.apply, args.recover_version)
-    print(f"Verified {target.name} identity, scope, Vault policy and kv/{target.key}.")
+        if target is KaneoUploads:
+            target(kubectl).provision(args.apply)
+        else:
+            with forward(kubectl, *target.endpoint) as admin:
+                provision(target(kubectl, admin), policy, args.apply, args.recover_version)
+    print(f"Verified {target.name} identity, scope and kv/{target.key}.")
 
 
 if __name__ == "__main__":
