@@ -15,6 +15,11 @@ metadata:
   namespace: kaneo
   labels:
     app: kaneo
+  annotations:
+    # Restart when a projected Secret changes, so rotating the Garage
+    # key (garage/PERMISSIONS.md) or the auth secrets takes effect
+    # without a manual rollout. Same as the other S3 consumers.
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
   # Single RWO-free deployment, but the API holds a DB connection pool and
@@ -117,16 +122,13 @@ spec:
             # are not Chris and the pods.
             - name: KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS
               value: "true"
-            # Attachments. Kaneo keeps task images and files in S3; the
-            # bucket is Garage's kaneo-uploads and the key is projected
-            # by the garage-s3-kaneo-uploads ExternalSecret. The endpoint
-            # is the LAN https name from garage/s3-ingress.yaml rather
-            # than the in-cluster Service because the browser PUTs to it
-            # directly with a URL this API signed, and the signature
-            # covers the host, so the API and the browser must agree on
-            # it. Nothing is set until the Secret exists: the pod waits
-            # in CreateContainerConfigError, which is why Vault is
-            # seeded before this merges (kaneo/externalsecret.yaml).
+            # Attachments: Garage's kaneo-uploads bucket, reached by the
+            # browser-facing name rather than the in-cluster Service
+            # because the browser uploads to a URL this API signed (why
+            # one name: garage/s3-ingress.yaml). The key is read from the
+            # Secret at container creation, so the container is not
+            # created until the Secret exists; seed Vault before this
+            # merges (kaneo/externalsecret.yaml).
             - name: S3_ENDPOINT
               value: "https://s3.home.chrisscotmartin.com"
             - name: S3_BUCKET

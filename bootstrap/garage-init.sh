@@ -16,9 +16,9 @@
 # created only if missing; the grants are re-applied unconditionally,
 # which repairs a drifted one.
 #
-# Keys: the two S3 keys already live in Vault, projected by External
-# Secrets into Secrets in the claude-pods namespace. A key Garage does
-# not know yet is IMPORTED from there rather than minted, so rebuilding
+# Keys: every consumer's S3 key already lives in Vault, projected by
+# External Secrets into a Secret in that consumer's namespace. A key
+# Garage does not know yet is IMPORTED from there rather than minted, so rebuilding
 # the cluster does not invalidate what every consumer already holds. A
 # key is minted only when there is nothing to import: no Secret and no
 # ExternalSecret waiting to project one, or import switched off by
@@ -282,7 +282,7 @@ ensure_key() { # <key name> <namespace/secret, or empty>
           echo "       If Vault should already hold this key, fix the projection:" >&2
           echo "         kubectl describe externalsecret -n ${from%%/*} ${from#*/}" >&2
           echo "       If Vault has never held it (first-ever cluster), mint and then seed it:" >&2
-          echo "         GARAGE_KEY_RO_SECRET= GARAGE_KEY_RW_SECRET= GARAGE_KEY_NPM_SECRET= GARAGE_KEY_GO_SECRET= GARAGE_KEY_KANEO_SECRET= $0" >&2
+          echo "         re-run with every GARAGE_KEY_*_SECRET exported empty (see the header of $0)," >&2
           echo "       or switch off import for just the key that has never been in Vault." >&2
           exit 1
         fi

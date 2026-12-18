@@ -27,7 +27,7 @@ set -euo pipefail
 export VAULT_ADDR VAULT_TOKEN
 
 # Garage and its S3 consumers can be bootstrapped without rewriting every
-# other application's policy. Both roles remain namespace/SA-bound.
+# other application's policy. Every role here remains namespace/SA-bound.
 configure_garage_policies() {
   vault policy write garage - < "$(dirname "$0")/garage-vault-policy.hcl"
   vault write auth/kubernetes/role/garage \

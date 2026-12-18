@@ -264,8 +264,11 @@ expect "the init script creates the bucket Kaneo names" \
 expect "the init script imports the key from that Secret" \
   "$(sed -n 's/^KEY_KANEO_SECRET="\${GARAGE_KEY_KANEO_SECRET-\(.*\)}"$/\1/p' "$init")" \
   "kaneo/$(q $kes ExternalSecret .spec.target.name garage-s3-kaneo-uploads)"
+dns="$(q ../coredns-custom/configmap.yaml ConfigMap '.data["garage-s3.server"]')"
 expect "in-cluster lookups of the S3 host land on the LAN controller (Kaneo's API verifies uploads through it)" \
-  "$(q ../coredns-custom/configmap.yaml ConfigMap '.data["garage-s3.server"]' | grep -c "rewrite name $s3_host ingress-nginx-controller.ingress-nginx.svc.cluster.local")" 1
+  "$(grep -c "rewrite name $s3_host ingress-nginx-controller.ingress-nginx.svc.cluster.local" <<<"$dns")" 1
+expect "and CoreDNS answers for that host (the zone line, not just the rewrite)" \
+  "$(grep -c "^$s3_host:53 {" <<<"$dns")" 1
 
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"

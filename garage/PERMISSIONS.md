@@ -56,14 +56,16 @@ oversized or orphaned uploads) as a matter of course. Garage cannot
 express "write but not delete", so this key is the one whose compromise
 means lost data rather than a refill - which is the argument for the
 S3-level copy the README still lists as missing. The bucket is also the
-only one reachable from a browser, through its own path on
+only one reachable from a browser, through its own Ingress in
 [s3-ingress.yaml](s3-ingress.yaml); the other buckets stay on the
 in-cluster Service.
 
-The split is the house pattern: whatever runs unattended gets Read, and
-the Write key is only ever mounted by the one Job a human starts. A
-buggy or compromised worker cannot overwrite the books every other
-worker boots from.
+The split is the house pattern for a shared bucket: whatever runs
+unattended gets Read, and the Write key is only ever mounted by the one
+Job a human starts, so a buggy or compromised worker cannot overwrite
+the books every other worker boots from. A key gets Write unattended
+only where it owns its bucket outright - the two caches and `kaneo` -
+and then the question is what a bad write costs.
 
 The UI uses a separate Garage admin API token. Its
 [approval command](README.md#approve-the-credential-before-the-first-merge)

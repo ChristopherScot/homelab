@@ -1,4 +1,5 @@
-# Garage's S3 API on the LAN, for browser uploads.
+# Browser-reachable buckets: one Ingress per bucket, sharing the host
+# s3.home.chrisscotmartin.com. Today that is Kaneo's attachments.
 #
 # Kaneo does not push attachments through its own API: the API signs a
 # PUT URL and the browser sends the file straight to S3, then the API
@@ -9,10 +10,12 @@
 # the same name (coredns-custom/configmap.yaml rewrites it back to this
 # controller so that traffic stays in-cluster).
 #
-# Scope: only the uploads bucket's path. Kaneo uses path-style URLs
-# (/<bucket>/<key>), so a Prefix rule on /kaneo-uploads means a leaked
-# key for any other bucket is still unusable from a browser; the other
-# buckets stay reachable only on the in-cluster Service.
+# Per bucket, not per host, because everything below the host is the
+# consumer's: the path (Kaneo uses path-style URLs, /<bucket>/<key>, so
+# a Prefix rule on /kaneo-uploads means a leaked key for any other
+# bucket is still unusable from a browser), the CORS origin, and the
+# body limit. The other buckets stay reachable only on the in-cluster
+# Service.
 #
 # No Authelia: the credential is the signature in the URL, and an
 # auth-url redirect would break the PUT. Anonymous requests get Garage's
@@ -31,7 +34,7 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: garage-s3
+  name: garage-s3-kaneo-uploads
   namespace: garage
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -44,8 +47,8 @@ metadata:
     # ingress-nginx's default is 1m, and a larger file would be a 413
     # that Kaneo reports as a generic upload failure.
     nginx.ingress.kubernetes.io/proxy-body-size: "10m"
-    # Stream the body rather than spooling it on the controller; the
-    # signature covers Content-Length, which streaming preserves.
+    # Stream the body to Garage rather than spooling up to 10 MiB per
+    # upload on the controller first.
     nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
   labels:
     app: garage-node
