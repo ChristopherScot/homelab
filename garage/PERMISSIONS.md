@@ -43,11 +43,22 @@ which happens to be used by claude-pods today.
 | `claude-seed` | RW on `claude-reference` | `kv/garage/s3-seed` | `claude-pods/garage-s3-seed` | the seed Job, run by hand |
 | `verdaccio` | RW on `npm-cache` | `kv/garage/s3-npm-cache` | `verdaccio/garage-s3-npm-cache` | the Verdaccio npm cache |
 | `athens` | RW on `go-modules` | `kv/garage/s3-go-modules` | `athens/garage-s3-go-modules` | the Athens Go module cache |
+| `kaneo` | RW on `kaneo-uploads` | `kv/garage/s3-kaneo-uploads` | `kaneo/garage-s3-kaneo-uploads` | Kaneo task attachments |
 
 `verdaccio` and `athens` are the unattended Write keys: a read-through
 cache has to write what it fetches, and everything in `npm-cache` and
 `go-modules` can be fetched again upstream, so a key that corrupts its
 bucket costs a slow refill, not lost data.
+
+`kaneo` is different: attachments exist nowhere else, and Kaneo needs
+Write (the browser PUTs to a URL the API signed) and Delete (it removes
+oversized or orphaned uploads) as a matter of course. Garage cannot
+express "write but not delete", so this key is the one whose compromise
+means lost data rather than a refill - which is the argument for the
+S3-level copy the README still lists as missing. The bucket is also the
+only one reachable from a browser, through its own path on
+[s3-ingress.yaml](s3-ingress.yaml); the other buckets stay on the
+in-cluster Service.
 
 The split is the house pattern: whatever runs unattended gets Read, and
 the Write key is only ever mounted by the one Job a human starts. A

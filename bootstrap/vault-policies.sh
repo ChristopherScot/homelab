@@ -61,6 +61,20 @@ EOF
     bound_service_account_names="external-secrets-sa" \
     bound_service_account_namespaces="athens" \
     policies="athens" ttl=1h
+
+  # Kaneo: its own kv/kaneo/* plus the Garage key for the attachments
+  # bucket. Declared here and not in the APPS loop below because that
+  # loop writes one path per policy and Vault replaces a policy on
+  # write, so a second path means the whole policy moves.
+  vault policy write kaneo - <<EOF
+path "kv/data/kaneo/*"                 { capabilities = ["read"] }
+path "kv/metadata/kaneo/*"             { capabilities = ["read", "list"] }
+path "kv/data/garage/s3-kaneo-uploads" { capabilities = ["read"] }
+EOF
+  vault write auth/kubernetes/role/kaneo \
+    bound_service_account_names="external-secrets-sa" \
+    bound_service_account_namespaces="kaneo" \
+    policies="kaneo" ttl=1h
 }
 
 case "${1:-}" in
@@ -110,7 +124,6 @@ APPS=(
   "dead-mans-switch|kv/data/dead-mans-switch/*|dead-mans-switch|external-secrets-sa"
   "longhorn|kv/data/longhorn/*|longhorn-system|external-secrets-sa"
   "picoshare|kv/data/picoshare/*|picoshare|external-secrets-sa"
-  "kaneo|kv/data/kaneo/*|kaneo|external-secrets-sa"
 )
 
 for entry in "${APPS[@]}"; do
@@ -217,7 +230,8 @@ vault write auth/kubernetes/role/monitoring \
   policies="monitoring" \
   ttl=1h
 
-# Garage RPC and the Claude namespace's distinct S3 reader/seeder keys.
+# Garage RPC and every S3 consumer's key: the Claude namespace's distinct
+# reader/seeder keys, the two caches, and Kaneo's attachments bucket.
 configure_garage_policies
 
 # homepage reads keys for every app it shows widgets for. Distinct from

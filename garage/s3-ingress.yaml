@@ -1,0 +1,63 @@
+# Garage's S3 API on the LAN, for browser uploads.
+#
+# Kaneo does not push attachments through its own API: the API signs a
+# PUT URL and the browser sends the file straight to S3, then the API
+# HEADs the object to finalize it. So the endpoint has to be a name a
+# browser on the LAN can resolve and trust - an https name on the
+# private ingress, not garage.garage.svc:3900 - and because the
+# signature covers the host, Kaneo's own HEAD/GET/COPY/DELETE calls use
+# the same name (coredns-custom/configmap.yaml rewrites it back to this
+# controller so that traffic stays in-cluster).
+#
+# Scope: only the uploads bucket's path. Kaneo uses path-style URLs
+# (/<bucket>/<key>), so a Prefix rule on /kaneo-uploads means a leaked
+# key for any other bucket is still unusable from a browser; the other
+# buckets stay reachable only on the in-cluster Service.
+#
+# No Authelia: the credential is the signature in the URL, and an
+# auth-url redirect would break the PUT. Anonymous requests get Garage's
+# own 403. The class is `external`, which despite its name is the
+# LAN-only controller (192.168.50.225); the internet-facing one is
+# `public` (app-of-apps/apps/ingress-nginx-public.yaml).
+#
+# CORS is the ingress's, not Garage's. Garage stores CORS rules per
+# bucket, settable only through the S3 PutBucketCors call by a key with
+# Owner, and nothing in git could reconcile that. ingress-nginx answers
+# the preflight itself and stamps the headers on Garage's responses;
+# Garage adds none of its own when a bucket has no rules, so there is
+# nothing to reconcile. The origin is Kaneo's public URL
+# (KANEO_CLIENT_URL in kaneo/deployment.yaml); garage/tests/manifests.sh
+# checks the two agree.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: garage-s3
+  namespace: garage
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://kaneo.home.chrisscotmartin.com"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, PUT, HEAD, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "Content-Type"
+    nginx.ingress.kubernetes.io/cors-expose-headers: "ETag"
+    # Must admit what Kaneo admits (S3_MAX_IMAGE_UPLOAD_BYTES, 10 MiB).
+    # ingress-nginx's default is 1m, and a larger file would be a 413
+    # that Kaneo reports as a generic upload failure.
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    # Stream the body rather than spooling it on the controller; the
+    # signature covers Content-Length, which streaming preserves.
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+  labels:
+    app: garage-node
+spec:
+  ingressClassName: external
+  tls:
+    - hosts: [s3.home.chrisscotmartin.com]
+      secretName: garage-s3-tls
+  rules:
+    - host: s3.home.chrisscotmartin.com
+      http:
+        paths:
+          - path: /kaneo-uploads
+            pathType: Prefix
+            backend: { service: { name: garage, port: { name: s3 } } }

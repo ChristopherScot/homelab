@@ -18,6 +18,8 @@ on:
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'
+      - 'kaneo/**'
+      - 'coredns-custom/**'
       - '.github/workflows/garage-tests.yml'
   push:
     branches: [main]
@@ -32,6 +34,8 @@ on:
       - 'bootstrap/garage-init.sh'
       - 'bootstrap/vault-policies.sh'
       - 'claude-pods/tests/garage-vault.sh'
+      - 'kaneo/**'
+      - 'coredns-custom/**'
       - '.github/workflows/garage-tests.yml'
 
 permissions:

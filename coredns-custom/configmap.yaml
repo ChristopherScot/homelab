@@ -27,3 +27,17 @@ data:
       forward . /etc/resolv.conf
       cache 30
     }
+  garage-s3.server: |
+    # Kaneo's API verifies and serves attachments through the same S3
+    # hostname the browser uploads to - the signed upload URL covers the
+    # host, so there is only one S3_ENDPOINT (kaneo/deployment.yaml).
+    # Same treatment as Authelia above: terminate at the ingress, which
+    # presents the LE cert for this name.
+    s3.home.chrisscotmartin.com:53 {
+      rewrite name s3.home.chrisscotmartin.com ingress-nginx-controller.ingress-nginx.svc.cluster.local
+      kubernetes cluster.local in-addr.arpa ip6.arpa {
+        pods insecure
+      }
+      forward . /etc/resolv.conf
+      cache 30
+    }

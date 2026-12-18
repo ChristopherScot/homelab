@@ -222,5 +222,50 @@ expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-
 expect "the image is the version the scope was counted from (bump it: re-check the declared scope, then this)" \
   "$(q $ui Deployment '.spec.template.spec.containers[0].image')" khairul169/garage-webui:1.1.0
 
+# --- browser uploads: Kaneo signs URLs for the S3 Ingress, and only its bucket is on it
+s3=s3-ingress.yaml
+kdep=../kaneo/deployment.yaml
+kes=../kaneo/externalsecret.yaml
+kaneo_env() { # <name> <expr> -> the kaneo Deployment's env var, as yq
+  q $kdep Deployment ".spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2"
+}
+s3_host="$(q $s3 Ingress '.spec.rules[0].host')"
+expect "Kaneo signs upload URLs for the host the S3 Ingress serves" \
+  "$(kaneo_env S3_ENDPOINT .value)" "https://$s3_host"
+expect "the S3 Ingress has a certificate for that host" "$(q $s3 Ingress '.spec.tls[0].hosts[0]')" "$s3_host"
+expect "the S3 Ingress is on the LAN controller, like the console" \
+  "$(q $s3 Ingress .spec.ingressClassName)" "$(q $ui Ingress .spec.ingressClassName)"
+expect "the S3 Ingress reaches the garage Service's S3 port" \
+  "$(q $s3 Ingress '.spec.rules[0].http.paths[0].backend.service | .name + ":" + .port.name')" \
+  "$(q $cm Service .metadata.name garage):s3"
+expect "only the uploads bucket's path is exposed (path-style URLs)" \
+  "$(q $s3 Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" \
+  "/$(kaneo_env S3_BUCKET .value) Prefix"
+expect "Kaneo uses path-style URLs, which that path rule assumes" "$(kaneo_env S3_FORCE_PATH_STYLE .value)" true
+expect "no Authelia on the S3 Ingress (the signed URL is the credential; a login redirect breaks the PUT)" \
+  "$(q $s3 Ingress '.metadata.annotations | has("nginx.ingress.kubernetes.io/auth-url")')" false
+expect "CORS is on and admits exactly Kaneo's origin" \
+  "$(q $s3 Ingress '.metadata.annotations | .["nginx.ingress.kubernetes.io/enable-cors"] + " " + .["nginx.ingress.kubernetes.io/cors-allow-origin"]')" \
+  "true $(kaneo_env KANEO_CLIENT_URL .value)"
+expect "CORS admits the PUT the browser makes" \
+  "$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/cors-allow-methods"]' | grep -cw PUT)" 1
+body="$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]')"
+expect "the S3 Ingress admits exactly what Kaneo admits (nginx's m is MiB)" \
+  "$(( ${body%m} * 1024 * 1024 ))" "$(kaneo_env S3_MAX_IMAGE_UPLOAD_BYTES .value)"
+expect "Kaneo names garage.toml's region" "$(kaneo_env S3_REGION .value)" "$(tomlval s3_region)"
+expect "the key comes from the Secret the kaneo ExternalSecret projects" \
+  "$(kaneo_env S3_ACCESS_KEY_ID .valueFrom.secretKeyRef.name)" \
+  "$(q $kes ExternalSecret .spec.target.name garage-s3-kaneo-uploads)"
+expect "that Secret keeps the field names garage-init.sh imports from" \
+  "$(q $kes ExternalSecret '.spec.target.template.data | keys | join(",")' garage-s3-kaneo-uploads)" \
+  "AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY"
+expect "the init script creates the bucket Kaneo names" \
+  "$(sed -n 's/^KANEO_BUCKET="\${GARAGE_KANEO_BUCKET:-\(.*\)}"$/\1/p' "$init")" "$(kaneo_env S3_BUCKET .value)"
+expect "the init script imports the key from that Secret" \
+  "$(sed -n 's/^KEY_KANEO_SECRET="\${GARAGE_KEY_KANEO_SECRET-\(.*\)}"$/\1/p' "$init")" \
+  "kaneo/$(q $kes ExternalSecret .spec.target.name garage-s3-kaneo-uploads)"
+expect "in-cluster lookups of the S3 host land on the LAN controller (Kaneo's API verifies uploads through it)" \
+  "$(q ../coredns-custom/configmap.yaml ConfigMap '.data["garage-s3.server"]' | grep -c "rewrite name $s3_host ingress-nginx-controller.ingress-nginx.svc.cluster.local")" 1
+
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"
