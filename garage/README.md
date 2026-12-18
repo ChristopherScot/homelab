@@ -175,8 +175,9 @@ minute. Reloader rolls Kaneo when the pair appears or changes. Check
 false after the Secret has all seven fields, Reloader may have missed
 the update. Run `kubectl -n kaneo rollout restart deployment/kaneo`.
 Upload an image to a test ticket and open it again to confirm access.
-To disable uploads, revert the optional `envFrom` in Git. Preserve the
-bucket and key so existing attachments can be recovered.
+To disable uploads, remove the optional `envFrom` and its matching check
+in `garage/tests/manifests.sh` together. Existing attachments will be
+unavailable until storage is reconnected. Keep the bucket and key.
 
 Kaneo signs a PUT URL for the browser. The [LAN ingress](s3-ingress.yaml)
 permits the Kaneo origin and routes only `/kaneo-uploads/`.
