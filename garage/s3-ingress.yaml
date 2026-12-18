@@ -12,10 +12,13 @@
 #
 # Per bucket, not per host, because everything below the host is the
 # consumer's: the path (Kaneo uses path-style URLs, /<bucket>/<key>, so
-# a Prefix rule on /kaneo-uploads means a leaked key for any other
-# bucket is still unusable from a browser), the CORS origin, and the
-# body limit. The other buckets stay reachable only on the in-cluster
-# Service.
+# a rule on /kaneo-uploads/ means a leaked key for any other bucket is
+# still unusable from a browser), the CORS origin, and the body limit.
+# The other buckets stay reachable only on the in-cluster Service. The
+# trailing slash is load-bearing: ingress-nginx compiles a Prefix path
+# to an nginx string-prefix location, so /kaneo-uploads alone would
+# also match a bucket named /kaneo-uploads-anything. Kaneo only ever
+# addresses objects, never the bare bucket, so nothing is lost.
 #
 # No Authelia: the credential is the signature in the URL, and an
 # auth-url redirect would break the PUT. Anonymous requests get Garage's
@@ -61,6 +64,6 @@ spec:
     - host: s3.home.chrisscotmartin.com
       http:
         paths:
-          - path: /kaneo-uploads
+          - path: /kaneo-uploads/
             pathType: Prefix
             backend: { service: { name: garage, port: { name: s3 } } }

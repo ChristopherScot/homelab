@@ -125,10 +125,8 @@ spec:
             # Attachments: Garage's kaneo-uploads bucket, reached by the
             # browser-facing name rather than the in-cluster Service
             # because the browser uploads to a URL this API signed (why
-            # one name: garage/s3-ingress.yaml). The key is read from the
-            # Secret at container creation, so the container is not
-            # created until the Secret exists; seed Vault before this
-            # merges (kaneo/externalsecret.yaml).
+            # one name: garage/s3-ingress.yaml; how the key is seeded:
+            # kaneo/externalsecret.yaml).
             - name: S3_ENDPOINT
               value: "https://s3.home.chrisscotmartin.com"
             - name: S3_BUCKET

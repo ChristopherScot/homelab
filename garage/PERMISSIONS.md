@@ -130,7 +130,11 @@ Say `paperless` wants to archive exports to S3.
    and rejects requests naming any other.
 
 5. **Use.** `envFrom: [{secretRef: {name: garage-s3-paperless}}]` on the
-   pod. Any S3 client honours those four variables.
+   pod. Any S3 client honours those four variables. A client that reads
+   its own names instead (Kaneo wants `S3_*`) keeps the two credential
+   fields in the Secret under the `AWS_*` names, because that is what
+   `garage-init.sh` imports from, maps them with `secretKeyRef`, and
+   sets endpoint and region as plain env.
 
 Verify the ExternalSecret reports `SecretSynced`; a Ready SecretStore
 alone does not prove the path is readable, that is what step 3 is for.

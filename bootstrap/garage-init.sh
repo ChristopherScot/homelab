@@ -41,13 +41,15 @@ STS="${GARAGE_STS:-garage-node}"
 # Any member works for admin commands; they proxy to the cluster.
 POD="${GARAGE_POD:-$STS-0}"
 BUCKET="${GARAGE_BUCKET:-claude-reference}"
-# Two keys, deliberately. Workers get read-only: they all share one
-# bucket, so an RW credential would let a buggy or compromised worker
-# overwrite the books every other worker boots from. Object storage
-# gives read isolation structurally; write isolation needs this.
+# Two keys for the reference bucket, deliberately. Workers get
+# read-only: they all share it, so an RW credential would let a buggy
+# or compromised worker overwrite the books every other worker boots
+# from. Object storage gives read isolation structurally; write
+# isolation needs this. The consumers below each own their bucket and
+# hold one RW key.
 # Each key names the namespace/Secret it is imported from; empty means
-# never import, always mint. `-` and not `:-` on the two *_SECRET
-# defaults, deliberately: an exported empty value must win, which is how
+# never import, always mint. `-` and not `:-` on every *_SECRET
+# default, deliberately: an exported empty value must win, which is how
 # garage/tests/cluster-smoke.sh keeps the real keys out of its scratch
 # namespace.
 KEY_RO="${GARAGE_KEY_RO:-claude-worker}"
@@ -60,8 +62,8 @@ KEY_NPM_SECRET="${GARAGE_KEY_NPM_SECRET-verdaccio/garage-s3-npm-cache}"
 GO_BUCKET="${GARAGE_GO_BUCKET:-go-modules}"
 KEY_GO="${GARAGE_KEY_GO:-athens}"
 KEY_GO_SECRET="${GARAGE_KEY_GO_SECRET-athens/garage-s3-go-modules}"
-# Kaneo's attachments. The first RW key over data that cannot be
-# fetched again from anywhere (garage/PERMISSIONS.md).
+# Kaneo's attachments: RW over data that exists nowhere else
+# (garage/PERMISSIONS.md).
 KANEO_BUCKET="${GARAGE_KANEO_BUCKET:-kaneo-uploads}"
 KEY_KANEO="${GARAGE_KEY_KANEO:-kaneo}"
 KEY_KANEO_SECRET="${GARAGE_KEY_KANEO_SECRET-kaneo/garage-s3-kaneo-uploads}"

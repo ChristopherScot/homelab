@@ -82,8 +82,9 @@ expect "init script default StatefulSet name" \
   "$(sed -n 's/^STS="\${GARAGE_STS:-\(.*\)}"$/\1/p' "$init")" "$(q $sts StatefulSet .metadata.name)"
 expect "init script reads each node's capacity from a PVC (the one declaration)" \
   "$(grep -c '{.status.capacity.storage}' "$init")" 1
-expect "an exported empty GARAGE_KEY_*_SECRET disables import (cluster-smoke.sh relies on it)" \
-  "$(grep -c '_SECRET-claude-pods/' "$init")" 2
+expect "an exported empty GARAGE_KEY_*_SECRET disables import on every key (cluster-smoke.sh relies on it)" \
+  "$(grep -c '^KEY_[A-Z]*_SECRET="\${GARAGE_KEY_[A-Z]*_SECRET-' "$init")" \
+  "$(grep -c '^KEY_[A-Z]*_SECRET=' "$init")"
 
 # --- readiness is garage's own health, and the S3 Service follows it -----
 expect "readiness probes /health" \
@@ -238,9 +239,9 @@ expect "the S3 Ingress is on the LAN controller, like the console" \
 expect "the S3 Ingress reaches the garage Service's S3 port" \
   "$(q $s3 Ingress '.spec.rules[0].http.paths[0].backend.service | .name + ":" + .port.name')" \
   "$(q $cm Service .metadata.name garage):s3"
-expect "only the uploads bucket's path is exposed (path-style URLs)" \
+expect "only the uploads bucket's objects are exposed (path-style URLs; the slash keeps /<bucket>-other out)" \
   "$(q $s3 Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" \
-  "/$(kaneo_env S3_BUCKET .value) Prefix"
+  "/$(kaneo_env S3_BUCKET .value)/ Prefix"
 expect "Kaneo uses path-style URLs, which that path rule assumes" "$(kaneo_env S3_FORCE_PATH_STYLE .value)" true
 expect "no Authelia on the S3 Ingress (the signed URL is the credential; a login redirect breaks the PUT)" \
   "$(q $s3 Ingress '.metadata.annotations | has("nginx.ingress.kubernetes.io/auth-url")')" false

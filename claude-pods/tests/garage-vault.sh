@@ -47,8 +47,8 @@ done
 if grep -qF 'kv/data/kaneo/metadata' "$tmp/policies/kaneo"; then exit 1; fi
 if grep -qF 'garage/*' "$tmp/policies/kaneo"; then exit 1; fi
 # One key, one reader: every S3 key path is granted to exactly one policy.
-for path in $(grep -ho 'kv/data/garage/s3-[a-z-]*' "$tmp/policies/"* | sort -u); do
-  [ "$(grep -lF "$path" "$tmp/policies/"* | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: $path readable by more than one role" >&2; exit 1; }
+for path in $(grep -ho 'kv/data/garage/s3-[a-z0-9-]*' "$tmp/policies/"* | sort -u); do
+  [ "$(grep -lF "\"$path\"" "$tmp/policies/"* | wc -l | tr -d ' ')" = 1 ] || { echo "FAIL: $path readable by more than one role" >&2; exit 1; }
 done
 if grep -Eq '"(create|update|delete|sudo)"' "$tmp/policies/"*; then exit 1; fi
 : > "$tmp/calls"

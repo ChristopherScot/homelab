@@ -108,8 +108,14 @@ vault auth list 2>/dev/null | grep -q '^kubernetes/' || \
 # config.yaml IS the declaration, so there is nothing here to drift from.
 #
 # Each entry: <app-name>|<kv-path-glob>|<bound-namespace>|<bound-sa>
-# Single-path roles are defined here. The homepage role reads from
-# multiple kv paths and is declared separately below.
+# Single-path roles are defined here. Roles that read more than one
+# tree are written out by hand: homepage below, kaneo with the Garage
+# consumers above.
+#
+# Known-wrong: the metadata line this loop emits is kv/data/<app>/
+# metadata/*, a data path, not kv v2's kv/metadata/<app>/* (the authelia
+# comment below has the story). Harmless, since nothing lists; the
+# hand-written policies use the real path.
 APPS=(
   "synology-csi|kv/data/synology/*|synology-csi|external-secrets-sa"
   "authelia|kv/data/authelia/*|authelia|external-secrets-sa"
@@ -230,8 +236,7 @@ vault write auth/kubernetes/role/monitoring \
   policies="monitoring" \
   ttl=1h
 
-# Garage RPC and every S3 consumer's key: the Claude namespace's distinct
-# reader/seeder keys, the two caches, and Kaneo's attachments bucket.
+# Garage RPC and every S3 consumer's key; the function is the list.
 configure_garage_policies
 
 # homepage reads keys for every app it shows widgets for. Distinct from
