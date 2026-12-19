@@ -127,14 +127,14 @@ Garage's and not Longhorn's. What it buys, by event:
 |---|---|---|---|
 | One node (or its pod) down | Other two have quorum; the pod waits for its node | yes | yes |
 | Two nodes down | Survivor has no quorum; `/health` fails, it leaves the Service | no | no |
-| Whole-house power cut | All three restart, rediscover each other within a minute, resync | after rejoin | after rejoin |
+| Whole-house power cut | All three restart, rediscover each other and resync | after rejoin | after rejoin |
 | One node's disk lost | Node comes back as a stranger; re-admit it (below), Garage re-replicates | yes | yes |
 | A fourth k8s node added | Existing volumes retain their host affinity; Garage remains on its original three nodes | yes | yes |
 
 The first readiness probe waits 70 seconds for [peer discovery and
 status exchange](https://github.com/deuxfleurs-org/garage/blob/v2.5.0/src/rpc/system.rs#L39-L40).
-This spaces out rolling updates. After a whole-house restart the pods
-start in parallel, so the delay applies once.
+This delay worked in the rollout test. Slow discovery can take longer.
+After a whole-house restart the pods start in parallel, so the delay applies once.
 
 Both `metadata_fsync` and `data_fsync` are on, because the nodes share
 one mains supply and "a node lost power" is usually all of them.
@@ -209,8 +209,9 @@ keeps request and error counts. In Grafana, check
 - **Deleted Garage key** — Garage remembers deleted IDs and can refuse
   `ImportKey`. First confirm the deletion was accidental. Create a new
   `kaneo` key with only Read and Write on `kaneo-uploads`. Store its
-  `access-key-id` and `secret-access-key` together in a new version of
-  `kv/kaneo/s3-uploads`, then run `--check`. Preserve Vault history.
+  `access-key-id` and `pending-secret` together in a new version of
+  `kv/kaneo/s3-uploads`. Run `--apply` to verify the grant before publishing
+  the replacement. Preserve Vault history.
 
 ## Capacity
 

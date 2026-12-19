@@ -238,7 +238,7 @@ expect "an absent Vault path still creates the Secret for Reloader" \
   "$(q "$kes" ExternalSecret .spec.target.deletionPolicy "$upload_secret")" Merge
 expect "the template reads the published Vault pair, never pending-secret" \
   "$(sed -n 's/.*index \. "\([^"]*\)".*/\1/p' <<<"$template" | sort | paste -sd ' ' -)" \
-  "access-key-id secret-access-key"
+  "$(jq -r '.fields | sort | join(" ")' <<<"$plan")"
 # The template only interpolates the credentials. Read its literal settings.
 upload_setting() { sed -n "s/^$1: \"\(.*\)\"$/\1/p" <<<"$template"; }
 s3_host="$(q $s3 Ingress '.spec.rules[0].host')"

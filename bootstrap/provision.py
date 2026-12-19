@@ -146,11 +146,16 @@ class KaneoUploads:
     bucket = "kaneo-uploads"
     vault_path = "kaneo/s3-uploads"
     key_name = "kaneo"
+    id_field = "access-key-id"
+    secret_field = "secret-access-key"
     permissions: ClassVar = {"read": True, "write": True, "owner": False}
 
     @classmethod
     def preview(cls):
-        return {"bucket": cls.bucket, "key": cls.vault_path, "user": cls.key_name, "permissions": cls.permissions}
+        return {
+            "bucket": cls.bucket, "key": cls.vault_path, "user": cls.key_name,
+            "fields": [cls.id_field, cls.secret_field], "permissions": cls.permissions,
+        }
 
     @classmethod
     def execute(cls, kubectl, args):
@@ -188,16 +193,16 @@ class KaneoUploads:
             if not apply or key_ids:
                 raise Failure("Missing Kaneo credentials in Vault. Check for an existing Garage key.")
             # Reserve the pair once. ESO needs both final names to enable uploads.
-            stored = self.store({"access-key-id": "GK" + secrets.token_hex(12),
+            stored = self.store({self.id_field: "GK" + secrets.token_hex(12),
                                  "pending-secret": secrets.token_hex(32)}, 0)
         pair = stored["data"]
-        pending = set(pair) == {"access-key-id", "pending-secret"}
+        pending = set(pair) == {self.id_field, "pending-secret"}
         if pending and not apply:
             raise Failure("Kaneo setup is pending. Run --apply to resume.")
-        if not pending and set(pair) != {"access-key-id", "secret-access-key"}:
+        if not pending and set(pair) != {self.id_field, self.secret_field}:
             raise Failure("Unexpected Kaneo data in Vault.")
-        kid = pair["access-key-id"]
-        secret = pair["pending-secret" if pending else "secret-access-key"]
+        kid = pair[self.id_field]
+        secret = pair["pending-secret" if pending else self.secret_field]
         if not re.fullmatch(r"GK[0-9a-f]{24}", kid) or not re.fullmatch(r"[0-9a-f]{64}", secret):
             raise Failure("Invalid Kaneo credentials in Vault.")
         if key_ids and key_ids != [kid]:
@@ -221,7 +226,7 @@ class KaneoUploads:
         if len(grants) != 1 or grants[0]["id"] != bucket["id"] or grants[0]["permissions"] != self.permissions:
             raise Failure("Kaneo needs read and write on kaneo-uploads only.")
         if pending:
-            self.store({"access-key-id": kid, "secret-access-key": secret}, stored["metadata"]["version"])
+            self.store({self.id_field: kid, self.secret_field: secret}, stored["metadata"]["version"])
 
 
 TARGETS = {t.name: t for t in (GarageWebUI, KaneoUploads)}
@@ -326,7 +331,7 @@ def main():
     if not (args.apply or args.check):
         print(json.dumps(target.preview(), indent=2))
         return
-    # Pin both forwards and every issuer call even if another shell changes context.
+    # Pin all forwards and issuer calls even if another shell changes context.
     context = run("kubectl", "config", "current-context").strip()
     if not context:
         raise Failure("Select the homelab Kubernetes context before provisioning.")
