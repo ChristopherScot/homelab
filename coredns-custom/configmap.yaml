@@ -27,3 +27,15 @@ data:
       forward . /etc/resolv.conf
       cache 30
     }
+  garage-s3.server: |
+    # Kaneo's API reaches its attachments through the browser-facing S3
+    # name (why one name: garage/s3-ingress.yaml). Same treatment as
+    # Authelia above.
+    s3.home.chrisscotmartin.com:53 {
+      rewrite name s3.home.chrisscotmartin.com ingress-nginx-controller.ingress-nginx.svc.cluster.local
+      kubernetes cluster.local in-addr.arpa ip6.arpa {
+        pods insecure
+      }
+      forward . /etc/resolv.conf
+      cache 30
+    }

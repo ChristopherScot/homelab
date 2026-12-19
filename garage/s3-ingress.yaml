@@ -1,0 +1,33 @@
+# The browser PUTs to a signed URL. The API uses that same host to verify
+# the object. Route the uploads prefix on the LAN controller. Garage
+# enforces access with the request signature and the key's bucket grant.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: garage-s3-kaneo-uploads
+  namespace: garage
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Presigned URLs contain temporary credentials.
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    nginx.ingress.kubernetes.io/enable-cors: "true"
+    nginx.ingress.kubernetes.io/cors-allow-origin: "https://kaneo.home.chrisscotmartin.com"
+    nginx.ingress.kubernetes.io/cors-allow-methods: "GET, PUT, HEAD, OPTIONS"
+    nginx.ingress.kubernetes.io/cors-allow-headers: "Content-Type"
+    nginx.ingress.kubernetes.io/cors-expose-headers: "ETag"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+  labels:
+    app: garage-node
+spec:
+  ingressClassName: external
+  tls:
+    - hosts: [s3.home.chrisscotmartin.com]
+      secretName: garage-s3-tls
+  rules:
+    - host: s3.home.chrisscotmartin.com
+      http:
+        paths:
+          - path: /kaneo-uploads/
+            pathType: Prefix
+            backend: { service: { name: garage, port: { name: s3 } } }

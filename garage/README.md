@@ -1,9 +1,10 @@
 # Garage
 
 In-cluster S3. Three nodes, one per k8s node, every object on all three.
-Clients talk to `http://garage.garage.svc.cluster.local:3900` with the
-region `garage`; see [PERMISSIONS.md](PERMISSIONS.md) for how a consumer
-gets a key.
+In-cluster clients talk to `http://garage.garage.svc.cluster.local:3900`
+with the region `garage`. [Kaneo uploads](#kaneo-uploads) use the LAN
+ingress so browsers can reach the bucket. See
+[PERMISSIONS.md](PERMISSIONS.md) for how a consumer gets a key.
 
 ## Web UI
 
@@ -126,9 +127,14 @@ Garage's and not Longhorn's. What it buys, by event:
 |---|---|---|---|
 | One node (or its pod) down | Other two have quorum; the pod waits for its node | yes | yes |
 | Two nodes down | Survivor has no quorum; `/health` fails, it leaves the Service | no | no |
-| Whole-house power cut | All three restart, rediscover each other within a minute, resync | after rejoin | after rejoin |
+| Whole-house power cut | All three restart, rediscover each other and resync | after rejoin | after rejoin |
 | One node's disk lost | Node comes back as a stranger; re-admit it (below), Garage re-replicates | yes | yes |
 | A fourth k8s node added | Existing volumes retain their host affinity; Garage remains on its original three nodes | yes | yes |
+
+The first readiness probe waits 70 seconds for [peer discovery and
+status exchange](https://github.com/deuxfleurs-org/garage/blob/v2.5.0/src/rpc/system.rs#L39-L40).
+This delay worked in the rollout test. Slow discovery can take longer.
+After a whole-house restart the pods start in parallel, so the delay applies once.
 
 Both `metadata_fsync` and `data_fsync` are on, because the nodes share
 one mains supply and "a node lost power" is usually all of them.
@@ -144,10 +150,68 @@ is: three volumes restored from the same week's backups give Garage a
 cluster whose tables merge (they are CRDTs) and whose blocks it
 re-checks, which is recoverable but not a point-in-time. A bucket whose
 contents cannot be re-created deserves an S3-level copy (rclone from the
-bucket to the Synology, one copy, not three); none does yet.
+bucket to the Synology, one copy, not three). Kaneo attachments currently
+rely on weekly Longhorn backups. There is no separate S3 backup.
 
 Single-replica strict-local volumes never rebuild, so the snapshot-chain
 cost that longhorn-settings/config.yaml describes does not apply to them.
+
+## Kaneo uploads
+
+Kaneo works without storage. After the Garage rollout, wait for the
+`garage-s3-tls` certificate in `garage` and the `garage-s3-kaneo-uploads`
+ExternalSecret in `kaneo` to be Ready. Check that Reloader is running.
+Run this from a trusted checkout with the homelab kubectl context and
+a Vault login.
+
+```sh
+./bootstrap/provision.py kaneo-uploads --apply
+```
+
+This creates a private bucket and a read/write key for that bucket alone.
+It uses the existing Kaneo policy and stores the pair at
+`kv/kaneo/s3-uploads`. The key stays pending until Garage confirms the
+grant. Repeat the command after an interruption to reuse the saved key.
+Use `--check` to verify the key and its grant without making changes.
+
+[External Secrets](../kaneo/externalsecret.yaml) checks Vault every
+minute. Reloader rolls Kaneo when the Secret changes. Check
+`/api/config` for `hasImageUploads: true` after the rollout.
+Upload an image to a test ticket and open it again to confirm access.
+To disable uploads, remove the optional `envFrom` from
+[`kaneo/deployment.yaml`](../kaneo/deployment.yaml). Existing attachments will be
+unavailable until storage is reconnected. Keep the bucket and key.
+
+Kaneo signs a PUT URL for the browser. The [LAN ingress](s3-ingress.yaml)
+sets CORS for Kaneo and routes the `/kaneo-uploads/` prefix.
+Garage checks the signature and bucket grant on each request. Treat the
+prefix as routing only.
+[CoreDNS](../coredns-custom/configmap.yaml) sends Kaneo's own requests for
+the same HTTPS host to the in-cluster controller.
+
+Garage includes the signed URL even in HTTP error logs. We suppress
+those logs across all buckets and disable ingress access logs. Treat
+ingress error logs as sensitive. The [PodMonitor](podmonitor.yaml)
+keeps request and error counts. In Grafana, check
+`sum by (status_code) (increase(api_s3_error_counter[5m]))`.
+
+### After a rebuild or restore
+
+- **Garage** — Restore the data before running `--apply`. On a fresh
+  cluster the command can recreate the bucket and import the saved key.
+  It cannot recover files. Postgres can contain newer attachment rows
+  than the weekly Garage backup. Open recent attachments to check for
+  missing files and recover those from their originals.
+- **Kaneo namespace** — Reloader can miss the initial creation of a
+  populated Secret. If the Secret has seven fields but uploads stay off,
+  run `kubectl -n kaneo rollout restart deployment/kaneo` and check
+  `/api/config` again.
+- **Deleted Garage key** — Garage remembers deleted IDs and can refuse
+  `ImportKey`. First confirm the deletion was accidental. Create a new
+  `kaneo` key with only Read and Write on `kaneo-uploads`. Store its
+  `access-key-id` and `pending-secret` together in a new version of
+  `kv/kaneo/s3-uploads`. Run `--apply` to verify the grant before publishing
+  the replacement. Preserve Vault history.
 
 ## Capacity
 
@@ -164,6 +228,9 @@ Change the size in statefulset.yaml too, for the next fresh cluster: a
 volumeClaimTemplate is only read when a PVC is created.
 
 ## Bringing it up (and the one-time move from the single node)
+
+For [Kaneo uploads](#kaneo-uploads), run the separate provisioning
+command after the layout is healthy. `garage-init.sh` leaves uploads optional.
 
 Argo replaces the single-node StatefulSet and switches the `garage`
 Service to the new pods when this PR merges. Perform this cutover while

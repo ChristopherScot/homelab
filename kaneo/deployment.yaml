@@ -15,13 +15,18 @@ metadata:
   namespace: kaneo
   labels:
     app: kaneo
+  annotations:
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: 1
-  # Single RWO-free deployment, but the API holds a DB connection pool and
-  # a websocket hub; rolling two copies over each other briefly doubles
-  # both for no benefit at this size.
+  # Keep the board available while the replacement passes /api/health.
+  # Both versions briefly share Postgres. Check migration compatibility
+  # before upgrading Kaneo.
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: kaneo
@@ -42,6 +47,12 @@ spec:
           ports:
             - name: http
               containerPort: 5173
+          # The endpoint and bucket alone would enable Kaneo's AWS credential
+          # discovery. Project the entire upload configuration together.
+          envFrom:
+            - secretRef:
+                name: garage-s3-kaneo-uploads
+                optional: true
           env:
             # Public URL. The app builds absolute links (invites, OAuth
             # redirects, email assets) from this, so it must be the name
@@ -142,9 +153,8 @@ spec:
           volumeMounts:
             # nginx and the entrypoint's env.sh rewrite config under
             # /etc/nginx and /usr/share/nginx/html at start, and TMPDIR
-            # points at /var/lib/kaneo/tmp. emptyDir rather than a PVC:
-            # none of it survives a restart by design, the durable state
-            # is all in Postgres.
+            # points at /var/lib/kaneo/tmp. These files are disposable.
+            # Postgres stores the board and Garage stores attachments.
             - { name: tmp, mountPath: /var/lib/kaneo }
             - { name: nginx-cache, mountPath: /var/cache/nginx }
             - { name: nginx-run, mountPath: /run }

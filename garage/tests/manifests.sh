@@ -82,10 +82,15 @@ expect "init script default StatefulSet name" \
   "$(sed -n 's/^STS="\${GARAGE_STS:-\(.*\)}"$/\1/p' "$init")" "$(q $sts StatefulSet .metadata.name)"
 expect "init script reads each node's capacity from a PVC (the one declaration)" \
   "$(grep -c '{.status.capacity.storage}' "$init")" 1
-expect "an exported empty GARAGE_KEY_*_SECRET disables import (cluster-smoke.sh relies on it)" \
-  "$(grep -c '_SECRET-claude-pods/' "$init")" 2
+expect "an exported empty GARAGE_KEY_*_SECRET disables import on every key (cluster-smoke.sh relies on it)" \
+  "$(grep -c '^KEY_[A-Z]*_SECRET="\${GARAGE_KEY_[A-Z]*_SECRET-' "$init")" \
+  "$(grep -c '^KEY_[A-Z]*_SECRET=' "$init")"
 
 # --- readiness is garage's own health, and the S3 Service follows it -----
+expect "recheck the signed URL log filter and discovery delay on Garage upgrades" \
+  "$(q $sts StatefulSet '.spec.template.spec.containers[0].image')" dxflrs/garage:v2.5.0
+expect "allow one discovery cycle and status exchange before the next replacement" \
+  "$(q $sts StatefulSet '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds >= 70')" true
 expect "readiness probes /health" \
   "$(q $sts StatefulSet '.spec.template.spec.containers[0].readinessProbe.httpGet.path')" /health
 expect "readiness probes the admin port" \
@@ -221,6 +226,68 @@ expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-
   "$(printf '%s\n' "$scope" | grep -c .)" 22
 expect "the image is the version the scope was counted from (bump it: re-check the declared scope, then this)" \
   "$(q $ui Deployment '.spec.template.spec.containers[0].image')" khairul169/garage-webui:1.1.0
+
+# --- browser uploads: Kaneo signs URLs for the S3 Ingress
+s3="s3-ingress.yaml"
+kdep=../kaneo/deployment.yaml
+kes=../kaneo/externalsecret.yaml
+upload_secret=garage-s3-kaneo-uploads
+plan="$(python3 "$dir/../bootstrap/provision.py" kaneo-uploads)" || exit 1
+template="$(q "$kes" ExternalSecret '.spec.target.template.templateFrom[0].literal' "$upload_secret")"
+expect "an absent Vault path still creates the Secret for Reloader" \
+  "$(q "$kes" ExternalSecret .spec.target.deletionPolicy "$upload_secret")" Merge
+expect "the template reads the published Vault pair, never pending-secret" \
+  "$(sed -n 's/.*index \. "\([^"]*\)".*/\1/p' <<<"$template" | sort | paste -sd ' ' -)" \
+  "$(jq -r '.fields | sort | join(" ")' <<<"$plan")"
+# The template only interpolates the credentials. Read its literal settings.
+upload_setting() { sed -n "s/^$1: \"\(.*\)\"$/\1/p" <<<"$template"; }
+s3_host="$(q $s3 Ingress '.spec.rules[0].host')"
+expect "signed URLs stay out of ingress access logs" \
+  "$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/enable-access-log"]')" false
+garage_log="$(q $sts StatefulSet '.spec.template.spec.containers[0].env[] | select(.name == "RUST_LOG").value')"
+expect "Garage suppresses its full-URI request logger" \
+  "$(grep -c 'garage_api_common::generic_server=error' <<<"$garage_log")" 1
+expect "Kaneo signs upload URLs for the host the S3 Ingress serves" \
+  "$(upload_setting S3_ENDPOINT)" "https://$s3_host"
+expect "the S3 Ingress has a certificate for that host" "$(q $s3 Ingress '.spec.tls[0].hosts[0]')" "$s3_host"
+expect "the S3 Ingress is on the LAN controller, like the console" \
+  "$(q $s3 Ingress .spec.ingressClassName)" "$(q $ui Ingress .spec.ingressClassName)"
+expect "the S3 Ingress reaches the garage Service's S3 port" \
+  "$(q $s3 Ingress '.spec.rules[0].http.paths[0].backend.service | .name + ":" + .port.name')" \
+  "$(q $cm Service .metadata.name garage):s3"
+expect "the LAN ingress declares just the path-style uploads prefix" \
+  "$(q $s3 Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" \
+  "/$(upload_setting S3_BUCKET)/ Prefix"
+expect "Kaneo uses path-style URLs, which that path rule assumes" "$(upload_setting S3_FORCE_PATH_STYLE)" true
+expect "no Authelia on the S3 Ingress (the signed URL is the credential; a login redirect breaks the PUT)" \
+  "$(q $s3 Ingress '.metadata.annotations | has("nginx.ingress.kubernetes.io/auth-url")')" false
+expect "CORS is on and admits exactly Kaneo's origin" \
+  "$(q $s3 Ingress '.metadata.annotations | .["nginx.ingress.kubernetes.io/enable-cors"] + " " + .["nginx.ingress.kubernetes.io/cors-allow-origin"]')" \
+  "true $(q "$kdep" Deployment '.spec.template.spec.containers[0].env[] | select(.name == "KANEO_CLIENT_URL").value')"
+expect "CORS admits the PUT the browser makes" \
+  "$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/cors-allow-methods"]' | grep -cw PUT)" 1
+body="$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-body-size"]')"
+expect "the S3 Ingress admits exactly what Kaneo admits (nginx's m is MiB)" \
+  "$(( ${body%m} * 1024 * 1024 ))" "$(upload_setting S3_MAX_IMAGE_UPLOAD_BYTES)"
+expect "Kaneo names garage.toml's region" "$(upload_setting S3_REGION)" "$(tomlval s3_region)"
+# Removing envFrom is the rollback for uploads.
+if [ "$(q "$kdep" Deployment '.spec.template.spec.containers[0] | has("envFrom")')" = true ]; then
+  expect "an absent S3 secret cannot prevent startup" \
+    "$(q "$kdep" Deployment '.spec.template.spec.containers[0].envFrom[].secretRef | select(.optional == true).name')" \
+    "$(q "$kes" ExternalSecret .spec.target.name "$upload_secret")"
+fi
+expect "Kaneo has no unconditional S3 settings" \
+  "$(q "$kdep" Deployment '.spec.template.spec.containers[0].env[].name' | grep -c '^S3_')" 0
+expect "Kaneo keeps the old pod available through a rollout" \
+  "$(q "$kdep" Deployment '.spec.strategy.rollingUpdate.maxUnavailable')" 0
+expect "the operator provisions Kaneo's bucket and Vault path" \
+  "$(jq -r '.bucket + " " + .key' <<<"$plan")" \
+  "$(upload_setting S3_BUCKET) $(q "$kes" ExternalSecret '.spec.dataFrom[0].extract.key' "$upload_secret")"
+dns="$(q ../coredns-custom/configmap.yaml ConfigMap '.data["garage-s3.server"]')"
+expect "in-cluster lookups of the S3 host land on the LAN controller (Kaneo's API verifies uploads through it)" \
+  "$(grep -c "rewrite name $s3_host ingress-nginx-controller.ingress-nginx.svc.cluster.local" <<<"$dns")" 1
+expect "and CoreDNS answers for that host (the zone line, not just the rewrite)" \
+  "$(grep -c "^$s3_host:53 {" <<<"$dns")" 1
 
 if [ "$fails" -gt 0 ]; then echo "FAIL: $fails invariant(s) broken"; exit 1; fi
 echo "PASS: garage manifests keep their redundancy invariants"

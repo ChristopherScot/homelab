@@ -21,19 +21,21 @@ garage key  ──►  Vault kv path  ──►  Vault policy  ──►  Extern
 
 | Layer | Declared in | Who runs it |
 |---|---|---|
-| key, bucket, grant | `bootstrap/garage-init.sh` | a human, once per cluster |
-| secret value | `vault kv put kv/garage/<key>` | a human, once per key |
+| key, bucket, grant | `bootstrap/garage-init.sh` or `bootstrap/provision.py` for Kaneo | a human, once per cluster |
+| secret value | `vault kv put kv/garage/<key>` or the Kaneo setup command | a human, once per key |
 | which role may read it | `bootstrap/vault-policies.sh` | a human, re-runnable |
-| projection into a namespace | `<app>/secrets.yaml` ExternalSecret | Argo |
+| projection into a namespace | `<app>/secrets.yaml` (or `externalsecret.yaml`) ExternalSecret | Argo |
 | use | `envFrom: secretRef` on the pod | Argo |
 
 The first three are not Kubernetes objects, so Argo does not reconcile
 them and no diff shows them. That is why they are scripts in git rather
 than commands in a terminal: re-running the script is how you reconcile.
 
-The Vault path is named after the key's purpose, not the consumer:
+Name keys under `kv/garage` for their purpose.
 `kv/garage/s3-reference` is "the read key for reference material",
 which happens to be used by claude-pods today.
+Kaneo keeps its upload key under `kv/kaneo` so its existing Vault policy
+can read the key without a new grant.
 
 ## Today
 
@@ -43,16 +45,17 @@ which happens to be used by claude-pods today.
 | `claude-seed` | RW on `claude-reference` | `kv/garage/s3-seed` | `claude-pods/garage-s3-seed` | the seed Job, run by hand |
 | `verdaccio` | RW on `npm-cache` | `kv/garage/s3-npm-cache` | `verdaccio/garage-s3-npm-cache` | the Verdaccio npm cache |
 | `athens` | RW on `go-modules` | `kv/garage/s3-go-modules` | `athens/garage-s3-go-modules` | the Athens Go module cache |
+| `kaneo` | RW on `kaneo-uploads` | `kv/kaneo/s3-uploads` | `kaneo/garage-s3-kaneo-uploads` | Kaneo task attachments |
 
-`verdaccio` and `athens` are the unattended Write keys: a read-through
-cache has to write what it fetches, and everything in `npm-cache` and
-`go-modules` can be fetched again upstream, so a key that corrupts its
-bucket costs a slow refill, not lost data.
+Give background workers Read on shared reference material. Only the
+manually started seed Job mounts the Write key, so a worker cannot
+overwrite the books every worker boots from. The `verdaccio` and
+`athens` caches write to their own buckets and can refill from upstream.
 
-The split is the house pattern: whatever runs unattended gets Read, and
-the Write key is only ever mounted by the one Job a human starts. A
-buggy or compromised worker cannot overwrite the books every other
-worker boots from.
+[Kaneo's setup command](README.md#kaneo-uploads) manages its bucket and
+key together. It uses the existing `kaneo` policy. Garage's Write
+permission includes deletion. Keep this key limited to the uploads
+bucket because the attachments cannot be refetched like cache entries.
 
 The UI uses a separate Garage admin API token. Its
 [approval command](README.md#approve-the-credential-before-the-first-merge)
@@ -64,6 +67,10 @@ UI grant itself full access. External Secrets projects
 The UI can see every bucket and key, so the Ingress requires admin 2FA.
 
 ## Walkthrough: a new service that needs its own bucket
+
+Use `garage-init.sh` for credentials required at bootstrap. It rejects
+an empty Secret. Optional uploads use [provision.py](README.md#kaneo-uploads)
+so Kaneo can start with an empty Secret and enable storage later.
 
 Say `paperless` wants to archive exports to S3.
 
@@ -157,8 +164,8 @@ grants. Nothing in Vault changes.
   not separate prefixes.
 - **Bucket policies, conditions, temporary credentials.** None. The
   Kubernetes namespace is the trust boundary: anyone who can read Secrets
-  in `claude-pods` holds `claude-worker`. Keep the Write key out of
-  namespaces where unattended things run.
+  in `claude-pods` can read both the worker and seed keys. Keep the seed
+  key out of worker pods and deny those pods access to the Secrets API.
 - **Owner** lets a key change bucket settings (website, quotas). No pod
   needs it; the garage CLI from inside a pod is the admin path.
 
