@@ -87,6 +87,10 @@ expect "an exported empty GARAGE_KEY_*_SECRET disables import on every key (clus
   "$(grep -c '^KEY_[A-Z]*_SECRET=' "$init")"
 
 # --- readiness is garage's own health, and the S3 Service follows it -----
+expect "recheck the signed URL log filter and discovery delay on Garage upgrades" \
+  "$(q $sts StatefulSet '.spec.template.spec.containers[0].image')" dxflrs/garage:v2.5.0
+expect "allow one discovery cycle and status exchange before the next replacement" \
+  "$(q $sts StatefulSet '.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds >= 70')" true
 expect "readiness probes /health" \
   "$(q $sts StatefulSet '.spec.template.spec.containers[0].readinessProbe.httpGet.path')" /health
 expect "readiness probes the admin port" \
@@ -223,13 +227,18 @@ expect "the scope list still has the 22 calls counted from the 1.1.0 source (re-
 expect "the image is the version the scope was counted from (bump it: re-check the declared scope, then this)" \
   "$(q $ui Deployment '.spec.template.spec.containers[0].image')" khairul169/garage-webui:1.1.0
 
-# --- browser uploads: Kaneo signs URLs for the S3 Ingress, and only its bucket is on it
+# --- browser uploads: Kaneo signs URLs for the S3 Ingress
 s3="s3-ingress.yaml"
 kdep=../kaneo/deployment.yaml
 kes=../kaneo/externalsecret.yaml
 upload_secret=garage-s3-kaneo-uploads
 plan="$(python3 "$dir/../bootstrap/provision.py" kaneo-uploads)" || exit 1
 template="$(q "$kes" ExternalSecret '.spec.target.template.templateFrom[0].literal' "$upload_secret")"
+expect "an absent Vault path still creates the Secret for Reloader" \
+  "$(q "$kes" ExternalSecret .spec.target.deletionPolicy "$upload_secret")" Merge
+expect "the template reads the published Vault pair, never pending-secret" \
+  "$(sed -n 's/.*index \. "\([^"]*\)".*/\1/p' <<<"$template" | sort | paste -sd ' ' -)" \
+  "access-key-id secret-access-key"
 # The template only interpolates the credentials. Read its literal settings.
 upload_setting() { sed -n "s/^$1: \"\(.*\)\"$/\1/p" <<<"$template"; }
 s3_host="$(q $s3 Ingress '.spec.rules[0].host')"
@@ -246,7 +255,7 @@ expect "the S3 Ingress is on the LAN controller, like the console" \
 expect "the S3 Ingress reaches the garage Service's S3 port" \
   "$(q $s3 Ingress '.spec.rules[0].http.paths[0].backend.service | .name + ":" + .port.name')" \
   "$(q $cm Service .metadata.name garage):s3"
-expect "only the uploads bucket's objects are exposed (path-style URLs; the slash keeps /<bucket>-other out)" \
+expect "the LAN ingress declares just the path-style uploads prefix" \
   "$(q $s3 Ingress '.spec.rules[0].http.paths | map(.path + " " + .pathType) | join(",")')" \
   "/$(upload_setting S3_BUCKET)/ Prefix"
 expect "Kaneo uses path-style URLs, which that path rule assumes" "$(upload_setting S3_FORCE_PATH_STYLE)" true
@@ -261,9 +270,12 @@ body="$(q $s3 Ingress '.metadata.annotations["nginx.ingress.kubernetes.io/proxy-
 expect "the S3 Ingress admits exactly what Kaneo admits (nginx's m is MiB)" \
   "$(( ${body%m} * 1024 * 1024 ))" "$(upload_setting S3_MAX_IMAGE_UPLOAD_BYTES)"
 expect "Kaneo names garage.toml's region" "$(upload_setting S3_REGION)" "$(tomlval s3_region)"
-expect "an absent S3 secret cannot prevent startup" \
-  "$(q "$kdep" Deployment '.spec.template.spec.containers[0].envFrom[].secretRef | select(.optional == true).name')" \
-  "$(q "$kes" ExternalSecret .spec.target.name "$upload_secret")"
+# Removing envFrom is the rollback for uploads.
+if [ "$(q "$kdep" Deployment '.spec.template.spec.containers[0] | has("envFrom")')" = true ]; then
+  expect "an absent S3 secret cannot prevent startup" \
+    "$(q "$kdep" Deployment '.spec.template.spec.containers[0].envFrom[].secretRef | select(.optional == true).name')" \
+    "$(q "$kes" ExternalSecret .spec.target.name "$upload_secret")"
+fi
 expect "Kaneo has no unconditional S3 settings" \
   "$(q "$kdep" Deployment '.spec.template.spec.containers[0].env[].name' | grep -c '^S3_')" 0
 expect "Kaneo keeps the old pod available through a rollout" \

@@ -81,7 +81,9 @@ spec:
             - name: admin
               containerPort: 3903
           env:
-            # The HTTP request logger includes temporary S3 signatures in URLs.
+            # Garage 2.5 logs the full signed URI even on 5xx (warn).
+            # This hides HTTP errors for all buckets. See podmonitor.yaml
+            # for request and error counts without signatures.
             - name: RUST_LOG
               value: "garage=info,garage_api_common::generic_server=error"
             # The secret comes from Vault via ExternalSecret rather than
@@ -119,6 +121,8 @@ spec:
             # A restarted member can report quorum before its peers have
             # learned its new IP. Allow one discovery cycle (60s) and one
             # status exchange (10s) before the next pod can be replaced.
+            # See Garage v2.5 src/rpc/system.rs. On k3s 1.30, Parallel
+            # updates check Ready and can advance before minReadySeconds.
             initialDelaySeconds: 70
             httpGet:
               path: /health

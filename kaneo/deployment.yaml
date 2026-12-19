@@ -20,6 +20,8 @@ metadata:
 spec:
   replicas: 1
   # Keep the board available while the replacement passes /api/health.
+  # Both versions briefly share Postgres. Check migration compatibility
+  # before upgrading Kaneo.
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -151,9 +153,8 @@ spec:
           volumeMounts:
             # nginx and the entrypoint's env.sh rewrite config under
             # /etc/nginx and /usr/share/nginx/html at start, and TMPDIR
-            # points at /var/lib/kaneo/tmp. emptyDir rather than a PVC:
-            # none of it survives a restart by design, the durable state
-            # is all in Postgres.
+            # points at /var/lib/kaneo/tmp. These files are disposable.
+            # Postgres stores the board and Garage stores attachments.
             - { name: tmp, mountPath: /var/lib/kaneo }
             - { name: nginx-cache, mountPath: /var/cache/nginx }
             - { name: nginx-run, mountPath: /run }

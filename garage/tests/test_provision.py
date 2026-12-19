@@ -232,6 +232,12 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.writes, ["CreateBucket", "AllowBucketKey", "publish"])
         self.assertEqual(self.saved["data"]["secret-access-key"], self.key["secretAccessKey"])
 
+    def test_import_failure_names_operation_without_revealing_input(self):
+        error = self.assertRaisesRegex(provision.Failure, "Garage ImportKey failed")
+        with patch.object(provision, "run", side_effect=provision.Failure(SECRET)), error as failure:
+            self.target.garage("ImportKey", secretAccessKey=SECRET)
+        self.assertNotIn(SECRET, str(failure.exception))
+
     def test_rejects_shared_bucket_and_excess_permissions(self):
         self.reconcile()
         self.writes.clear()

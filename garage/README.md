@@ -131,9 +131,10 @@ Garage's and not Longhorn's. What it buys, by event:
 | One node's disk lost | Node comes back as a stranger; re-admit it (below), Garage re-replicates | yes | yes |
 | A fourth k8s node added | Existing volumes retain their host affinity; Garage remains on its original three nodes | yes | yes |
 
-The first readiness probe waits 70 seconds for peer discovery and
-status exchange. This spaces out rolling updates. After a whole-house
-restart the pods start in parallel, so the delay applies once.
+The first readiness probe waits 70 seconds for [peer discovery and
+status exchange](https://github.com/deuxfleurs-org/garage/blob/v2.5.0/src/rpc/system.rs#L39-L40).
+This spaces out rolling updates. After a whole-house restart the pods
+start in parallel, so the delay applies once.
 
 Both `metadata_fsync` and `data_fsync` are on, because the nodes share
 one mains supply and "a node lost power" is usually all of them.
@@ -170,23 +171,46 @@ a Vault login.
 This creates a private bucket and a read/write key for that bucket alone.
 It uses the existing Kaneo policy and stores the pair at
 `kv/kaneo/s3-uploads`. The key stays pending until Garage confirms the
-grant. Repeat the command after an interruption or a Garage rebuild to
-reuse the saved key. Use `--check` to verify it without making changes.
+grant. Repeat the command after an interruption to reuse the saved key.
+Use `--check` to verify the key and its grant without making changes.
 
 [External Secrets](../kaneo/externalsecret.yaml) checks Vault every
-minute. Reloader rolls Kaneo when the pair appears or changes. Check
-`/api/config` for `hasImageUploads: true` after the rollout. If it stays
-false after the Secret has all seven fields, Reloader may have missed
-the update. Run `kubectl -n kaneo rollout restart deployment/kaneo`.
+minute. Reloader rolls Kaneo when the Secret changes. Check
+`/api/config` for `hasImageUploads: true` after the rollout.
 Upload an image to a test ticket and open it again to confirm access.
-To disable uploads, remove the optional `envFrom` and its matching check
-in `garage/tests/manifests.sh` together. Existing attachments will be
+To disable uploads, remove the optional `envFrom` from
+[`kaneo/deployment.yaml`](../kaneo/deployment.yaml). Existing attachments will be
 unavailable until storage is reconnected. Keep the bucket and key.
 
 Kaneo signs a PUT URL for the browser. The [LAN ingress](s3-ingress.yaml)
-permits the Kaneo origin and routes only `/kaneo-uploads/`.
+sets CORS for Kaneo and routes the `/kaneo-uploads/` prefix.
+Garage checks the signature and bucket grant on each request. Treat the
+prefix as routing only.
 [CoreDNS](../coredns-custom/configmap.yaml) sends Kaneo's own requests for
 the same HTTPS host to the in-cluster controller.
+
+Garage includes the signed URL even in HTTP error logs. We suppress
+those logs across all buckets and disable ingress access logs. Treat
+ingress error logs as sensitive. The [PodMonitor](podmonitor.yaml)
+keeps request and error counts. In Grafana, check
+`sum by (status_code) (increase(api_s3_error_counter[5m]))`.
+
+### After a rebuild or restore
+
+- **Garage** — Restore the data before running `--apply`. On a fresh
+  cluster the command can recreate the bucket and import the saved key.
+  It cannot recover files. Postgres can contain newer attachment rows
+  than the weekly Garage backup. Open recent attachments to check for
+  missing files and recover those from their originals.
+- **Kaneo namespace** — Reloader can miss the initial creation of a
+  populated Secret. If the Secret has seven fields but uploads stay off,
+  run `kubectl -n kaneo rollout restart deployment/kaneo` and check
+  `/api/config` again.
+- **Deleted Garage key** — Garage remembers deleted IDs and can refuse
+  `ImportKey`. First confirm the deletion was accidental. Create a new
+  `kaneo` key with only Read and Write on `kaneo-uploads`. Store its
+  `access-key-id` and `secret-access-key` together in a new version of
+  `kv/kaneo/s3-uploads`, then run `--check`. Preserve Vault history.
 
 ## Capacity
 
@@ -203,6 +227,9 @@ Change the size in statefulset.yaml too, for the next fresh cluster: a
 volumeClaimTemplate is only read when a PVC is created.
 
 ## Bringing it up (and the one-time move from the single node)
+
+For [Kaneo uploads](#kaneo-uploads), run the separate provisioning
+command after the layout is healthy. `garage-init.sh` leaves uploads optional.
 
 Argo replaces the single-node StatefulSet and switches the `garage`
 Service to the new pods when this PR merges. Perform this cutover while
