@@ -90,7 +90,7 @@ spec:
                   "type": "auto"
                 },
                 "filterable": false,
-                "minWidth": 62
+                "minWidth": 132
               },
               "decimals": 0
             },
@@ -463,14 +463,13 @@ spec:
             },
             "textMode": "value_and_name",
             "text": {
-              "titleSize": 13,
-              "valueSize": 28
+              "titleSize": 13
             },
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
             "wideLayout": false,
-            "orientation": "horizontal"
+            "orientation": "vertical"
           },
           "transformations": []
         },
@@ -568,14 +567,13 @@ spec:
             },
             "textMode": "value_and_name",
             "text": {
-              "titleSize": 13,
-              "valueSize": 28
+              "titleSize": 13
             },
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
             "wideLayout": false,
-            "orientation": "horizontal"
+            "orientation": "vertical"
           },
           "transformations": []
         },
@@ -673,14 +671,13 @@ spec:
             },
             "textMode": "value_and_name",
             "text": {
-              "titleSize": 13,
-              "valueSize": 28
+              "titleSize": 13
             },
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
             "wideLayout": false,
-            "orientation": "horizontal"
+            "orientation": "vertical"
           },
           "transformations": []
         },
@@ -778,14 +775,13 @@ spec:
             },
             "textMode": "value_and_name",
             "text": {
-              "titleSize": 13,
-              "valueSize": 28
+              "titleSize": 13
             },
             "colorMode": "value",
             "graphMode": "none",
             "justifyMode": "center",
             "wideLayout": false,
-            "orientation": "horizontal"
+            "orientation": "vertical"
           },
           "transformations": []
         },
@@ -1140,7 +1136,7 @@ spec:
                   "type": "auto"
                 },
                 "filterable": false,
-                "minWidth": 62
+                "minWidth": 106
               },
               "decimals": 0
             },
@@ -1345,7 +1341,7 @@ spec:
                   "type": "auto"
                 },
                 "filterable": false,
-                "minWidth": 62
+                "minWidth": 148
               },
               "decimals": 0
             },
