@@ -65,7 +65,7 @@ spec:
       execErrState: OK
       labels: { component: cnpg, severity: warning }
       annotations:
-        summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.cnpg_cluster }} hasn't successfully backed up in {{ printf \"%.1f\" (div $values.A.Value 3600) }} hours"
+        summary: "CNPG cluster {{ $labels.namespace }}/{{ $labels.cnpg_cluster }} hasn't successfully backed up in {{ humanizeDuration $values.A.Value }}"
         description: "The most recent successful base backup for CNPG cluster {{ $labels.namespace }}/{{ $labels.cnpg_cluster }} is over 36 hours old. Check `kubectl -n {{ $labels.namespace }} get backup.postgresql.cnpg.io` for the most recent Backup CR status, and `kubectl -n {{ $labels.namespace }} logs {{ $labels.cnpg_cluster }}-1 -c postgres | grep -iE 'barman|backup'` for the underlying error. Continuous WAL archiving is independent of this and typically still working."
       data:
         - refId: A

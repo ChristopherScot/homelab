@@ -24,7 +24,7 @@ spec:
       execErrState: OK
       labels: { component: certs, severity: warning }
       annotations:
-        summary: "Cert {{ $labels.namespace }}/{{ $labels.name }} expires in {{ printf \"%.1f\" (div $values.A.Value 86400) }} days"
+        summary: "Cert {{ $labels.namespace }}/{{ $labels.name }} expires in {{ humanizeDuration $values.A.Value }}"
         description: "cert-manager's Certificate {{ $labels.namespace }}/{{ $labels.name }} has less than 7 days until expiration. cert-manager should have already tried to renew (renew triggers at 2/3 lifetime); if the cert is still this close to expiry, renewal is failing. Check `kubectl -n {{ $labels.namespace }} describe certificate {{ $labels.name }}` and the paired CertificateRequest for the ACME error."
       data:
         - refId: A
