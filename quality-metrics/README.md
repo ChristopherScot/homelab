@@ -58,7 +58,7 @@ The shared VictoriaMetrics service accepts requests from other workloads in the 
 3. Have the Vault administrator apply the reviewed `quality-metrics` policy and Kubernetes role from `bootstrap/vault-policies.sh`.
 4. Sync the `quality-metrics` Argo CD application manually. Confirm that the external secret is ready. Check the first job's saved and sent counts.
 
-The dashboard syncs with the existing monitoring application. The collector needs a manual sync for each deployment. After deployment, the job runs every 15 minutes. It downloads reports for successful pushes from the last 30 days.
+The dashboard syncs with the existing monitoring application. The collector needs a manual sync for each deployment. After deployment, the job runs at the start of each hour. It downloads reports for successful pushes from the last 30 days.
 
 Grafana orders measurements by workflow creation time. For two runs of one app in the same second, the collector keeps both reports in the archive. It publishes the higher run ID if both arrive together. If one point already exists, it keeps that point. Grafana calculates changes from the stored points.
 

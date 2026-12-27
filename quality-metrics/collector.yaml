@@ -16,7 +16,7 @@ kind: CronJob
 metadata:
   name: quality-metrics
 spec:
-  schedule: "*/15 * * * *"
+  schedule: "0 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
