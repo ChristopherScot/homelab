@@ -45,8 +45,8 @@
 # web_ui_session_timeout is one hour, and it bounds memory use. Clients on
 # localhost and 10.42.0.0/16 bypass the login, so each request they send
 # without a cookie starts a new session. After a torrents/info call, a
-# session holds about 300KB until it expires. Sonarr, Radarr and Readarr
-# poll all day, so a long timeout fills the 2Gi container limit.
+# session holds about 300KB until it expires. Some clients poll all day, so
+# a long timeout fills the 2Gi container limit.
 #
 # listen_port is deliberately NOT authoritative here. The GSP docker-mod
 # (see deployment.yaml) polls gluetun and rewrites it whenever Proton
