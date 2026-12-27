@@ -76,6 +76,9 @@ metadata:
   name: victoria-metrics
   namespace: monitoring
 spec:
+  # Pinned: the gluetun-qbit-prowlarr pod reaches this Service by IP through
+  # hostAliases, because its DNS does not resolve cluster names.
+  clusterIP: 10.43.81.138
   selector:
     app: victoria-metrics
   ports:
