@@ -39,6 +39,9 @@ spec:
   instanceSelector:
     matchLabels:
       dashboards: local
+  datasources:
+    - inputName: DS_LOKI
+      datasourceName: Loki
   grafanaCom:
     id: 13639
     revision: 2
