@@ -1,0 +1,78 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: quality-metrics
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: quality-metrics
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 720
+      template:
+        metadata:
+          labels:
+            app: quality-metrics
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: collect
+              image: python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+              command: [python3, -B, /app/collect.py]
+              args:
+                - --public-repos-only
+                - --installation
+                - /github
+                - --archive
+                - /archive
+                - --retain-days
+                - "180"
+                - --victoria-url
+                - http://victoria-metrics.monitoring.svc.cluster.local:8428
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 20m, memory: 48Mi}
+                limits: {cpu: "1", memory: 512Mi}
+              volumeMounts:
+                - {name: archive, mountPath: /archive}
+                - {name: code, mountPath: /app, readOnly: true}
+                - {name: github, mountPath: /github, readOnly: true}
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: quality-metrics
+            - name: code
+              configMap:
+                name: quality-metrics
+            - name: github
+              secret:
+                secretName: quality-metrics-github
+                defaultMode: 0440

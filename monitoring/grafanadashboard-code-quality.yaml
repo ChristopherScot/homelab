@@ -1,0 +1,1631 @@
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: code-quality
+  namespace: monitoring
+spec:
+  resyncPeriod: 5m
+  instanceSelector:
+    matchLabels:
+      dashboards: local
+  json: |-
+    {
+      "uid": "code-quality",
+      "title": "Code quality",
+      "description": "Test coverage, complexity and maintainability by repository and application.",
+      "tags": [
+        "quality",
+        "ci"
+      ],
+      "editable": true,
+      "schemaVersion": 41,
+      "timezone": "browser",
+      "refresh": "5m",
+      "time": {
+        "from": "now-30d",
+        "to": "now"
+      },
+      "graphTooltip": 1,
+      "templating": {
+        "list": [
+          {
+            "name": "repo",
+            "label": "Repository",
+            "type": "query",
+            "query": "query_result(max by (repo) (last_over_time(code_quality_report_timestamp_seconds[30d])))",
+            "definition": "query_result(max by (repo) (last_over_time(code_quality_report_timestamp_seconds[30d])))",
+            "regex": "/repo=\"([^\"]+)\"/",
+            "refresh": 2,
+            "sort": 1,
+            "datasource": {
+              "type": "prometheus",
+              "uid": "grafanacloud-prom"
+            },
+            "includeAll": false,
+            "multi": false,
+            "hide": 0,
+            "options": []
+          },
+          {
+            "name": "app",
+            "label": "Application",
+            "type": "query",
+            "query": "query_result(max by (app) (last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\"}[30d])))",
+            "definition": "query_result(max by (app) (last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\"}[30d])))",
+            "regex": "/app=\"([^\"]+)\"/",
+            "refresh": 2,
+            "sort": 1,
+            "datasource": {
+              "type": "prometheus",
+              "uid": "grafanacloud-prom"
+            },
+            "includeAll": false,
+            "multi": false,
+            "hide": 0,
+            "options": []
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "title": "Applications · latest on the default branch",
+          "type": "table",
+          "description": "Select an application to inspect its functions. Each row uses the latest measurement for that app in the last 30 days. Open the workflow for the full report.",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 24,
+            "h": 9
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": false,
+                "minWidth": 132
+              },
+              "decimals": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Application"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Show app",
+                        "url": "/d/code-quality/code-quality?var-repo=${repo:percentencode}&var-app=${__value.raw:percentencode}&${__url_time_range}",
+                        "targetBlank": false
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 210
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Coverage"
+                },
+                "properties": [
+                  {
+                    "id": "decimals",
+                    "value": 2
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 100
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 146
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "gauge",
+                      "mode": "basic",
+                      "valueDisplayMode": "text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "blue"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Unit"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 104
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Measured"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dateTimeFromNow"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 128
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Workflow"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open report",
+                        "url": "https://github.com/${repo:raw}/actions/runs/${__value.raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 130
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Peak cyclomatic"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Peak cognitive"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "purple"
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * topk by (app) (1, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            },
+            {
+              "refId": "B",
+              "expr": "max by (app) (last_over_time(code_quality_coverage_percent{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            },
+            {
+              "refId": "C",
+              "expr": "max by (app) (last_over_time(code_quality_cyclomatic_max{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            },
+            {
+              "refId": "D",
+              "expr": "max by (app) (last_over_time(code_quality_cognitive_max{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            },
+            {
+              "refId": "E",
+              "expr": "max by (app) (last_over_time(code_quality_long_functions{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            },
+            {
+              "refId": "F",
+              "expr": "max by (app) (last_over_time(code_quality_functions{repo=\"$repo\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [
+              {
+                "displayName": "Application",
+                "desc": false
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "joinByField",
+              "options": {
+                "byField": "app",
+                "mode": "outerTabular"
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "app",
+                    "Value #B",
+                    "unit",
+                    "Value #C",
+                    "Value #D",
+                    "Value #E",
+                    "Value #F",
+                    "Value #A",
+                    "run"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "app": 0,
+                  "Value #B": 1,
+                  "unit": 2,
+                  "Value #C": 3,
+                  "Value #D": 4,
+                  "Value #E": 5,
+                  "Value #F": 6,
+                  "Value #A": 7,
+                  "run": 8
+                },
+                "renameByName": {
+                  "app": "Application",
+                  "Value #B": "Coverage",
+                  "unit": "Unit",
+                  "Value #C": "Peak cyclomatic",
+                  "Value #D": "Peak cognitive",
+                  "Value #E": "Over 50 lines",
+                  "Value #F": "Functions",
+                  "Value #A": "Measured",
+                  "run": "Workflow"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Coverage",
+          "type": "stat",
+          "description": "Change compares the two latest reports in the last 30 days. Both reports must use the same analyzer and coverage unit. Coverage changes use percentage points.",
+          "gridPos": {
+            "x": 0,
+            "y": 9,
+            "w": 6,
+            "h": 3
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 2,
+              "noValue": "—",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Change"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "suffix: pp"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "red",
+                          "value": null
+                        },
+                        {
+                          "color": "text",
+                          "value": 0
+                        },
+                        {
+                          "color": "green",
+                          "value": 0.001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_coverage_percent{repo=\"$repo\",app=\"$app\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Latest"
+            },
+            {
+              "refId": "B",
+              "expr": "round(idelta(code_quality_coverage_percent{repo=\"$repo\",app=\"$app\"}[30d]),0.01) and (count_over_time(code_quality_coverage_percent{repo=\"$repo\",app=\"$app\"}[30d]) > 1) and on(repo,app) (count by(repo,app,unit,analyzer) (topk by (app) (2, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))) == 2)",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Change"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 13
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": false,
+            "orientation": "vertical"
+          },
+          "transformations": []
+        },
+        {
+          "id": 3,
+          "title": "Peak cyclomatic",
+          "type": "stat",
+          "description": "Change compares the two latest reports in the last 30 days. Both reports must use the same analyzer and coverage unit. Coverage changes use percentage points.",
+          "gridPos": {
+            "x": 6,
+            "y": 9,
+            "w": 6,
+            "h": 3
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "—",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "orange"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Change"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "text",
+                          "value": 0
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_cyclomatic_max{repo=\"$repo\",app=\"$app\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Latest"
+            },
+            {
+              "refId": "B",
+              "expr": "round(idelta(code_quality_cyclomatic_max{repo=\"$repo\",app=\"$app\"}[30d]),0.01) and (count_over_time(code_quality_cyclomatic_max{repo=\"$repo\",app=\"$app\"}[30d]) > 1) and on(repo,app) (count by(repo,app,unit,analyzer) (topk by (app) (2, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))) == 2)",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Change"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 13
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": false,
+            "orientation": "vertical"
+          },
+          "transformations": []
+        },
+        {
+          "id": 4,
+          "title": "Peak cognitive",
+          "type": "stat",
+          "description": "Change compares the two latest reports in the last 30 days. Both reports must use the same analyzer and coverage unit. Coverage changes use percentage points.",
+          "gridPos": {
+            "x": 12,
+            "y": 9,
+            "w": 6,
+            "h": 3
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "—",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "purple"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Change"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "text",
+                          "value": 0
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_cognitive_max{repo=\"$repo\",app=\"$app\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Latest"
+            },
+            {
+              "refId": "B",
+              "expr": "round(idelta(code_quality_cognitive_max{repo=\"$repo\",app=\"$app\"}[30d]),0.01) and (count_over_time(code_quality_cognitive_max{repo=\"$repo\",app=\"$app\"}[30d]) > 1) and on(repo,app) (count by(repo,app,unit,analyzer) (topk by (app) (2, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))) == 2)",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Change"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 13
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": false,
+            "orientation": "vertical"
+          },
+          "transformations": []
+        },
+        {
+          "id": 5,
+          "title": "Functions over 50 lines",
+          "type": "stat",
+          "description": "Change compares the two latest reports in the last 30 days. Both reports must use the same analyzer and coverage unit. Coverage changes use percentage points.",
+          "gridPos": {
+            "x": 18,
+            "y": 9,
+            "w": 6,
+            "h": 3
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "noValue": "—",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "text"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Change"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "green",
+                          "value": null
+                        },
+                        {
+                          "color": "text",
+                          "value": 0
+                        },
+                        {
+                          "color": "red",
+                          "value": 0.001
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_long_functions{repo=\"$repo\",app=\"$app\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Latest"
+            },
+            {
+              "refId": "B",
+              "expr": "round(idelta(code_quality_long_functions{repo=\"$repo\",app=\"$app\"}[30d]),0.01) and (count_over_time(code_quality_long_functions{repo=\"$repo\",app=\"$app\"}[30d]) > 1) and on(repo,app) (count by(repo,app,unit,analyzer) (topk by (app) (2, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))) == 2)",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Change"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "values": false,
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": ""
+            },
+            "textMode": "value_and_name",
+            "text": {
+              "titleSize": 13
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "wideLayout": false,
+            "orientation": "vertical"
+          },
+          "transformations": []
+        },
+        {
+          "id": 6,
+          "title": "Coverage · $app",
+          "type": "timeseries",
+          "description": "Each point comes from an app report. Change the time range to compare earlier runs.",
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 8,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "spanNulls": true,
+                "showPoints": "always",
+                "pointSize": 6,
+                "lineInterpolation": "linear",
+                "drawStyle": "line"
+              },
+              "color": {
+                "mode": "palette-classic"
+              },
+              "max": 100
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Coverage"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "blue"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "code_quality_coverage_percent{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Coverage"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "showLegend": true,
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "transformations": []
+        },
+        {
+          "id": 7,
+          "title": "Complexity · $app",
+          "type": "timeseries",
+          "description": "Each point comes from an app report. Change the time range to compare earlier runs.",
+          "gridPos": {
+            "x": 8,
+            "y": 12,
+            "w": 10,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "spanNulls": true,
+                "showPoints": "always",
+                "pointSize": 6,
+                "lineInterpolation": "linear",
+                "drawStyle": "line"
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Peak cyclomatic"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Peak cognitive"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "purple"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Mean cyclomatic"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "light-orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Mean cognitive"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "light-purple"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "code_quality_cyclomatic_max{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Peak cyclomatic"
+            },
+            {
+              "refId": "B",
+              "expr": "code_quality_cognitive_max{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Peak cognitive"
+            },
+            {
+              "refId": "C",
+              "expr": "code_quality_cyclomatic_mean{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Mean cyclomatic"
+            },
+            {
+              "refId": "D",
+              "expr": "code_quality_cognitive_mean{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Mean cognitive"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "showLegend": true,
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "transformations": []
+        },
+        {
+          "id": 8,
+          "title": "Cyclomatic score bands",
+          "type": "bargauge",
+          "description": "Number of functions in each complexity range in the latest report. These ranges do not block builds.",
+          "gridPos": {
+            "x": 18,
+            "y": 12,
+            "w": 6,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "min": 0,
+              "decimals": 0,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "11–20"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "21+"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_cyclomatic_functions{repo=\"$repo\",app=\"$app\",band=\"1–5\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "1–5"
+            },
+            {
+              "refId": "B",
+              "expr": "last_over_time(code_quality_cyclomatic_functions{repo=\"$repo\",app=\"$app\",band=\"6–10\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "6–10"
+            },
+            {
+              "refId": "C",
+              "expr": "last_over_time(code_quality_cyclomatic_functions{repo=\"$repo\",app=\"$app\",band=\"11–20\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "11–20"
+            },
+            {
+              "refId": "D",
+              "expr": "last_over_time(code_quality_cyclomatic_functions{repo=\"$repo\",app=\"$app\",band=\"21+\"}[30d])",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "21+"
+            }
+          ],
+          "options": {
+            "displayMode": "basic",
+            "orientation": "horizontal",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false,
+              "fields": ""
+            },
+            "showUnfilled": true,
+            "valueMode": "color"
+          },
+          "transformations": []
+        },
+        {
+          "id": 9,
+          "title": "Most complex functions · $app",
+          "type": "table",
+          "description": "Open a function at the exact revision tested. The table shows the five highest cyclomatic scores. Code lines exclude comments and blank lines.",
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 24,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": false,
+                "minWidth": 106
+              },
+              "decimals": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Function"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open source at the measured revision",
+                        "url": "https://github.com/${repo:raw}/blob/${__data.fields.revision}/${__data.fields.source:raw}#L${__data.fields.Line}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 220
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "File"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 320
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Line"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 75
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Cyclomatic"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Cognitive"
+                },
+                "properties": [
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "purple"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "revision"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "last_over_time(code_quality_hotspot{repo=\"$repo\",app=\"$app\"}[30d]) and on(repo,app,revision) topk by (app) (1, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [
+              {
+                "displayName": "Cyclomatic",
+                "desc": true
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "function",
+                    "file",
+                    "line",
+                    "Value",
+                    "cognitive",
+                    "code_lines",
+                    "revision",
+                    "source"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "function": 0,
+                  "file": 1,
+                  "line": 2,
+                  "Value": 3,
+                  "cognitive": 4,
+                  "code_lines": 5,
+                  "revision": 6,
+                  "source": 7
+                },
+                "renameByName": {
+                  "function": "Function",
+                  "file": "File",
+                  "line": "Line",
+                  "Value": "Cyclomatic",
+                  "cognitive": "Cognitive",
+                  "code_lines": "Code lines"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "title": "Latest report · $app",
+          "type": "table",
+          "description": "Compare the two revisions to see which changes affected the selected app.",
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 24,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "align": "auto",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": false,
+                "minWidth": 148
+              },
+              "decimals": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Reported"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "dateTimeAsIso"
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 196
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Commit"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open the commit",
+                        "url": "https://github.com/${repo:raw}/commit/${__value.raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Previous commit"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Compare the two revisions",
+                        "url": "https://github.com/${repo:raw}/compare/${__value.raw}...${__data.fields.Commit}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Workflow"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open workflow summary",
+                        "url": "https://github.com/${repo:raw}/actions/runs/${__value.raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 142
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "1000 * (topk by (app) (1, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d])) * on(repo,app) group_left(previous) (1 + 0 * label_replace((topk by (app) (2, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d])) unless topk by (app) (1, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d]))), \"previous\", \"$1\", \"revision\", \"(.+)\")) or on(repo,app) topk by (app) (1, last_over_time(code_quality_report_timestamp_seconds{repo=\"$repo\",app=\"$app\"}[30d])))",
+              "instant": true,
+              "range": false,
+              "format": "table",
+              "legendFormat": ""
+            }
+          ],
+          "options": {
+            "showHeader": true,
+            "cellHeight": "sm",
+            "sortBy": [
+              {
+                "displayName": "Reported",
+                "desc": false
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "Value",
+                    "revision",
+                    "previous",
+                    "run"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "indexByName": {
+                  "Value": 0,
+                  "revision": 1,
+                  "previous": 2,
+                  "run": 3
+                },
+                "renameByName": {
+                  "Value": "Reported",
+                  "revision": "Commit",
+                  "previous": "Previous commit",
+                  "run": "Workflow"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "title": "Functions over 50 code lines · $app",
+          "type": "timeseries",
+          "description": "Each point comes from an app report. Change the time range to compare earlier runs.",
+          "gridPos": {
+            "x": 0,
+            "y": 32,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "spanNulls": true,
+                "showPoints": "always",
+                "pointSize": 6,
+                "lineInterpolation": "linear",
+                "drawStyle": "line"
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Long functions"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "light-blue"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "code_quality_long_functions{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Long functions"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "showLegend": true,
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "transformations": []
+        },
+        {
+          "id": 12,
+          "title": "Mean function length · $app",
+          "type": "timeseries",
+          "description": "Each point comes from an app report. Change the time range to compare earlier runs.",
+          "gridPos": {
+            "x": 12,
+            "y": 32,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "spanNulls": true,
+                "showPoints": "always",
+                "pointSize": 6,
+                "lineInterpolation": "linear",
+                "drawStyle": "line"
+              },
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Code lines"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "light-purple"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "code_quality_code_lines_mean{repo=\"$repo\",app=\"$app\"}[$__range]",
+              "instant": true,
+              "range": false,
+              "format": "time_series",
+              "legendFormat": "Code lines"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "showLegend": true,
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "transformations": []
+        }
+      ]
+    }
