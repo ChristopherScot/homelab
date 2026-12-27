@@ -1,0 +1,231 @@
+{
+  "title": "Code quality by application",
+  "description": "Coverage, complexity and function length from successful app tests on the default branch. Select a repository and application. Coverage units differ by test tool.",
+  "layout_type": "ordered",
+  "reflow_type": "auto",
+  "template_variables": [
+    {
+      "name": "repo",
+      "prefix": "repo",
+      "defaults": [
+        "*"
+      ]
+    },
+    {
+      "name": "app_path",
+      "prefix": "app_path",
+      "defaults": [
+        "*"
+      ]
+    },
+    {
+      "name": "coverage_unit",
+      "prefix": "coverage_unit",
+      "defaults": [
+        "*"
+      ]
+    }
+  ],
+  "widgets": [
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Test coverage (%)",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.coverage_percent{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Peak cyclomatic complexity",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.cyclomatic_max{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Peak cognitive complexity",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.cognitive_max{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Functions over 50 code lines",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.long_functions{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Mean cyclomatic complexity",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.cyclomatic_mean{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Mean cognitive complexity",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.cognitive_mean{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Mean function length in code lines",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.code_lines_mean{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Functions measured",
+        "show_legend": true,
+        "legend_columns": [
+          "value",
+          "min",
+          "max"
+        ],
+        "requests": [
+          {
+            "response_format": "timeseries",
+            "queries": [
+              {
+                "name": "values",
+                "data_source": "metrics",
+                "query": "max:code_quality.functions{$repo,$app_path,$coverage_unit} by {repo,app_path,coverage_unit}.fill(null)"
+              }
+            ],
+            "display_type": "bars"
+          }
+        ]
+      }
+    }
+  ]
+}

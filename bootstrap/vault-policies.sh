@@ -217,6 +217,15 @@ vault write auth/kubernetes/role/monitoring \
   policies="monitoring" \
   ttl=1h
 
+vault policy write quality-metrics - <<EOF
+path "kv/data/quality-metrics/github" { capabilities = ["read"] }
+EOF
+vault write auth/kubernetes/role/quality-metrics \
+  bound_service_account_names="quality-metrics-secrets" \
+  bound_service_account_namespaces="monitoring" \
+  policies="quality-metrics" \
+  ttl=1h
+
 # Garage RPC and the Claude namespace's distinct S3 reader/seeder keys.
 configure_garage_policies
 

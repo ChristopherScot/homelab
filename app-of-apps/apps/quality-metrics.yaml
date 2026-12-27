@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: quality-metrics
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ChristopherScot/homelab.git
+    targetRevision: HEAD
+    path: quality-metrics
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  # Sync manually after the GitHub App and Vault role are ready.
