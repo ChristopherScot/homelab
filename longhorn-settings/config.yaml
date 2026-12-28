@@ -17,7 +17,7 @@ kind: Setting
 metadata:
   name: default-replica-count
   namespace: longhorn-system
-value: "2"
+value: '{"v1":"2","v2":"2"}'
 ---
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob
@@ -104,7 +104,7 @@ metadata:
 # 30s, the maximum Longhorn allows, up from 8. Time since the last
 # response, counted only while I/O is outstanding - so this is the margin
 # for a jitter spike, not a budget for the rebuild.
-value: "30"
+value: '{"v1":"30","v2":"30"}'
 ---
 apiVersion: longhorn.io/v1beta2
 kind: Setting
