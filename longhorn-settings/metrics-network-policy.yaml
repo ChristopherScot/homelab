@@ -1,0 +1,30 @@
+# Lets Alloy scrape longhorn-manager's /metrics, which the volume-degraded
+# alert depends on. The Longhorn chart's own NetworkPolicy for
+# longhorn-manager admits only Longhorn components.
+#
+# This policy is safe only together with the chart's policy. A pod that any
+# ingress policy selects refuses all traffic that no policy allows, so on its
+# own this one would cut the CSI plugin and the UI off from longhorn-manager.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alloy-to-longhorn-manager
+  namespace: longhorn-system
+spec:
+  podSelector:
+    matchLabels:
+      app: longhorn-manager
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # Both selectors are in one item, so a pod must match both.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alloy-metrics
+      ports:
+        - protocol: TCP
+          port: 9500
