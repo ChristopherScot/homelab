@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: https://cloudnative-pg.github.io/charts
     chart: cloudnative-pg
-    targetRevision: 0.25.0 # operator 1.26.0 (has the declarative Database CRD)
+    targetRevision: 0.26.1 # operator 1.27.1
     helm:
       values: |
         # Scrape the operator's metrics via Alloy annotation autodiscovery
