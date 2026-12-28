@@ -152,6 +152,10 @@ def main():
     )
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument(
+        "--personal-account",
+        help="Limit the installation to public and private repositories owned by this user.",
+    )
+    parser.add_argument(
         "--public-repos-only",
         action="store_true",
         help="Exclude private and internal repositories from a shared metrics store.",
@@ -166,6 +170,8 @@ def main():
         help="Rotate completed reports after this many days. Keep at least 30.",
     )
     args = parser.parse_args()
+    if args.personal_account is not None and not args.installation:
+        parser.error("--personal-account requires --installation")
     if args.retain_days is not None and args.retain_days < 30:
         parser.error("Keep at least 30 days of history")
     os.umask(0o077)
@@ -186,7 +192,9 @@ def main():
 
     errors = 0
     now = datetime.now(UTC)
-    for repo in actions.repositories(get, args.repo):
+    for repo in actions.repositories(
+        get, args.repo, personal_account=args.personal_account
+    ):
         if args.public_repos_only and repo.get("visibility") != "public":
             continue
         try:
