@@ -9,9 +9,9 @@ Select a function to open its source at the measured commit. Select the workflow
 1. Run the app's tests on pushes to the default branch.
 2. Upload one Actions artifact named `quality-<service>-<run_attempt>` per app. Use a distinct service identifier for each app in a workflow.
 3. Put `metrics.json` at the root of the archive. Use the same path for the app in each report.
-4. Grant the collector's GitHub App access to the repository. The homelab installation accepts public repositories only.
+4. Confirm the repository belongs to the personal account configured in `collector.yaml`. The GitHub App covers new public and private repositories on that account automatically.
 
-The collector lists the installation's active repositories and skips forks. Grafana builds its selectors from the measurements. A new app needs no dashboard edit.
+The collector skips archived and disabled repositories. It includes personal forks when the report comes from a successful push to the fork's own default branch. Grafana lists each app after its first report.
 
 ### Report format
 
@@ -51,9 +51,9 @@ To send measurements, add `--victoria-url` with the base URL of the trusted Vict
 
 ## Homelab deployment
 
-The shared VictoriaMetrics service accepts requests from other workloads in the cluster. Keep `--public-repos-only` on this deployment. The time series include the app path, the revision and the five most complex functions. Keep private repositories in a separate environment with its own access controls.
+The collector uses `--personal-account ChristopherScot` to include public and private repositories owned by that user. It skips organization repositories. Other workloads in the cluster can query VictoriaMetrics for repository names, app paths, revisions and the five most complex functions. The full JSON stays on the collector volume.
 
-1. Install a dedicated GitHub App on the selected repositories. Give it [Actions read access](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact) and the default metadata access.
+1. Install a dedicated private GitHub App on the personal account. Select **All repositories**. Give it only [Actions read access](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact) and the default metadata access.
 2. Store `app_id`, `installation_id` and `private_key` in Vault at `kv/quality-metrics/github`. Use the PEM key with its original line breaks.
 3. Have the Vault administrator apply the reviewed `quality-metrics` policy and Kubernetes role from `bootstrap/vault-policies.sh`.
 4. Sync the `quality-metrics` Argo CD application manually. Confirm that the external secret is ready. Check the first job's saved and sent counts.

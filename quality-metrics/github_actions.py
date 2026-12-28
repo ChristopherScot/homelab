@@ -82,14 +82,26 @@ def pages(get, path, key, since=None):
         page += 1
 
 
-def repositories(get, repo=None):
+def repositories(get, repo=None, *, personal_account=None):
     if repo:
         validate_repo(repo)
         yield json.loads(get(f"/repos/{repo}"))
         return
     for item in pages(get, "/installation/repositories", "repositories"):
-        if not (item["archived"] or item["fork"] or item["disabled"]):
-            yield item
+        if item["archived"] or item["disabled"]:
+            continue
+        if item["fork"] and personal_account is None:
+            continue
+        if personal_account is not None:
+            owner = item.get("owner") or {}
+            if (
+                owner.get("type") != "User"
+                or item["full_name"].partition("/")[0].casefold()
+                != personal_account.casefold()
+                or item.get("visibility") not in ("public", "private")
+            ):
+                continue
+        yield item
 
 
 def candidates(get, repo, seen, since):

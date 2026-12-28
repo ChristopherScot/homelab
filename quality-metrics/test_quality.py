@@ -119,6 +119,41 @@ class QualityTest(unittest.TestCase):
     def sync(self):
         return collect(self.github.get, REPO, self.archive, self.send, NOW)
 
+    def test_personal_account_includes_private_repos_and_owned_forks(self):
+        base = {
+            "full_name": "demo/store",
+            "owner": {"type": "User", "login": "demo"},
+            "visibility": "public",
+            "archived": False,
+            "disabled": False,
+            "fork": False,
+        }
+        private = dict(base, full_name="demo/private", visibility="private")
+        fork = dict(private, full_name="demo/fork", fork=True)
+        repos = [
+            base,
+            private,
+            fork,
+            dict(
+                private,
+                full_name="demo-team/other",
+                owner={"type": "User", "login": "demo-team"},
+            ),
+            dict(private, owner={"type": "Organization", "login": "demo"}),
+            dict(private, visibility="internal"),
+            dict(private, visibility=None),
+            dict(private, archived=True),
+            dict(private, disabled=True),
+        ]
+        get = Mock(
+            return_value=json.dumps({"repositories": repos, "total_count": len(repos)})
+        )
+        self.assertEqual(
+            [base, private, fork],
+            list(github_actions.repositories(get, personal_account="Demo")),
+        )
+        self.assertNotIn(fork, github_actions.repositories(get))
+
     def test_late_report_and_one_pass_publish_identical_measurements(self):
         self.github.add(report(4, covered=85), day=6)
         self.github.add(report(3, "tools/web", covered=12))
