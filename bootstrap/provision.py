@@ -15,6 +15,7 @@ import select
 import subprocess
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -71,6 +72,9 @@ class GarageWebUI:
         "UpdateClusterLayout", "ApplyClusterLayout", "RevertClusterLayout", "ConnectClusterNodes",
     )
     endpoint = (namespace, "pod/garage-node-0", 3903)
+    # Garage shows an admin token only once and cannot import one. After a
+    # rebuild, Vault can hold a token that Garage does not know.
+    accepts_recover_version = True
 
     @classmethod
     def policy_text(cls):
@@ -80,13 +84,14 @@ class GarageWebUI:
     def preview(cls):
         return {
             "name": cls.name, "namespace": cls.namespace, "policy": cls.policy,
-            "grants": cls.policy_text().splitlines(), "key": cls.vault_path, "field": cls.field, "scope": cls.scope,
+            "grants": cls.policy_text().splitlines(), "vault_path": cls.vault_path, "field": cls.field,
+            "scope": cls.scope,
         }
 
     @classmethod
     def execute(cls, kubectl, args):
         with forward(kubectl, *cls.endpoint) as admin:
-            provision(cls(kubectl, admin), cls.policy_text(), args.apply, args.recover_version)
+            cls(kubectl, admin).reconcile_token(args.apply, args.recover_version)
         print(f"Verified {cls.name} identity, scope, Vault policy and kv/{cls.vault_path}.")
 
     def __init__(self, kubectl, port):
@@ -134,102 +139,202 @@ class GarageWebUI:
             run(*self.command, "admin-token", "set", "--scope", ",".join(self.scope), token_id)
             self.verify(token, token_id, False)
 
+    def policy_needs_update(self, proposed, apply):
+        # This is an existing SecretStore. Never rebind its role or replace a
+        # policy with unrelated grants just to onboard a new credential.
+        role = read(f"auth/kubernetes/role/{self.policy}")
+        if (role["bound_service_account_names"] != ["external-secrets-sa"]
+                or role["bound_service_account_namespaces"] != [self.namespace]
+                or role.get("bound_service_account_namespace_selector")
+                or role["token_policies"] != [self.policy]):
+            raise Failure("Unexpected Vault role binding. Review it before provisioning.")
+        current = read(f"sys/policies/acl/{self.policy}")["policy"].strip()
+        if current == proposed.strip():
+            return False
+        if not apply or not set(current.splitlines()).issubset(proposed.splitlines()):
+            raise Failure("Vault policy differs. Review the existing grants and the proposed policy.")
+        return True
 
-class KaneoUploads:
-    """Reserve access-key-id and pending-secret in Vault before import.
+    def reconcile_token(self, apply, recover_version):
+        proposed = self.policy_text()
+        path = f"kv/data/{self.vault_path}"
+        stored = read(path, optional=True)
+        data = (stored["data"] or {}) if stored else {}
+        version = stored["metadata"]["version"] if stored else 0
+        token_id = self.lookup()
+        if token_id:
+            if recover_version is not None:
+                raise Failure("Refusing recovery while a matching Garage token exists.")
+            if not data.get(self.field):
+                raise Failure(f"Garage token {token_id} has no stored secret. Check for an interrupted "
+                              "run and revoke only a confirmed orphan before recovery.")
+        elif not apply or recover_version != (version if stored else None):
+            raise Failure(f"No matching Garage token. Vault version {version}. Check for a rebuild "
+                          "or interrupted provisioning before recovery.")
+        elif data and data != {"pending": self.name}:
+            if set(data) != {self.field} or self.identity(data[self.field]) is not None:
+                raise Failure("Refusing to replace an active credential or unexpected Vault data.")
 
-    Only after checking the grant do we publish secret-access-key in place
-    of pending-secret. kaneo/externalsecret.yaml waits for that final pair.
-    """
+        if token_id:
+            # Check the binding before any scope repair. An unchanged grant is
+            # the common case and needs no policy write.
+            update = self.policy_needs_update(proposed, apply)
+            self.verify(data[self.field], token_id, apply)
+            if not update:
+                return
+        else:
+            # A create-only token can reserve a version but cannot finish the handoff.
+            caps = json.loads(run("vault", "token", "capabilities", "-format=json", path))
+            required = {"update"} if stored else {"create", "update"}
+            if "root" not in caps and not required.issubset(caps):
+                raise Failure("Insufficient Vault permissions to reserve and store the credential.")
+        # Vault ACLs lack KV's compare-and-set. Re-read immediately before
+        # replacing the policy to avoid losing edits during earlier checks.
+        if self.policy_needs_update(proposed, apply):
+            run("vault", "policy", "write", self.policy, "-", stdin=proposed)
+            self.policy_needs_update(proposed, False)
+        if token_id:
+            return
 
-    name = "kaneo-uploads"
-    bucket = "kaneo-uploads"
-    vault_path = "kaneo/s3-uploads"
-    key_name = "kaneo"
-    id_field = "access-key-id"
-    secret_field = "secret-access-key"
-    permissions: ClassVar = {"read": True, "write": True, "owner": False}
+        # Garage permits duplicate names and returns a token only once. Claim a
+        # KV version *before* issuance. A competing operator cannot mint as well.
+        run("vault", "kv", "put", f"-cas={version}", f"kv/{self.vault_path}", f"pending={self.name}")
+        try:
+            token = self.mint()
+            run("vault", "kv", "put", f"-cas={version + 1}", f"kv/{self.vault_path}",
+                f"{self.field}=-", stdin=token)
+        except (Failure, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, KeyboardInterrupt):
+            raise Failure("Issuance or storage failed. A token may be orphaned. Run --check before "
+                          "retrying. Never mint a second token by hand.") from None
+        saved = read(path)
+        if saved["data"][self.field] != token:
+            raise Failure("Vault readback differs from the issued token.")
+        self.verify(token, self.lookup(), False)
 
-    @classmethod
-    def preview(cls):
-        return {
-            "bucket": cls.bucket, "key": cls.vault_path, "user": cls.key_name,
-            "fields": [cls.id_field, cls.secret_field], "permissions": cls.permissions,
-        }
 
-    @classmethod
-    def execute(cls, kubectl, args):
-        cls(kubectl).provision(args.apply)
-        print(f"Verified Garage key {cls.key_name}, permissions on {cls.bucket} and kv/{cls.vault_path}.")
+class GarageApi:
+    """Garage's admin JSON API, called through the CLI in the first Garage pod."""
 
     def __init__(self, kubectl):
         self.command = (*kubectl, "-n", "garage", "exec", "-i", "garage-node-0", "--", "/garage", "json-api")
 
-    def garage(self, operation, **data):
+    def call(self, operation, **data):
         # Even the import payload travels on stdin, outside the exec URL and argv.
         try:
             return json.loads(run(*self.command, operation, "-", stdin=json.dumps(data)))
         except (Failure, ValueError, subprocess.SubprocessError):
-            raise Failure(f"Garage {operation} failed. Check Garage access and the Kaneo recovery notes.") from None
+            raise Failure(f"Garage {operation} failed. Check Garage access, then run --check.") from None
+
+
+@dataclass(frozen=True)
+class GarageBucketKey:
+    """A private bucket and the one Garage key that may use it, handed over through Vault.
+
+    The consumer's ExternalSecret must project only id_field and secret_field.
+    It must never read pending_field. reconcile() does these steps in order:
+
+    1. Reserve the key ID and pending_field in Vault.
+    2. Import the key and create the bucket.
+    3. Grant the key access and read the grant back from Garage.
+    4. Write secret_field in place of pending_field.
+
+    The consumer gets a credential only after Garage confirms the grant.
+
+    Every step reads the live state first, so --apply resumes an interrupted
+    run. --check changes nothing and passes only for a published credential.
+    Both modes stop if Garage shows access that the declaration does not name.
+    """
+
+    name: str
+    bucket: str
+    vault_path: str
+    garage_key: str
+    permissions: dict
+    id_field: str = "access-key-id"
+    secret_field: str = "secret-access-key"
+    pending_field: ClassVar = "pending-secret"
+    # Vault gets the secret before Garage does, so another --apply run recovers.
+    accepts_recover_version: ClassVar = False
+
+    def preview(self):
+        return {
+            "name": self.name, "bucket": self.bucket, "vault_path": self.vault_path,
+            "garage_key": self.garage_key, "fields": [self.id_field, self.secret_field],
+            "permissions": self.permissions,
+        }
+
+    def execute(self, kubectl, args):
+        self.reconcile(GarageApi(kubectl), args.apply)
+        print(f"Verified Garage key {self.garage_key}, its grant on {self.bucket} and kv/{self.vault_path}.")
 
     def store(self, pair, version):
         run("vault", "kv", "put", f"-cas={version}", f"kv/{self.vault_path}", "-", stdin=json.dumps(pair))
         saved = read(f"kv/data/{self.vault_path}")
         if saved["data"] != pair:
-            raise Failure("Kaneo credential readback failed.")
+            raise Failure(f"Readback of kv/{self.vault_path} failed.")
         return saved
 
-    def provision(self, apply):
+    def reconcile(self, garage, apply):
         stored = read(f"kv/data/{self.vault_path}", optional=True)
-        key_ids = [k["id"] for k in self.garage("ListKeys") if k["name"] == self.key_name]
-        buckets = [b for b in self.garage("ListBuckets") if self.bucket in b["globalAliases"]]
+        key_ids = [k["id"] for k in garage.call("ListKeys") if k["name"] == self.garage_key]
+        buckets = [b for b in garage.call("ListBuckets") if self.bucket in b["globalAliases"]]
         bucket = None
         if buckets:
-            bucket = self.garage("GetBucketInfo", globalAlias=self.bucket)
+            bucket = garage.call("GetBucketInfo", globalAlias=self.bucket)
             if (bucket["globalAliases"] != [self.bucket] or bucket["websiteAccess"]
                     or any(k["accessKeyId"] not in key_ids for k in bucket["keys"])):
-                raise Failure("Kaneo bucket has unexpected access. Review it before provisioning.")
+                raise Failure(f"Bucket {self.bucket} has unexpected access. Review it before provisioning.")
         if not stored:
             if not apply or key_ids:
-                raise Failure("Missing Kaneo credentials in Vault. Check for an existing Garage key.")
-            # Reserve the pair once. ESO needs both final names to enable uploads.
+                raise Failure(f"No credentials at kv/{self.vault_path}. Check for an existing Garage key "
+                              f"named {self.garage_key}.")
+            # Reserve the pair once. The ExternalSecret projects nothing until
+            # both published fields exist.
             stored = self.store({self.id_field: "GK" + secrets.token_hex(12),
-                                 "pending-secret": secrets.token_hex(32)}, 0)
+                                 self.pending_field: secrets.token_hex(32)}, 0)
         pair = stored["data"]
-        pending = set(pair) == {self.id_field, "pending-secret"}
+        pending = set(pair) == {self.id_field, self.pending_field}
         if pending and not apply:
-            raise Failure("Kaneo setup is pending. Run --apply to resume.")
+            raise Failure(f"Setup of {self.name} is pending. Run --apply to resume.")
         if not pending and set(pair) != {self.id_field, self.secret_field}:
-            raise Failure("Unexpected Kaneo data in Vault.")
+            raise Failure(f"Unexpected data at kv/{self.vault_path}.")
         kid = pair[self.id_field]
-        secret = pair["pending-secret" if pending else self.secret_field]
+        secret = pair[self.pending_field if pending else self.secret_field]
         if not re.fullmatch(r"GK[0-9a-f]{24}", kid) or not re.fullmatch(r"[0-9a-f]{64}", secret):
-            raise Failure("Invalid Kaneo credentials in Vault.")
+            raise Failure(f"Invalid credentials at kv/{self.vault_path}.")
         if key_ids and key_ids != [kid]:
-            raise Failure("Unexpected or duplicate Kaneo key in Garage.")
+            raise Failure(f"Unexpected or duplicate Garage key named {self.garage_key}.")
         if not key_ids:
             if not apply:
-                raise Failure("No Kaneo key in Garage.")
-            self.garage("ImportKey", name=self.key_name, accessKeyId=kid, secretAccessKey=secret)
-        info = self.garage("GetKeyInfo", id=kid, showSecretKey=True)
-        if (info["name"] != self.key_name or info["secretAccessKey"] != secret or info["expired"]
+                raise Failure(f"No Garage key named {self.garage_key}.")
+            garage.call("ImportKey", name=self.garage_key, accessKeyId=kid, secretAccessKey=secret)
+        info = garage.call("GetKeyInfo", id=kid, showSecretKey=True)
+        if (info["name"] != self.garage_key or info["secretAccessKey"] != secret or info["expired"]
                 or info["permissions"]["createBucket"]):
-            raise Failure("Kaneo key identity or permissions differ from the declaration.")
+            raise Failure(f"Garage key {self.garage_key} differs from the declaration.")
         grants = info["buckets"]
         if not bucket:
             if not apply or grants:
-                raise Failure("No dedicated kaneo-uploads bucket.")
-            bucket = self.garage("CreateBucket", globalAlias=self.bucket)
+                raise Failure(f"No dedicated {self.bucket} bucket.")
+            bucket = garage.call("CreateBucket", globalAlias=self.bucket)
         if not grants and apply:
-            self.garage("AllowBucketKey", bucketId=bucket["id"], accessKeyId=kid, permissions=self.permissions)
-            grants = self.garage("GetKeyInfo", id=kid)["buckets"]
+            garage.call("AllowBucketKey", bucketId=bucket["id"], accessKeyId=kid, permissions=self.permissions)
+            grants = garage.call("GetKeyInfo", id=kid)["buckets"]
         if len(grants) != 1 or grants[0]["id"] != bucket["id"] or grants[0]["permissions"] != self.permissions:
-            raise Failure("Kaneo needs read and write on kaneo-uploads only.")
+            access = " and ".join(p for p, granted in self.permissions.items() if granted)
+            raise Failure(f"Garage key {self.garage_key} must have only {access} on {self.bucket}.")
         if pending:
             self.store({self.id_field: kid, self.secret_field: secret}, stored["metadata"]["version"])
 
 
-TARGETS = {t.name: t for t in (GarageWebUI, KaneoUploads)}
+# kaneo/externalsecret.yaml projects this pair. Kaneo's existing Vault
+# policy already reads kv/kaneo/*.
+KANEO_UPLOADS = GarageBucketKey(
+    name="kaneo-uploads", bucket="kaneo-uploads", vault_path="kaneo/s3-uploads", garage_key="kaneo",
+    permissions={"read": True, "write": True, "owner": False},
+)
+
+TARGETS = {t.name: t for t in (GarageWebUI, KANEO_UPLOADS)}
 
 
 def read(path, optional=False):
@@ -240,79 +345,6 @@ def read(path, optional=False):
     if not isinstance(data, dict) or not data:
         raise Failure("Unexpected Vault response.")
     return data
-
-
-def policy_needs_update(target, policy, apply):
-    # This is an existing SecretStore. Never rebind its role or replace a
-    # policy with unrelated grants just to onboard a new credential.
-    role = read(f"auth/kubernetes/role/{target.policy}")
-    if (role["bound_service_account_names"] != ["external-secrets-sa"]
-            or role["bound_service_account_namespaces"] != [target.namespace]
-            or role.get("bound_service_account_namespace_selector")
-            or role["token_policies"] != [target.policy]):
-        raise Failure("Unexpected Vault role binding. Review it before provisioning.")
-    current = read(f"sys/policies/acl/{target.policy}")["policy"].strip()
-    if current == policy.strip():
-        return False
-    if not apply or not set(current.splitlines()).issubset(policy.splitlines()):
-        raise Failure("Vault policy differs. Review the existing grants and the proposed policy.")
-    return True
-
-
-def provision(target, policy, apply, recover_version):
-    path = f"kv/data/{target.vault_path}"
-    stored = read(path, optional=True)
-    data = (stored["data"] or {}) if stored else {}
-    version = stored["metadata"]["version"] if stored else 0
-    token_id = target.lookup()
-    if token_id:
-        if recover_version is not None:
-            raise Failure("Refusing recovery while a matching Garage token exists.")
-        if not data.get(target.field):
-            raise Failure(f"Garage token {token_id} has no stored secret. Check for an interrupted "
-                          "run and revoke only a confirmed orphan before recovery.")
-    elif not apply or recover_version != (version if stored else None):
-        raise Failure(f"No matching Garage token. Vault version {version}. Check for a rebuild "
-                      "or interrupted provisioning before recovery.")
-    elif data and data != {"pending": target.name}:
-        if set(data) != {target.field} or target.identity(data[target.field]) is not None:
-            raise Failure("Refusing to replace an active credential or unexpected Vault data.")
-
-    if token_id:
-        # Check the binding before any scope repair. An unchanged grant is
-        # the common case and needs no policy write.
-        update = policy_needs_update(target, policy, apply)
-        target.verify(data[target.field], token_id, apply)
-        if not update:
-            return
-    else:
-        # A create-only token can reserve a version but cannot finish the handoff.
-        caps = json.loads(run("vault", "token", "capabilities", "-format=json", path))
-        required = {"update"} if stored else {"create", "update"}
-        if "root" not in caps and not required.issubset(caps):
-            raise Failure("Insufficient Vault permissions to reserve and store the credential.")
-    # Vault ACLs lack KV's compare-and-set. Re-read immediately before
-    # replacing the policy to avoid losing edits during earlier checks.
-    if policy_needs_update(target, policy, apply):
-        run("vault", "policy", "write", target.policy, "-", stdin=policy)
-        policy_needs_update(target, policy, False)
-    if token_id:
-        return
-
-    # Garage permits duplicate names and returns a token only once. Claim a
-    # KV version *before* issuance. A competing operator cannot mint as well.
-    run("vault", "kv", "put", f"-cas={version}", f"kv/{target.vault_path}", f"pending={target.name}")
-    try:
-        token = target.mint()
-        run("vault", "kv", "put", f"-cas={version + 1}", f"kv/{target.vault_path}",
-            f"{target.field}=-", stdin=token)
-    except (Failure, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, KeyboardInterrupt):
-        raise Failure("Issuance or storage failed. A token may be orphaned. Run --check before "
-                      "retrying. Never mint a second token by hand.") from None
-    saved = read(path)
-    if saved["data"][target.field] != token:
-        raise Failure("Vault readback differs from the issued token.")
-    target.verify(token, target.lookup(), False)
 
 
 def main():
@@ -326,8 +358,8 @@ def main():
     if args.recover_version is not None and (not args.apply or args.recover_version < 1):
         parser.error("--recover-version requires --apply and a positive version")
     target = TARGETS[args.target]
-    if args.recover_version is not None and target is not GarageWebUI:
-        parser.error("--recover-version is only for garage-webui")
+    if args.recover_version is not None and not target.accepts_recover_version:
+        parser.error(f"--recover-version is not supported for {args.target}")
     if not (args.apply or args.check):
         print(json.dumps(target.preview(), indent=2))
         return

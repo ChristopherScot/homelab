@@ -214,7 +214,7 @@ expect "the ExternalSecret rejects a blank API_ADMIN_KEY" \
 plan="$(python3 "$dir/../bootstrap/provision.py" garage-webui)" || exit 1
 vault_path="$(q $ui ExternalSecret '.spec.data[0].remoteRef.key')"
 expect "the operator provisions the path and field the UI consumes" \
-  "$(jq -r '.key + " " + .field' <<<"$plan")" "$vault_path $(q $ui ExternalSecret '.spec.data[0].remoteRef.property')"
+  "$(jq -r '.vault_path + " " + .field' <<<"$plan")" "$vault_path $(q $ui ExternalSecret '.spec.data[0].remoteRef.property')"
 expect "the policy belongs to the role the store uses" "$(jq -r .policy <<<"$plan")" \
   "$(q secrets.yaml SecretStore .spec.provider.vault.auth.kubernetes.role)"
 expect "the Garage policy grants read access to that path" \
@@ -280,8 +280,10 @@ expect "Kaneo has no unconditional S3 settings" \
   "$(q "$kdep" Deployment '.spec.template.spec.containers[0].env[].name' | grep -c '^S3_')" 0
 expect "Kaneo keeps the old pod available through a rollout" \
   "$(q "$kdep" Deployment '.spec.strategy.rollingUpdate.maxUnavailable')" 0
+expect "Kaneo runs the reviewed version (the old pod stays in service while the new pod runs migrations: check that the old version works with the new schema, then change this)" \
+  "$(q ../kaneo/kustomization.yaml Kustomization '.images[] | select(.name == "ghcr.io/usekaneo/kaneo") | .newTag')" 2.48.0
 expect "the operator provisions Kaneo's bucket and Vault path" \
-  "$(jq -r '.bucket + " " + .key' <<<"$plan")" \
+  "$(jq -r '.bucket + " " + .vault_path' <<<"$plan")" \
   "$(upload_setting S3_BUCKET) $(q "$kes" ExternalSecret '.spec.dataFrom[0].extract.key' "$upload_secret")"
 dns="$(q ../coredns-custom/configmap.yaml ConfigMap '.data["garage-s3.server"]')"
 expect "in-cluster lookups of the S3 host land on the LAN controller (Kaneo's API verifies uploads through it)" \

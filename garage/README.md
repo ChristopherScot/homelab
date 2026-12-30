@@ -192,8 +192,11 @@ the same HTTPS host to the in-cluster controller.
 Garage includes the signed URL even in HTTP error logs. We suppress
 those logs across all buckets and disable ingress access logs. Treat
 ingress error logs as sensitive. The [PodMonitor](podmonitor.yaml)
-keeps request and error counts. In Grafana, check
-`sum by (status_code) (increase(api_s3_error_counter[5m]))`.
+keeps the request counts, the error counts and the request durations.
+In Grafana, check
+`sum by (status_code) (increase(api_s3_error_counter[5m]))` for errors and
+`histogram_quantile(0.99, sum by (le) (rate(api_s3_request_duration_bucket[5m])))`
+for slow requests.
 
 ### After a rebuild or restore
 

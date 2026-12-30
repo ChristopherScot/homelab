@@ -1,6 +1,7 @@
 """Exercise the issuer and Vault handoff without cluster credentials."""
 
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -84,7 +85,7 @@ class ProvisionTests(unittest.TestCase):
         return reply({})
 
     def reconcile(self, apply=True, recover=None):
-        provision.provision(self.target, POLICY, apply, recover)
+        self.target.reconcile_token(apply, recover)
 
     def test_first_apply_repeat_and_verified_scope_repair(self):
         self.reconcile()
@@ -154,9 +155,14 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(self.writes, [])
 
 
-class UploadTests(unittest.TestCase):
+class BucketKeyTests(unittest.TestCase):
     def setUp(self):
-        self.target = provision.KaneoUploads(("kubectl", "--context", "test"))
+        # This declaration is not Kaneo's. If the mechanism still uses a Kaneo value, these tests fail.
+        self.target = provision.GarageBucketKey(
+            name="paperless-archive", bucket="paperless-archive", vault_path="paperless/s3-archive",
+            garage_key="paperless", permissions={"read": True, "write": True, "owner": False},
+        )
+        self.garage = provision.GarageApi(("kubectl", "--context", "test"))
         self.saved = None
         self.keys = []
         self.grants = []
@@ -166,11 +172,11 @@ class UploadTests(unittest.TestCase):
     def cli(self, *args, stdin="", **kwargs):
         if args[0] == "vault":
             version = self.saved["metadata"]["version"] if self.saved else 0
-            self.assertEqual(args, ("vault", "kv", "put", f"-cas={version}", "kv/kaneo/s3-uploads", "-"))
+            self.assertEqual(args, ("vault", "kv", "put", f"-cas={version}", f"kv/{self.target.vault_path}", "-"))
             self.saved = {"data": json.loads(stdin), "metadata": {"version": version + 1}}
             self.writes.append("publish" if "secret-access-key" in self.saved["data"] else "reserve")
             return ""
-        self.assertEqual(args[:-2], self.target.command)
+        self.assertEqual(args[:-2], self.garage.command)
         self.assertEqual(args[-1], "-")
         op, payload = args[-2], json.loads(stdin)
         if op == "ListKeys":
@@ -199,7 +205,7 @@ class UploadTests(unittest.TestCase):
 
     def reconcile(self, apply=True):
         with patch.object(provision, "run", self.cli), patch.object(provision, "read", lambda *a, **kw: self.saved):
-            self.target.provision(apply)
+            self.target.reconcile(self.garage, apply)
 
     def test_provision_retry_and_rebuild_preserve_one_scoped_key(self):
         self.reconcile()
@@ -215,14 +221,14 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.writes, ["ImportKey", "AllowBucketKey"])
 
     def test_interrupted_setup_only_publishes_after_verified_retry(self):
-        garage = self.target.garage
+        call = self.garage.call
 
         def interrupted(op, **data):
             if op == "CreateBucket":
                 raise provision.Failure("interrupted")
-            return garage(op, **data)
+            return call(op, **data)
 
-        with patch.object(self.target, "garage", interrupted), self.assertRaisesRegex(provision.Failure, "interrupted"):
+        with patch.object(self.garage, "call", interrupted), self.assertRaisesRegex(provision.Failure, "interrupted"):
             self.reconcile()
         self.assertNotIn("secret-access-key", self.saved["data"])
         with self.assertRaisesRegex(provision.Failure, "pending"):
@@ -235,7 +241,7 @@ class UploadTests(unittest.TestCase):
     def test_import_failure_names_operation_without_revealing_input(self):
         error = self.assertRaisesRegex(provision.Failure, "Garage ImportKey failed")
         with patch.object(provision, "run", side_effect=provision.Failure(SECRET)), error as failure:
-            self.target.garage("ImportKey", secretAccessKey=SECRET)
+            self.garage.call("ImportKey", secretAccessKey=SECRET)
         self.assertNotIn(SECRET, str(failure.exception))
 
     def test_rejects_shared_bucket_and_excess_permissions(self):
@@ -252,6 +258,14 @@ class UploadTests(unittest.TestCase):
         with self.assertRaises(provision.Failure):
             self.reconcile()
         self.assertEqual(self.writes, [])
+
+
+class CommandLineTests(unittest.TestCase):
+    def test_only_a_target_that_accepts_recovery_takes_recover_version(self):
+        command = [sys.executable, str(BOOTSTRAP / "provision.py"), "kaneo-uploads", "--apply", "--recover-version", "1"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--recover-version", result.stderr)
 
 
 if __name__ == "__main__":
