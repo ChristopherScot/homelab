@@ -21,8 +21,8 @@ garage key  ──►  Vault kv path  ──►  Vault policy  ──►  Extern
 
 | Layer | Declared in | Who runs it |
 |---|---|---|
-| key, bucket, grant | `bootstrap/garage-init.sh` or `bootstrap/provision.py` for Kaneo | a human, once per cluster |
-| secret value | `vault kv put kv/garage/<key>` or the Kaneo setup command | a human, once per key |
+| key, bucket, grant | `bootstrap/garage-init.sh`, or a bucket declaration in `bootstrap/provision.py` | a human, once per cluster |
+| secret value | `vault kv put kv/garage/<key>`, or `bootstrap/provision.py` for a bucket declaration | a human, once per key |
 | which role may read it | `bootstrap/vault-policies.sh` | a human, re-runnable |
 | projection into a namespace | `<app>/secrets.yaml` (or `externalsecret.yaml`) ExternalSecret | Argo |
 | use | `envFrom: secretRef` on the pod | Argo |
@@ -69,8 +69,17 @@ The UI can see every bucket and key, so the Ingress requires admin 2FA.
 ## Walkthrough: a new service that needs its own bucket
 
 Use `garage-init.sh` for credentials required at bootstrap. It rejects
-an empty Secret. Optional uploads use [provision.py](README.md#kaneo-uploads)
-so Kaneo can start with an empty Secret and enable storage later.
+an empty Secret.
+
+For storage that the service can start without, add a `GarageBucketKey`
+declaration to `TARGETS` in [`bootstrap/provision.py`](../bootstrap/provision.py).
+Then `./bootstrap/provision.py <name> --apply` does steps 1 and 2. It
+creates the bucket and the key, and it publishes the secret in Vault only
+after Garage confirms the grant. Steps 3 to 5 still apply. Copy
+[Kaneo's ExternalSecret](../kaneo/externalsecret.yaml). It projects
+nothing until both published fields exist. Make the `envFrom` optional.
+Add `manifests.sh` checks like Kaneo's, so that the declaration
+and the manifests name the same bucket, Vault path and fields.
 
 Say `paperless` wants to archive exports to S3.
 

@@ -1,5 +1,7 @@
 # Garage logs the whole signed URL even on a failed request. Keep the S3
-# counters by operation and status without sending request URLs to Loki.
+# counters and request durations without sending request URLs to Loki.
+# Garage records these metrics when a request finishes, so a request that
+# the client abandons does not appear here.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -15,4 +17,4 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: api_s3_(request|error)_counter
+          regex: api_s3_(request_counter|error_counter|request_duration_(bucket|sum|count))
